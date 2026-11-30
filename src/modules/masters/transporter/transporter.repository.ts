@@ -1,4 +1,4 @@
-import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { TransporterEntity } from './entities/transporter.entity';
 import { TransporterContactEntity } from './entities/transporter-contact.entity';
 import { TransporterLaneEntity } from './entities/transporter-lane.entity';
@@ -96,6 +96,16 @@ export class TransporterRepository {
   }
   findByPhone(tenantId: string, phone: string) {
     return this.transporters.findOneBy({ tenantId, phone, deletedAt: IsNull() });
+  }
+
+  /** A live transporter in this tenant with this GSTIN, other than `excludeId` (the one being edited). */
+  findByGstin(tenantId: string, gstin: string, excludeId?: string) {
+    return this.transporters.findOneBy({
+      tenantId,
+      gstin,
+      deletedAt: IsNull(),
+      ...(excludeId ? { id: Not(excludeId) } : {}),
+    });
   }
 
   /** Paged ids + aggregates first (sortable by trips/freight), then entities with relations. */

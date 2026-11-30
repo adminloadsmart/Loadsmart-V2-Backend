@@ -265,6 +265,7 @@ export class TransporterService {
       const name = input.name.trim();
       if (await this.repository.findByPhone(tenantId, input.phone))
         throw new ConflictError(`A transporter with phone "${input.phone}" already exists`);
+      await this.assertGstinFree(tenantId, input.gstin);
       const extra: TransporterColumns = {
         ...(input.gstin
           ? await this.gstColumns(tenantId, input.gstin, input.gstVerificationId, name, input)
@@ -398,6 +399,12 @@ export class TransporterService {
     }
   }
 
+  /** One GSTIN, one transporter per tenant (other tenants may hold the same transporter). */
+  private async assertGstinFree(tenantId: string, gstin: string | null | undefined, id?: string) {
+    if (gstin && (await this.repository.findByGstin(tenantId, gstin, id)))
+      throw new ConflictError(`A transporter with GSTIN "${gstin}" already exists`);
+  }
+
   private async assertNotInUse(tenantId: string, id: string, action: string) {
     const activeLoads = await this.usage.activeLoads(tenantId, { kind: 'transporter', id });
     if (activeLoads.length)
@@ -432,6 +439,7 @@ export class TransporterService {
       const extra: TransporterColumns = { ...truckTypeColumns(truckType) };
       const gstin = input.gstin === undefined ? existing.gstin : input.gstin;
       const gstinChanged = input.gstin !== undefined && input.gstin !== existing.gstin;
+      if (gstinChanged) await this.assertGstinFree(tenantId, gstin, id);
       if (gstVerificationId || gstinChanged) {
         Object.assign(
           extra,
