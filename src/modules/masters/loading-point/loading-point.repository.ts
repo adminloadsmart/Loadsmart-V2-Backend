@@ -1,4 +1,5 @@
-import { DataSource, EntityManager, FindOptionsWhere, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, IsNull, Not, Repository } from 'typeorm';
+import { applyArchivedFilter } from '../../../shared/archive/archive-filter';
 import { LoadingPointEntity } from './entities/loading-point.entity';
 import { UserEntity } from '../../auth/entities/user.entity';
 import {
@@ -63,11 +64,12 @@ export class LoadingPointRepository {
     tenantId: string,
     filters: Omit<ListLoadingPointsFilters, 'page' | 'limit'>,
   ) {
-    const { search, city, status } = filters;
+    const { search, city, status, archived } = filters;
     const query = this.loadingPoints
       .createQueryBuilder('lp')
       .leftJoinAndMapOne('lp.createdByUser', UserEntity, 'creator', 'creator.id = lp.created_by')
-      .where('lp.tenant_id = :tenantId AND lp.deleted_at IS NULL', { tenantId });
+      .where('lp.tenant_id = :tenantId', { tenantId });
+    applyArchivedFilter(query, 'lp', archived);
     if (city) query.andWhere('lp.city = :city', { city });
     if (status) query.andWhere('lp.status = :status', { status });
     if (search)
@@ -98,8 +100,16 @@ export class LoadingPointRepository {
     return this.filteredQuery(tenantId, filters).take(max).getMany();
   }
 
+  /** Detail read — archived points included, so past loads can still open them. */
   findWithCreator(tenantId: string, id: string): Promise<LoadingPointWithCreator | null> {
-    return this.filteredQuery(tenantId, {}).andWhere('lp.id = :id', { id }).getOne();
+    return this.filteredQuery(tenantId, { archived: 'all' })
+      .andWhere('lp.id = :id', { id })
+      .getOne();
+  }
+
+  /** Active or archived — for reads (detail, usage, history) and restore, never for writes. */
+  findByIdIncludingArchived(tenantId: string, id: string): Promise<LoadingPointEntity | null> {
+    return this.loadingPoints.findOneBy({ id, tenantId });
   }
 
   /** Distinct cities with at least one loading point — feeds the city filter dropdown, which
@@ -163,5 +173,14 @@ export class LoadingPointRepository {
       { id, tenantId, deletedAt: IsNull() },
       { deletedAt: new Date(), updatedBy: deletedBy },
     );
+  }
+
+  /** Un-archive: clears `deleted_at`. Returns false if the point was not archived. */
+  async restore(tenantId: string, id: string, restoredBy: string | null): Promise<boolean> {
+    const result = await this.loadingPoints.update(
+      { id, tenantId, deletedAt: Not(IsNull()) },
+      { deletedAt: null, updatedBy: restoredBy },
+    );
+    return result.affected === 1;
   }
 }

@@ -1,3 +1,4 @@
+import { ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { PaginationInput } from '../../../shared/utils/pagination';
 import { LoadingPointStatus } from './loading-point.types';
 import { LocationSource } from '../../../shared/constants/location-source';
@@ -51,6 +52,7 @@ export interface ListLoadingPointsInput extends PaginationInput {
   search?: string;
   city?: string;
   status?: LoadingPointStatus;
+  archived?: ArchivedFilter;
 }
 
 export interface ListLoadingPointCitiesInput {
@@ -125,6 +127,7 @@ export interface ListLoadingPointsFilters {
   search?: string;
   city?: string;
   status?: LoadingPointStatus;
+  archived?: ArchivedFilter;
 }
 
 export interface LoadingPointParams {

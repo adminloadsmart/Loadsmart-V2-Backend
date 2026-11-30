@@ -9,6 +9,7 @@ import {
 import { TRANSPORTER_SORT_FIELDS } from './transporter.interface';
 import { gstinSchema } from '../gst/gst.validators';
 import { PICKER_BODIES } from '../vehicle/truck-type-picker.constants';
+import { archivedQuery } from '../../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
 const transporterParams = z.object({ transporterId: uuid });
@@ -94,6 +95,7 @@ const transporterListQuery = pagination.extend({
   status: z.enum(TRANSPORTER_STATUSES).optional(),
   sortBy: z.enum(TRANSPORTER_SORT_FIELDS).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
+  archived: archivedQuery,
 });
 
 export const transporterValidators = {
@@ -146,4 +148,5 @@ export const transporterValidators = {
       .refine((value) => Object.keys(value).length > 0, 'At least one field is required'),
   }),
   deleteTransporter: z.object({ params: transporterParams }),
+  restoreTransporter: z.object({ params: transporterParams }),
 };

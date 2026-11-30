@@ -136,6 +136,7 @@ export function toTransporterView(
     },
     rating: null as number | null,
     tripsDone: stats?.tripsDone ?? 0,
+    archivedAt: transporter.deletedAt,
   };
 }
 
@@ -379,7 +380,7 @@ export class TransporterService {
   }
   async get(tenantId: string, viewer: PermissionHolder, id: string) {
     try {
-      const transporter = await this.repository.findById(tenantId, id);
+      const transporter = await this.repository.findByIdIncludingArchived(tenantId, id);
       if (!transporter) throw new NotFoundError(`Transporter ${id} not found`);
       return toTransporterView(transporter, await this.repository.statsFor(tenantId, id), viewer);
     } catch (error) {
@@ -397,10 +398,21 @@ export class TransporterService {
     }
   }
 
+  /** For a load that already has this transporter (payments, history): archived ones included. */
+  async getTransporterForHistory(tenantId: string, id: string) {
+    try {
+      const transporter = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!transporter) throw new NotFoundError(`Transporter ${id} not found`);
+      return transporter;
+    } catch (error) {
+      rethrow(error, 'Failed to fetch transporter');
+    }
+  }
+
   /** Transporter detail drawer "LOADS MOVED", newest first. */
   async listLoads(tenantId: string, id: string, pagination: { page: number; limit: number }) {
     try {
-      if (!(await this.repository.findById(tenantId, id)))
+      if (!(await this.repository.findByIdIncludingArchived(tenantId, id)))
         throw new NotFoundError(`Transporter ${id} not found`);
       const result = await this.usage.loadHistory(
         tenantId,
@@ -417,7 +429,7 @@ export class TransporterService {
   /** Running loads (block inactivate/delete) plus live contracts (warned about, not blocking). */
   async usageOf(tenantId: string, id: string) {
     try {
-      if (!(await this.repository.findById(tenantId, id)))
+      if (!(await this.repository.findByIdIncludingArchived(tenantId, id)))
         throw new NotFoundError(`Transporter ${id} not found`);
       const [activeLoads, liveContracts] = await Promise.all([
         this.usage.activeLoads(tenantId, { kind: 'transporter', id }),
@@ -628,6 +640,42 @@ export class TransporterService {
       rethrow(error, 'Failed to delete transporter');
     }
   }
+  /** Un-archive a transporter. Blocked if its phone or GSTIN now belongs to an active one. */
+  async restore(tenantId: string, actorId: string, viewer: PermissionHolder, id: string) {
+    try {
+      const existing = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!existing) throw new NotFoundError(`Transporter ${id} not found`);
+      if (!existing.deletedAt) throw new ConflictError('Transporter is not archived');
+      if (existing.phone && (await this.repository.findByPhone(tenantId, existing.phone)))
+        throw new ConflictError(
+          `Cannot restore — an active transporter already uses phone ${existing.phone}`,
+        );
+      await this.assertGstinFree(tenantId, existing.gstin, id);
+      const restored = await this.repository
+        .restore(tenantId, id, actorId)
+        .catch((error: unknown) => {
+          if (isUniqueViolation(error))
+            throw new ConflictError(
+              'Cannot restore — an active transporter already uses the same code, phone or GSTIN',
+            );
+          throw error;
+        });
+      if (!restored) throw new ConflictError('Transporter restore failed');
+      const value = await this.repository.findById(tenantId, id);
+      if (!value) throw new NotFoundError(`Transporter ${id} not found`);
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: 'TRANSPORTER_RESTORED',
+        resourceType: 'transporter',
+        newData: this.snapshot(value),
+      });
+      return toTransporterView(value, await this.repository.statsFor(tenantId, id), viewer);
+    } catch (error) {
+      rethrow(error, 'Failed to restore transporter');
+    }
+  }
+
   private snapshot(value: TransporterEntity) {
     return {
       id: value.id,

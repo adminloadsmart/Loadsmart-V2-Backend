@@ -1,4 +1,5 @@
 import { ConflictError, NotFoundError, rethrow } from '../../shared/errors';
+import { isUniqueViolation } from '../maintenance/utils/unique-violation';
 import { GstinOwnerLookup, gstinUsedByTransporter } from '../masters/gstin-owner';
 import { CustomerDeliveryPointGeofenceSync } from './customer-delivery-point-geofence.sync';
 import { AuditService } from '../audit/audit.service';
@@ -41,6 +42,7 @@ export function toCustomerView(customer: CustomerWithCreator) {
       : null,
     registeredCity: customer.registeredCity ?? firstPoint?.city ?? null,
     deliveryPointCount: customer.deliveryPoints?.length ?? 0,
+    archivedAt: customer.deletedAt,
     balanceDue: null as { status: 'overdue' | 'due' | 'paid_on_time'; days: number } | null,
   };
 }
@@ -284,11 +286,20 @@ export class CustomerService {
       rethrow(error, 'Failed to export customers');
     }
   }
+  /** Detail — archived customers included (past loads link here), plus the unloading points
+   *  archived on their own, for the drawer's "Archived" section. */
   async get(tenantId: string, id: string) {
     try {
-      const value = await this.repository.findById(tenantId, id);
+      const value = await this.repository.findByIdIncludingArchived(tenantId, id);
       if (!value) throw new NotFoundError(`Customer ${id} not found`);
-      return toCustomerView(value);
+      const archivedDeliveryPoints = await this.repository.findArchivedPoints(tenantId, value);
+      return {
+        ...toCustomerView(value),
+        archivedDeliveryPoints: archivedDeliveryPoints.map((point) => ({
+          ...point,
+          archivedAt: point.deletedAt,
+        })),
+      };
     } catch (error) {
       rethrow(error, 'Failed to fetch customer');
     }
@@ -297,7 +308,7 @@ export class CustomerService {
   /** Detail drawer "LOADS" — newest first, with stage label + progress per load. */
   async listLoads(tenantId: string, id: string, pagination: { page: number; limit: number }) {
     try {
-      if (!(await this.repository.findById(tenantId, id)))
+      if (!(await this.repository.findByIdIncludingArchived(tenantId, id)))
         throw new NotFoundError(`Customer ${id} not found`);
       const result = await this.usage.loadHistory(
         tenantId,
@@ -314,7 +325,7 @@ export class CustomerService {
   /** "In use right now. LOAD-1049 is still running." — checked before Make inactive / delete. */
   async usageOf(tenantId: string, id: string) {
     try {
-      if (!(await this.repository.findById(tenantId, id)))
+      if (!(await this.repository.findByIdIncludingArchived(tenantId, id)))
         throw new NotFoundError(`Customer ${id} not found`);
       const activeLoads = await this.usage.activeLoads(tenantId, { kind: 'customer', id });
       return { inUse: activeLoads.length > 0, activeLoads };
@@ -513,6 +524,8 @@ export class CustomerService {
     }
   }
 
+  /** "Delete" archives: hidden from pickers and the default list, kept on past loads and reports.
+   *  Its unloading points and contacts are archived with it and come back on restore. */
   async delete(tenantId: string, actorId: string, id: string): Promise<void> {
     try {
       await this.assertNotInUse(tenantId, id, 'deleted');
@@ -531,6 +544,104 @@ export class CustomerService {
       });
     } catch (error) {
       rethrow(error, 'Failed to delete customer');
+    }
+  }
+
+  /** Un-archive a customer (with the points/contacts archived alongside it) and its geofences. */
+  async restore(tenantId: string, actorId: string, id: string) {
+    try {
+      const existing = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!existing) throw new NotFoundError(`Customer ${id} not found`);
+      if (!existing.deletedAt) throw new ConflictError('Customer is not archived');
+      if (existing.mobile && (await this.repository.findByMobile(tenantId, existing.mobile)))
+        throw new ConflictError(
+          `Cannot restore — an active customer already uses mobile ${existing.mobile}`,
+        );
+      await this.assertGstinFree(tenantId, existing.gstin, id);
+      const restored = await this.dataSource
+        .transaction((manager) => this.repository.restore(tenantId, id, actorId, manager))
+        .catch((error: unknown) => {
+          if (isUniqueViolation(error))
+            throw new ConflictError(
+              'Cannot restore — an active customer already uses the same code or mobile',
+            );
+          throw error;
+        });
+      if (!restored) throw new ConflictError('Customer restore failed');
+      const value = await this.repository.findById(tenantId, id);
+      if (!value) throw new NotFoundError(`Customer ${id} not found`);
+      await this.geofenceSync?.sync(value, actorId);
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: 'CUSTOMER_RESTORED',
+        resourceType: 'customer',
+        newData: { id, name: value.name, status: value.status },
+      });
+      return toCustomerView(value);
+    } catch (error) {
+      rethrow(error, 'Failed to restore customer');
+    }
+  }
+
+  /** Archive one unloading point: gone from the Post a load picker, kept on past loads. */
+  async archiveDeliveryPoint(tenantId: string, actorId: string, id: string, pointId: string) {
+    try {
+      const customer = await this.repository.findById(tenantId, id);
+      if (!customer) throw new NotFoundError(`Customer ${id} not found`);
+      const point = await this.repository.findPoint(tenantId, id, pointId);
+      if (!point || point.deletedAt)
+        throw new NotFoundError(`Unloading point ${pointId} not found`);
+      const activeLoads = await this.usage.activeLoads(tenantId, {
+        kind: 'delivery_points',
+        ids: [pointId],
+      });
+      if (activeLoads.length)
+        throw new ConflictError(
+          `Unloading point is in use right now — ${activeLoads[0].code} is still running, so it cannot be archived`,
+          { activeLoads },
+        );
+      if (!(await this.repository.archivePoint(tenantId, id, pointId)))
+        throw new NotFoundError(`Unloading point ${pointId} not found`);
+      const updated = await this.repository.findById(tenantId, id);
+      if (updated) await this.geofenceSync?.sync(updated, actorId);
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: 'CUSTOMER_DELIVERY_POINT_DELETED',
+        resourceType: 'customer',
+        oldData: { id, deliveryPointId: pointId, location: point.location },
+      });
+    } catch (error) {
+      rethrow(error, 'Failed to archive unloading point');
+    }
+  }
+
+  /** Un-archive one unloading point. Its customer has to be active (not archived) first. */
+  async restoreDeliveryPoint(tenantId: string, actorId: string, id: string, pointId: string) {
+    try {
+      const customer = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!customer) throw new NotFoundError(`Customer ${id} not found`);
+      if (customer.deletedAt)
+        throw new ConflictError('Restore the customer before restoring its unloading points');
+      const point = await this.repository.findPoint(tenantId, id, pointId);
+      if (!point) throw new NotFoundError(`Unloading point ${pointId} not found`);
+      if (!point.deletedAt) throw new ConflictError('Unloading point is not archived');
+      if (!(await this.repository.restorePoint(tenantId, id, pointId)))
+        throw new ConflictError('Unloading point restore failed');
+      const updated = await this.repository.findById(tenantId, id);
+      if (!updated) throw new NotFoundError(`Customer ${id} not found`);
+      await this.geofenceSync?.sync(updated, actorId);
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: 'CUSTOMER_DELIVERY_POINT_RESTORED',
+        resourceType: 'customer',
+        newData: { id, deliveryPointId: pointId, location: point.location },
+      });
+      return toCustomerView(updated);
+    } catch (error) {
+      rethrow(error, 'Failed to restore unloading point');
     }
   }
 }

@@ -1,3 +1,4 @@
+import { ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { PaginationInput } from '../../../shared/utils/pagination';
 import {
   ProductApprovalStatus,
@@ -59,4 +60,5 @@ export interface ListProductsInput extends PaginationInput {
   search?: string;
   status?: ProductStatus;
   approvalStatus?: ProductApprovalStatus;
+  archived?: ArchivedFilter;
 }

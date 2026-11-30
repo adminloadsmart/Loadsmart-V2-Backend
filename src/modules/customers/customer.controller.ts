@@ -101,4 +101,35 @@ export class CustomerController {
     );
     respond(res, { success: true });
   };
+  restore = async (req: Request, res: Response) =>
+    respond(
+      res,
+      await this.service.restore(
+        requireTenantId(req),
+        req.user!.id,
+        (req.params as unknown as CustomerParams).customerId,
+      ),
+    );
+  archiveDeliveryPoint = async (req: Request, res: Response) => {
+    const params = req.params as unknown as CustomerParams & { deliveryPointId: string };
+    await this.service.archiveDeliveryPoint(
+      requireTenantId(req),
+      req.user!.id,
+      params.customerId,
+      params.deliveryPointId,
+    );
+    respond(res, { success: true });
+  };
+  restoreDeliveryPoint = async (req: Request, res: Response) => {
+    const params = req.params as unknown as CustomerParams & { deliveryPointId: string };
+    respond(
+      res,
+      await this.service.restoreDeliveryPoint(
+        requireTenantId(req),
+        req.user!.id,
+        params.customerId,
+        params.deliveryPointId,
+      ),
+    );
+  };
 }

@@ -78,4 +78,9 @@ export class ContractController {
     await this.service.delete(requireTenantId(req), req.user!.id, String(req.params.contractId));
     respond(res, { success: true });
   };
+  restore = async (req: Request, res: Response) =>
+    respond(
+      res,
+      await this.service.restore(requireTenantId(req), req.user!.id, String(req.params.contractId)),
+    );
 }

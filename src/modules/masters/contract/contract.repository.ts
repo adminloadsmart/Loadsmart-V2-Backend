@@ -1,4 +1,5 @@
-import { Brackets, DataSource, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
+import { Brackets, DataSource, IsNull, Not, Repository, SelectQueryBuilder } from 'typeorm';
+import { applyArchivedFilter, ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { TransporterContractEntity } from './entities/transporter-contract.entity';
 import { CONTRACT_EXPIRING_WINDOW_DAYS } from './contract.types';
 import { ContractLane, ListContractsInput } from './contract.interface';
@@ -33,11 +34,14 @@ export class ContractRepository {
     return this.contracts.save(this.contracts.create({ ...data, deletedAt: null }));
   }
 
-  private withTransporter() {
-    return this.contracts
+  /** Contracts with their transporter. Defaults to live (non-archived) contracts only, which is
+   *  what lane allocation and the overlap rules must see. */
+  private withTransporter(archived: ArchivedFilter = 'false') {
+    const query = this.contracts
       .createQueryBuilder('c')
       .leftJoinAndSelect('c.transporter', 'transporter')
-      .where('c.deleted_at IS NULL');
+      .where('1 = 1');
+    return applyArchivedFilter(query, 'c', archived);
   }
 
   findById(tenantId: string, id: string) {
@@ -46,8 +50,17 @@ export class ContractRepository {
       .getOne();
   }
 
+  /** Active or archived — for the detail read and restore, never for writes or lane rules. */
+  findByIdIncludingArchived(tenantId: string, id: string) {
+    return this.withTransporter('all')
+      .andWhere('c.tenant_id = :tenantId AND c.id = :id', { tenantId, id })
+      .getOne();
+  }
+
   private filtered(tenantId: string, input: Omit<ListContractsInput, 'page' | 'limit'>) {
-    const query = this.withTransporter().andWhere('c.tenant_id = :tenantId', { tenantId });
+    const query = this.withTransporter(input.archived).andWhere('c.tenant_id = :tenantId', {
+      tenantId,
+    });
     if (input.transporterId)
       query.andWhere('c.transporter_id = :transporterId', { transporterId: input.transporterId });
     if (input.status) query.andWhere(`(${STATUS_SQL[input.status]})`);
@@ -128,6 +141,15 @@ export class ContractRepository {
       { id, tenantId, deletedAt: IsNull() },
       { deletedAt: new Date(), updatedBy: actorId },
     );
+  }
+
+  /** Un-archive. Returns false if it was not archived. */
+  async restore(tenantId: string, id: string, actorId: string): Promise<boolean> {
+    const result = await this.contracts.update(
+      { id, tenantId, deletedAt: Not(IsNull()) },
+      { deletedAt: null, updatedBy: actorId },
+    );
+    return result.affected === 1;
   }
 
   count(tenantId: string) {

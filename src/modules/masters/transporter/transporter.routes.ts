@@ -80,6 +80,13 @@ export function createTransporterRoutes(
     validate(transporterValidators.deleteTransporter),
     asyncHandler(controller.deleteTransporter),
   );
+  // Un-archive a transporter "deleted" above.
+  router.post(
+    '/transporters/:transporterId/restore',
+    canWrite,
+    validate(transporterValidators.restoreTransporter),
+    asyncHandler(controller.restoreTransporter),
+  );
 
   return router;
 }

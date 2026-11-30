@@ -1,3 +1,4 @@
+import { ArchivedFilter } from '../../shared/archive/archive-filter';
 import { CustomerGstStatus, CustomerInvoiceAgainst, CustomerStatus } from './utils/customer.status';
 
 /** An unloading point. With `id` on update it edits that row in place; without one it's new. */
@@ -105,6 +106,7 @@ export interface ListCustomersInput {
   search?: string;
   status?: CustomerStatus;
   gstVerificationStatus?: CustomerGstStatus;
+  archived?: ArchivedFilter;
 }
 
 export interface CustomerParams {

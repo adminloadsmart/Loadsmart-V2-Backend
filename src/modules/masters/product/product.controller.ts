@@ -72,6 +72,15 @@ export class ProductController {
     );
     respond(res, { success: true });
   };
+  restoreProduct = async (req: Request, res: Response) =>
+    respond(
+      res,
+      await this.productService.restore(
+        requireTenantId(req),
+        req.user!.id,
+        String(req.params.productId),
+      ),
+    );
   setProductStatus = async (req: Request, res: Response) =>
     respond(
       res,

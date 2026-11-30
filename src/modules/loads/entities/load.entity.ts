@@ -526,7 +526,7 @@ export class LoadEntity {
   @Column({ name: 'loading_point_id', type: 'uuid', nullable: true })
   loadingPointId!: string | null;
 
-  @ManyToOne(() => LoadingPointEntity, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => LoadingPointEntity, { nullable: true, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'loading_point_id' })
   loadingPoint!: LoadingPointEntity | null;
 

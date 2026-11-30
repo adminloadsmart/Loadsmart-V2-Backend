@@ -6,6 +6,7 @@ import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadPaymentEntity } from '../../loads/entities/load-payment.entity';
 import { TransporterContractEntity } from '../contract/entities/transporter-contract.entity';
 import { ValidationError } from '../../../shared/errors';
+import { applyArchivedFilter } from '../../../shared/archive/archive-filter';
 import {
   CreateTransporterInput,
   ListTransportersInput,
@@ -94,6 +95,18 @@ export class TransporterRepository {
       .addOrderBy('lane.sort_order', 'ASC')
       .getOne();
   }
+  /** Active or archived — for reads (detail, usage, history, payments on past loads) and
+   *  restore, never for picking a transporter onto a new load. */
+  findByIdIncludingArchived(tenantId: string, id: string) {
+    return this.transporters
+      .createQueryBuilder('t')
+      .leftJoinAndSelect('t.contacts', 'contact', 'contact.deleted_at IS NULL')
+      .leftJoinAndSelect('t.lanes', 'lane', 'lane.deleted_at IS NULL')
+      .where('t.tenant_id = :tenantId AND t.id = :id', { tenantId, id })
+      .orderBy('contact.sort_order', 'ASC')
+      .addOrderBy('lane.sort_order', 'ASC')
+      .getOne();
+  }
   findByPhone(tenantId: string, phone: string) {
     return this.transporters.findOneBy({ tenantId, phone, deletedAt: IsNull() });
   }
@@ -160,7 +173,7 @@ export class TransporterRepository {
 
   private aggregateQuery(
     tenantId: string,
-    input: Pick<ListTransportersInput, 'search' | 'status'>,
+    input: Pick<ListTransportersInput, 'search' | 'status' | 'archived'>,
   ) {
     const query = this.transporters
       .createQueryBuilder('t')
@@ -187,7 +200,8 @@ export class TransporterRepository {
         'paid',
         'paid.transporter_id = t.id',
       )
-      .where('t.tenant_id = :tenantId AND t.deleted_at IS NULL', { tenantId });
+      .where('t.tenant_id = :tenantId', { tenantId });
+    applyArchivedFilter(query, 't', input.archived);
     if (input.status) query.andWhere('t.status = :status', { status: input.status });
     if (input.search)
       query.andWhere(
@@ -326,6 +340,15 @@ export class TransporterRepository {
       { id, tenantId, deletedAt: IsNull() },
       { deletedAt: new Date(), updatedBy },
     );
+  }
+
+  /** Un-archive. Returns false if it was not archived. */
+  async restore(tenantId: string, id: string, updatedBy: string): Promise<boolean> {
+    const result = await this.transporters.update(
+      { id, tenantId, deletedAt: Not(IsNull()) },
+      { deletedAt: null, updatedBy },
+    );
+    return result.affected === 1;
   }
 
   transaction<T>(work: (manager: EntityManager) => Promise<T>): Promise<T> {

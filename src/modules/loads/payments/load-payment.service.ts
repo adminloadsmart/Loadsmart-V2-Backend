@@ -210,7 +210,7 @@ export class LoadPaymentService {
       }
 
       const transporter = load.transporterId
-        ? await this.transporterService.getTransporter(tenantId, load.transporterId)
+        ? await this.transporterService.getTransporterForHistory(tenantId, load.transporterId)
         : null;
       const dueDate = transporter
         ? toDateString(

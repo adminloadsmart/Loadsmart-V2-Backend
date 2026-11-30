@@ -1,3 +1,4 @@
+import { ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { PaginationInput } from '../../../shared/utils/pagination';
 import { ContractBillingUnit, ContractDisplayStatus, ContractSortField } from './contract.types';
 
@@ -29,6 +30,7 @@ export interface ListContractsInput extends PaginationInput {
   transporterId?: string;
   sortBy?: ContractSortField;
   sortOrder?: 'asc' | 'desc';
+  archived?: ArchivedFilter;
 }
 
 export interface LaneAllocationInput extends ContractLane {

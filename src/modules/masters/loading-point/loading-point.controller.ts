@@ -103,4 +103,14 @@ export class LoadingPointController {
     );
     respond(res, { success: true });
   };
+
+  restoreLoadingPoint = async (req: Request, res: Response) =>
+    respond(
+      res,
+      await this.loadingPointService.restore(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadingPointId as string,
+      ),
+    );
 }

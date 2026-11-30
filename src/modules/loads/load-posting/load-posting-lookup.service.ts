@@ -381,7 +381,8 @@ export class LoadPostingLookupService {
   async pastLoads(tenantId: string, customerId?: string) {
     try {
       if (customerId) {
-        const [customer] = await this.repository.findCustomers(tenantId, [customerId]);
+        // Archived customers keep their history, so their past loads still list.
+        const customer = await this.repository.findCustomerIncludingArchived(tenantId, customerId);
         if (!customer) throw new NotFoundError(`Customer ${customerId} not found`);
       }
       const postings = await this.repository.listRecentPostings(

@@ -37,6 +37,7 @@ export function toLoadingPointView(point: LoadingPointWithCreator) {
       ? { id: createdByUser.id, fullName: createdByUser.fullName }
       : null,
     recordSource,
+    archivedAt: point.deletedAt,
   };
 }
 
@@ -162,7 +163,7 @@ export class LoadingPointService {
   /** "In use right now. LOAD-1049 is still running." — the Retire drawer checks this first. */
   async usageOf(tenantId: string, id: string) {
     try {
-      const value = await this.repository.findById(tenantId, id);
+      const value = await this.repository.findByIdIncludingArchived(tenantId, id);
       if (!value) throw new NotFoundError(`Loading point ${id} not found`);
       const activeLoads = await this.usage.activeLoads(tenantId, { kind: 'loading_point', id });
       return { inUse: activeLoads.length > 0, activeLoads };
@@ -373,6 +374,7 @@ export class LoadingPointService {
     }
   }
 
+  /** "Delete" archives: hidden from pickers and the default list, kept on past loads and reports. */
   async delete(tenantId: string, actorId: string, id: string): Promise<void> {
     try {
       const existing = await this.repository.findById(tenantId, id);
@@ -389,6 +391,30 @@ export class LoadingPointService {
       });
     } catch (error) {
       rethrow(error, 'Failed to delete loading point');
+    }
+  }
+
+  /** Un-archive a loading point and bring its tracking geofence back. */
+  async restore(tenantId: string, actorId: string, id: string) {
+    try {
+      const existing = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!existing) throw new NotFoundError(`Loading point ${id} not found`);
+      if (!existing.deletedAt) throw new ConflictError('Loading point is not archived');
+      if (!(await this.repository.restore(tenantId, id, actorId)))
+        throw new ConflictError('Loading point restore failed');
+      const value = await this.repository.findById(tenantId, id);
+      if (!value) throw new NotFoundError(`Loading point ${id} not found`);
+      await this.geofenceSync?.upsert(value, actorId);
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'LOADING_POINT_RESTORED',
+        resourceType: 'loading_point',
+        newData: { id, title: value.title, status: value.status },
+      });
+      return toLoadingPointView(value);
+    } catch (error) {
+      rethrow(error, 'Failed to restore loading point');
     }
   }
 }

@@ -289,6 +289,11 @@ export class LoadPostingRepository {
     return this.customers.find({ where: { tenantId, id: In(ids), deletedAt: IsNull() } });
   }
 
+  /** Active or archived — for history reads (past loads of an archived customer), not pickers. */
+  findCustomerIncludingArchived(tenantId: string, id: string) {
+    return this.customers.findOneBy({ tenantId, id });
+  }
+
   /** Search the Customer master by name or customer code, anywhere in the text, ignoring case
    *  (PL-02). Rejected customers never show; each row carries its live unloading-point count. */
   async searchCustomers(tenantId: string, search: string | undefined, limit: number) {
