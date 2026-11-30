@@ -54,6 +54,7 @@ function setup({
     findLoad: async () => LOAD,
     findLiveLoadsmartBid: async () => bid,
     latestAnswer: async () => latestAnswer,
+    memoIdOfMessage: async () => null,
   };
   const record =
     (name: string) =>
@@ -65,9 +66,10 @@ function setup({
   const memos: MemoGateway = {
     getCurrent: async () => {
       if (memoStatus === null) throw new NotFoundError('no memo');
-      return { status: memoStatus, vehicleNumber: 'PB10AB1234' };
+      return { id: 'memo-1', status: memoStatus, vehicleNumber: 'PB10AB1234' };
     },
     accept: record('acceptMemo'),
+    reject: record('rejectMemo'),
   };
   const bids: ShipperBidGateway = {
     acceptBid: record('acceptBid'),

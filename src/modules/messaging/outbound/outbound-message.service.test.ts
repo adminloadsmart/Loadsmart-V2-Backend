@@ -37,6 +37,9 @@ class FakeStore implements OutboundMessageStore {
   async findInboundProviderMessageId(inboundId: string) {
     return `wamid.${inboundId}`;
   }
+  async findMessageLog(messageLogId: string) {
+    return this.logs.find((log) => log.id === messageLogId) ?? null;
+  }
 }
 
 class FakeQueue implements JobQueue {
