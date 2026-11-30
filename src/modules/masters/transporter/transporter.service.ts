@@ -199,6 +199,24 @@ export function verifiedTransporterGstColumns(
   };
 }
 
+/** GST columns when the register knows the GSTIN but the entered name is not its legal/trade
+ *  name (e.g. another company's GSTIN). Kept, but 'failed' with the reason — never 'verified',
+ *  and nothing (constitution, address) is copied from a register entry that isn't this party. */
+export function nameMismatchTransporterGstColumns(
+  verified: Pick<GstVerificationEntity, 'id' | 'createdAt' | 'legalName' | 'tradeName'>,
+  name: string,
+): TransporterColumns {
+  const registryName = verified.legalName ?? verified.tradeName;
+  return {
+    gstVerificationStatus: 'failed',
+    gstVerificationId: verified.id,
+    gstVerifiedAt: verified.createdAt,
+    gstRegistryName: verified.legalName,
+    gstNameMatched: false,
+    gstVerificationError: `Name "${name}" does not match GST legal name "${registryName}"`,
+  };
+}
+
 export class TransporterService {
   constructor(
     private readonly repository: TransporterRepository,
@@ -460,6 +478,39 @@ export class TransporterService {
             state: columns.state === undefined ? existing.state : columns.state,
             pinCode: columns.pinCode === undefined ? existing.pinCode : columns.pinCode,
           }),
+        );
+      } else if (
+        name &&
+        name !== existing.name &&
+        existing.gstRegistryName &&
+        existing.gstVerificationId &&
+        existing.gstVerifiedAt &&
+        (existing.gstVerificationStatus === 'verified' ||
+          (existing.gstVerificationStatus === 'failed' && existing.gstNameMatched === false))
+      ) {
+        // Renamed with the GSTIN unchanged: re-check the name against the stored register name,
+        // so a mismatch is flagged and fixing the name clears it.
+        const matched = gstNameMatches(name, {
+          legalName: existing.gstRegistryName,
+          tradeName: null,
+        });
+        Object.assign(
+          extra,
+          matched === false
+            ? nameMismatchTransporterGstColumns(
+                {
+                  id: existing.gstVerificationId,
+                  createdAt: existing.gstVerifiedAt,
+                  legalName: existing.gstRegistryName,
+                  tradeName: null,
+                },
+                name,
+              )
+            : {
+                gstVerificationStatus: 'verified',
+                gstNameMatched: matched,
+                gstVerificationError: null,
+              },
         );
       }
       const accountNumber =
