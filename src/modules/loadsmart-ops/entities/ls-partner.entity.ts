@@ -9,7 +9,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { BrokerEntity } from '../../loads/brokers/broker.entity';
+import { BrokerEntity } from '../../brokers/broker.entity';
 import { LsPartnerLaneEntity } from './ls-partner-lane.entity';
 import { LsPartnerTruckTypeEntity } from './ls-partner-truck-type.entity';
 import { PARTNER_STATUSES, PARTNER_TYPES, PartnerStatus, PartnerType } from '../loadsmart.types';
@@ -28,7 +28,7 @@ export class LsPartnerEntity {
   @Column({ type: 'varchar', length: 15 })
   phone!: string;
 
-  /** The loads.brokers row this partner stands for — brokers are the master Placement matches
+  /** The brokers.brokers row this partner stands for — brokers are the master Placement matches
    *  loads against (lane-matching); a matched broker gets this partner row for its bids. */
   @Column({ name: 'broker_id', type: 'uuid', nullable: true })
   brokerId!: string | null;
@@ -46,6 +46,12 @@ export class LsPartnerEntity {
   /** TDS deducted on the partner's payments (194C) — 0 when a no-TDS declaration is on file. */
   @Column({ name: 'tds_percent', type: 'numeric', precision: 5, scale: 2, default: 1 })
   tdsPercent!: string;
+
+  @Column({ name: 'bank_account_name', type: 'varchar', length: 150, nullable: true })
+  bankAccountName!: string | null;
+
+  @Column({ name: 'bank_name', type: 'varchar', length: 100, nullable: true })
+  bankName!: string | null;
 
   @Column({ name: 'bank_account_number', type: 'varchar', length: 30, nullable: true })
   bankAccountNumber!: string | null;
