@@ -1188,12 +1188,26 @@ export class LsSourcingService extends LsServiceBase {
     });
   };
 
-  /** Another bid won, or the shipper assigned a truck themselves — Loadsmart lost the load. */
+  /** Another bid won, or the shipper assigned a truck themselves — Loadsmart lost the load.
+   *  A `won` sourcing counts too: after a truck cancellation that reopens the load, the shipper
+   *  may give it to their own transporter, and a sourcing left `won` would show that load as
+   *  Loadsmart's (closed with no Loadsmart invoice) on the console. */
   async markLostIfAssignedElsewhere(load: LoadEntity): Promise<void> {
+    if (load.route === 'loadsmart') return;
     const sourcing = await this.repository.findSourcingByLoad(load.id);
-    if (sourcing && ['pending_approval', 'posted', 'bid_sent'].includes(sourcing.status)) {
-      await this.repository.updateSourcing(sourcing.id, { status: 'lost' });
+    if (!sourcing || !['pending_approval', 'posted', 'bid_sent', 'won'].includes(sourcing.status)) {
+      return;
     }
+    await this.repository.updateSourcing(sourcing.id, { status: 'lost' });
+    await this.loadActivityService.record(
+      load.tenantId,
+      load.id,
+      load.updatedBy,
+      'LOADSMART_STEP',
+      sourcing.status,
+      'sourcing_lost',
+      { route: load.route },
+    );
   }
 
   // --- 9–12 · Driver, Verification, memo ---------------------------------------------------

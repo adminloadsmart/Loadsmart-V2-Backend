@@ -5,7 +5,7 @@ import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadDocumentEntity } from '../loads/documents/load-document.entity';
 import { LoadStageHistoryEntity } from '../loads/entities/load-stage-history.entity';
 import { LoadEntity } from '../loads/entities/load.entity';
-import { LoadStatus } from '../loads/utils/loads.types';
+import { LoadRoute, LoadStatus } from '../loads/utils/loads.types';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { LoadClaimEntity } from './entities/load-claim.entity';
 import { LsInvoiceEntity } from './entities/ls-invoice.entity';
@@ -42,6 +42,7 @@ export interface AllLoadsRow {
   loadId: string;
   code: string;
   status: LoadStatus;
+  route: LoadRoute | null;
   vehicleNumber: string | null;
   driverName: string | null;
   driverNumber: string | null;
@@ -153,6 +154,7 @@ export class ConsoleRepository {
         'l.id AS "loadId"',
         'l.code AS "code"',
         'l.status AS "status"',
+        'l.route AS "route"',
         'l.vehicleNumber AS "vehicleNumber"',
         'l.driverName AS "driverName"',
         'l.driverNumber AS "driverNumber"',

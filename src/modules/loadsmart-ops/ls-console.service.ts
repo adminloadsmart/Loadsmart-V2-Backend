@@ -167,7 +167,10 @@ export class LsConsoleService {
       movement: { status: row.status, since: row.lastStageAt },
       money: this.money(see, row.shipperTrip, row.carrierTrip),
       carrierAdvance: see.carrier ? (row.advanceStatus ?? 'not_raised') : undefined,
-      invoice: see.shipper ? (row.invoiceStatus ?? 'not_issued') : undefined,
+      // A load Loadsmart doesn't run is never billed by Loadsmart — not "not issued".
+      invoice: see.shipper
+        ? (row.invoiceStatus ?? (team === 'off_loadsmart' ? 'not_applicable' : 'not_issued'))
+        : undefined,
       owners: { placement: row.placementOwnerId, tracking: row.trackingOwnerId },
       team,
     };
@@ -323,6 +326,7 @@ export class LsConsoleService {
       team: teamHolding({
         sourcingStatus: sourcing.status,
         loadStatus: load.status,
+        loadRoute: load.route,
         claimOpen: claim?.status === 'open',
         invoiceStatus: invoice?.status ?? null,
         carrierBalancePaid: balance?.status === 'paid',
@@ -731,6 +735,7 @@ export class LsConsoleService {
     return teamHolding({
       sourcingStatus: row.sourcingStatus,
       loadStatus: row.status,
+      loadRoute: row.route,
       claimOpen: row.claimStatus === 'open',
       invoiceStatus: row.invoiceStatus,
       carrierBalancePaid: row.balanceStatus === 'paid',
