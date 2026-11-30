@@ -5,6 +5,7 @@ import { LoadRecipientEntity } from '../../loads/load-posting/entities/load-reci
 import { LoadPostingEntity } from '../../loads/load-posting/entities/load-posting.entity';
 import { PostAddress, RecipientReply } from '../../loads/load-posting/utils/load-posting.types';
 import { BID_WINDOW_MS } from '../../loads/bids/bid-rules';
+import { sortByLoadCode } from '../../loads/utils/code.util';
 import {
   INDENT_OFFER_LOOKBACK_MS,
   LANE_LABEL_MAX_LENGTH,
@@ -109,14 +110,15 @@ export class TypeormTransporterOfferStore implements TransporterOfferStore {
       .getMany();
     if (recipients.length === 0) return [];
 
-    const loads = await this.dataSource.getRepository(LoadEntity).find({
-      where: {
-        postingId: In([...new Set(recipients.map((recipient) => recipient.postingId))]),
-        status: In([...WHATSAPP_ANSWERABLE_LOAD_STATUSES]),
-        postingType: In([...WHATSAPP_ANSWERABLE_POSTING_TYPES]),
-      } as never,
-      order: { code: 'ASC' },
-    });
+    const loads = sortByLoadCode(
+      await this.dataSource.getRepository(LoadEntity).find({
+        where: {
+          postingId: In([...new Set(recipients.map((recipient) => recipient.postingId))]),
+          status: In([...WHATSAPP_ANSWERABLE_LOAD_STATUSES]),
+          postingType: In([...WHATSAPP_ANSWERABLE_POSTING_TYPES]),
+        } as never,
+      }),
+    );
     const onBehalf = await this.acceptedOnBehalf(loads);
     return recipients.flatMap((recipient) =>
       loads

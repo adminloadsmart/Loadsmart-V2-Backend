@@ -3,6 +3,7 @@ import { AppError } from '../../../shared/errors';
 import { UserEntity } from '../../auth/entities/user.entity';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import { LoadEntity } from '../../loads/entities/load.entity';
+import { sortByLoadCode } from '../../loads/utils/code.util';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import {
   LANE_LABEL_MAX_LENGTH,
@@ -287,30 +288,32 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
 
   async findLoadsAwaitingMemo(user: ShipperUser): Promise<ShipperLoad[]> {
     if (!user.tenantId) return [];
-    const loads = await this.dataSource.getRepository(LoadEntity).find({
-      where: {
-        tenantId: user.tenantId,
-        createdBy: user.id,
-        status: MEMO_WAITING_LOAD_STATUS,
-        memoAcceptedAt: IsNull(),
-      },
-      order: { code: 'ASC' },
-    });
+    const loads = sortByLoadCode(
+      await this.dataSource.getRepository(LoadEntity).find({
+        where: {
+          tenantId: user.tenantId,
+          createdBy: user.id,
+          status: MEMO_WAITING_LOAD_STATUS,
+          memoAcceptedAt: IsNull(),
+        },
+      }),
+    );
     return loads.filter((load) => load.awardedBidId).map(toShipperLoad);
   }
 
   async findLoadsWithLoadsmartBid(user: ShipperUser): Promise<ShipperLoad[]> {
     if (!user.tenantId) return [];
-    const loads = await this.dataSource.getRepository(LoadEntity).find({
-      where: {
-        tenantId: user.tenantId,
-        createdBy: user.id,
-        postingType: 'market_fleet',
-        status: In([...WHATSAPP_ANSWERABLE_LOAD_STATUSES]),
-        awardedBidId: IsNull(),
-      },
-      order: { code: 'ASC' },
-    });
+    const loads = sortByLoadCode(
+      await this.dataSource.getRepository(LoadEntity).find({
+        where: {
+          tenantId: user.tenantId,
+          createdBy: user.id,
+          postingType: 'market_fleet',
+          status: In([...WHATSAPP_ANSWERABLE_LOAD_STATUSES]),
+          awardedBidId: IsNull(),
+        },
+      }),
+    );
     if (loads.length === 0) return [];
     const bids = await this.dataSource.getRepository(LoadBidEntity).find({
       where: {

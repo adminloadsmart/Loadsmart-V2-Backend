@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { EntityManager } from 'typeorm';
 import { CodeSequenceRepository } from './code-sequence.repository';
-import { LOAD_CODE_SEQUENCE_SCOPE, formatLoadCode } from '../utils/code.util';
+import { LOAD_CODE_SEQUENCE_SCOPE, formatLoadCode, sortByLoadCode } from '../utils/code.util';
 
 describe('CodeSequenceRepository.next', () => {
   it('bumps the counter with one upsert on the caller transaction and returns the new value', async () => {
@@ -28,5 +28,16 @@ describe('CodeSequenceRepository.next', () => {
       query: vi.fn().mockResolvedValue([{ value: '7' }]),
     } as unknown as EntityManager;
     await expect(new CodeSequenceRepository().next('requisition', 't-1', manager)).resolves.toBe(7);
+  });
+});
+
+describe('sortByLoadCode', () => {
+  it('orders codes by number across a digit boundary', () => {
+    const loads = [{ code: 'LOAD-10000' }, { code: 'LOAD-9999' }, { code: 'LOAD-10001' }];
+    expect(sortByLoadCode(loads).map((l) => l.code)).toEqual([
+      'LOAD-9999',
+      'LOAD-10000',
+      'LOAD-10001',
+    ]);
   });
 });
