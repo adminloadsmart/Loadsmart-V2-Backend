@@ -221,14 +221,34 @@ export class LoadStageService {
       const delivered = DELIVERED_LOAD_STATUSES.includes(to);
       if ((delivered || to === 'closed' || to === 'cancelled') && updated.vehicleId) {
         // Own-fleet loads carry a vehicleId — release it back to idle as soon as the load is
-        // delivered so it can take the next load; closing repeats the write harmlessly. Tracking
-        // moves have no actor, so fall back to the load's last editor.
-        const releasedBy = actorId ?? updated.updatedBy;
+        // delivered so it can take the next load. Tracking/system moves have no actor, and this
+        // move has just written updatedBy = null, so fall back to the load's editor before it.
+        const releasedBy = actorId ?? load.updatedBy ?? load.createdBy;
         if (releasedBy) {
-          await this.vehicleService.setOperationalStatus(tenantId, releasedBy, updated.vehicleId, {
-            operationalStatus: 'idle',
-            reason: `Load ${loadId} ${delivered ? 'delivered' : to}`,
-          });
+          try {
+            // Closing comes after Delivered, by which time the truck may already be on its next
+            // load — don't flip that trip back to idle.
+            const others = await this.repository.findActiveByVehicles(tenantId, [
+              updated.vehicleId,
+            ]);
+            if (!others.some((other) => other.id !== loadId)) {
+              await this.vehicleService.setOperationalStatus(
+                tenantId,
+                releasedBy,
+                updated.vehicleId,
+                {
+                  operationalStatus: 'idle',
+                  reason: `Load ${updated.code ?? loadId} ${delivered ? 'delivered' : to}`,
+                },
+              );
+            }
+          } catch (error) {
+            // The load move is already committed — a failed release must not fail it.
+            console.warn(
+              `[loads] could not release vehicle ${updated.vehicleId} of ${loadId}`,
+              error,
+            );
+          }
         }
       }
 

@@ -34,6 +34,8 @@ function marketOffer(overrides: Partial<TransporterOffer> = {}): TransporterOffe
     loadStatus: 'created',
     loadTransporterId: null,
     postedAt: new Date(NOW.getTime() - HOUR_MS),
+    reportingAt: new Date(NOW.getTime() + 5 * HOUR_MS),
+    bidWindowExtraMinutes: 0,
     priceMode: 'set_target',
     postedRate: '45000',
     laneLabel: 'Gurugram → Ludhiana · 24 ft',
@@ -174,14 +176,18 @@ describe('transporterStage (CTA sheet: Accept → truck number; Negotiate → ra
       'offered',
     );
     expect(transporterStage(marketOffer(), null, 'rejected', NOW)).toBe('closed');
+    // Reporting in 30 min: bidding closed 30 min ago (1 h before reporting) …
+    const nearReporting = { reportingAt: new Date(NOW.getTime() + HOUR_MS / 2) };
+    expect(transporterStage(marketOffer(nearReporting), null, null, NOW)).toBe('closed');
+    // … unless the window was extended, as on the web.
     expect(
       transporterStage(
-        marketOffer({ postedAt: new Date(NOW.getTime() - 5 * HOUR_MS) }),
+        marketOffer({ ...nearReporting, bidWindowExtraMinutes: 60 }),
         null,
         null,
         NOW,
       ),
-    ).toBe('closed');
+    ).toBe('offered');
     expect(transporterStage(marketOffer({ loadStatus: 'truck_assigned' }), null, null, NOW)).toBe(
       'closed',
     );

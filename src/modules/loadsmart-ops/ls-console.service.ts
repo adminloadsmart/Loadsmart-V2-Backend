@@ -23,6 +23,7 @@ import {
 } from './console-rules';
 import { AGEING_BUCKETS, AgeingBucket, ageingBucket } from './billing-rules';
 import { tripAmount } from './loadsmart-rules';
+import { carrierPaidWith, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { LoadsmartRepository } from './loadsmart.repository';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -166,7 +167,10 @@ export class LsConsoleService {
       movement: { status: row.status, since: row.lastStageAt },
       money: this.money(see, row.shipperTrip, row.carrierTrip),
       carrierAdvance: see.carrier ? (row.advanceStatus ?? 'not_raised') : undefined,
-      invoice: see.shipper ? (row.invoiceStatus ?? 'not_issued') : undefined,
+      // A load Loadsmart doesn't run is never billed by Loadsmart — not "not issued".
+      invoice: see.shipper
+        ? (row.invoiceStatus ?? (team === 'off_loadsmart' ? 'not_applicable' : 'not_issued'))
+        : undefined,
       owners: { placement: row.placementOwnerId, tracking: row.trackingOwnerId },
       team,
     };
@@ -271,6 +275,9 @@ export class LsConsoleService {
         status: charge.status,
         raisedByParty: charge.raisedByParty,
         withAdvance: charge.partnerPaymentId !== null,
+        // What each side pays it with — one rule for every screen (charge-paid-with.ts).
+        paidWith: shipperPaidWith(charge, load),
+        carrierPaidWith: carrierPaidWith(charge, advance),
         note: charge.note,
         createdAt: charge.createdAt,
         proof: charge.proofFileKey
@@ -319,6 +326,7 @@ export class LsConsoleService {
       team: teamHolding({
         sourcingStatus: sourcing.status,
         loadStatus: load.status,
+        loadRoute: load.route,
         claimOpen: claim?.status === 'open',
         invoiceStatus: invoice?.status ?? null,
         carrierBalancePaid: balance?.status === 'paid',
@@ -727,6 +735,7 @@ export class LsConsoleService {
     return teamHolding({
       sourcingStatus: row.sourcingStatus,
       loadStatus: row.status,
+      loadRoute: row.route,
       claimOpen: row.claimStatus === 'open',
       invoiceStatus: row.invoiceStatus,
       carrierBalancePaid: row.balanceStatus === 'paid',

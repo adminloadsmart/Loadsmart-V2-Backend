@@ -55,6 +55,7 @@ export function toProductView(product: ProductWithCreator, movedTonnes?: string)
     volumeCft:
       product.volumeCbm == null ? null : (Number(product.volumeCbm) * CFT_PER_CBM).toFixed(2),
     movedLast6MonthsTonnes: movedTonnes ?? '0.00',
+    archivedAt: product.deletedAt,
   };
 }
 
@@ -209,9 +210,13 @@ export class ProductService {
   }
   async get(tenantId: string, id: string) {
     try {
-      const product = await this.repository.findById(tenantId, id);
+      // Archived products stay readable — past loads link here.
+      const product = await this.repository.findByIdIncludingArchived(tenantId, id);
       if (!product) throw new NotFoundError(`Product ${id} not found`);
-      product.subItems = product.subItems.filter((item) => !item.deletedAt);
+      const archivedAt = product.deletedAt?.getTime();
+      product.subItems = product.subItems.filter(
+        (item) => !item.deletedAt || item.deletedAt.getTime() === archivedAt,
+      );
       const moved = await this.repository.movedTonnesSince(tenantId, [id], sixMonthsAgo());
       return toProductView(product, moved.get(id));
     } catch (error) {
@@ -365,10 +370,30 @@ export class ProductService {
         action: 'PRODUCT_DELETED',
         resourceType: 'product',
         oldData: { id, status: existing.status, approvalStatus: existing.approvalStatus },
-        newData: { id, deleted: true, status: 'inactive' },
+        newData: { id, deleted: true },
       });
     } catch (error) {
       rethrow(error, 'Failed to delete product');
+    }
+  }
+  /** Un-archive a product (with the sub-items archived alongside it). */
+  async restore(tenantId: string, actorId: string, id: string) {
+    try {
+      const existing = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!existing) throw new NotFoundError(`Product ${id} not found`);
+      if (!existing.deletedAt) throw new ConflictError('Product is not archived');
+      if (!(await this.repository.restore(tenantId, id)))
+        throw new ConflictError('Product restore failed');
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'PRODUCT_RESTORED',
+        resourceType: 'product',
+        newData: { id, status: existing.status, approvalStatus: existing.approvalStatus },
+      });
+      return this.get(tenantId, id);
+    } catch (error) {
+      rethrow(error, 'Failed to restore product');
     }
   }
   async setStatus(tenantId: string, actorId: string, id: string, status: 'active' | 'inactive') {

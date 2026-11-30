@@ -29,6 +29,11 @@ import { TransporterLaneEntity } from './transporter-lane.entity';
   unique: true,
   where: '"deleted_at" IS NULL',
 })
+// One GSTIN per active transporter — a shared GSTIN made contract uploads pick the wrong one.
+@Index('transporters_tenant_gstin_active_unique', ['tenantId', 'gstin'], {
+  unique: true,
+  where: '"gstin" IS NOT NULL AND "deleted_at" IS NULL',
+})
 @Index('transporters_tenant_code_unique', ['tenantId', 'code'], {
   unique: true,
   where: '"code" IS NOT NULL AND "deleted_at" IS NULL',

@@ -17,6 +17,7 @@ import {
 import { ImportSource } from '../../shared/import/upload';
 import { AuditService } from '../audit/audit.service';
 import { CustomerGstVerificationService } from './customer-gst-verification.service';
+import { GstinOwnerLookup, gstinUsedByTransporter } from '../masters/gstin-owner';
 
 export type { ImportReport, ImportRowError } from '../../shared/import/report';
 
@@ -26,6 +27,7 @@ export class CustomerImportService {
     private readonly customers: CustomerService,
     private readonly audit: AuditService,
     private readonly gstVerification: CustomerGstVerificationService,
+    private readonly gstinOwners?: Pick<GstinOwnerLookup, 'transporterWith'>,
   ) {}
 
   private async inspect(
@@ -77,6 +79,17 @@ export class CustomerImportService {
           message: isGstin
             ? `A customer with GSTIN "${input.gstin}" already exists`
             : `A customer with mobile "${input.mobile}" already exists`,
+        });
+        continue;
+      }
+      const transporter = input.gstin
+        ? await this.gstinOwners?.transporterWith(tenantId, input.gstin)
+        : null;
+      if (transporter) {
+        errors.push({
+          row: item.row,
+          field: 'GSTIN',
+          message: gstinUsedByTransporter(input.gstin!, transporter),
         });
         continue;
       }

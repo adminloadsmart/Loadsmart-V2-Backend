@@ -8,6 +8,7 @@ import {
   PRODUCT_PACKAGINGS,
   PRODUCT_STATUSES,
 } from './product.types';
+import { archivedQuery } from '../../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
 const fields = {
@@ -40,6 +41,7 @@ export const productValidators = {
       search: z.string().trim().min(1).optional(),
       status: z.enum(PRODUCT_STATUSES).optional(),
       approvalStatus: z.enum(PRODUCT_APPROVAL_STATUSES).optional(),
+      archived: archivedQuery,
     }),
   }),
   get: z.object({ params }),
@@ -48,6 +50,7 @@ export const productValidators = {
       search: z.string().trim().min(1).optional(),
       status: z.enum(PRODUCT_STATUSES).optional(),
       approvalStatus: z.enum(PRODUCT_APPROVAL_STATUSES).optional(),
+      archived: archivedQuery,
     }),
   }),
   create: z.object({
@@ -104,5 +107,6 @@ export const productValidators = {
     body: z.object({ reason: z.string().trim().min(1).max(1000) }).strict(),
   }),
   delete: z.object({ params }),
+  restore: z.object({ params }),
   status: z.object({ params, body: z.object({ status: z.enum(PRODUCT_STATUSES) }).strict() }),
 };

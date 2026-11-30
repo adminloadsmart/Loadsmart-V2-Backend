@@ -1,4 +1,5 @@
 import { GooglePlacesClient } from '../../adapters/google-places.client';
+import { GstinOwnerLookup } from './gstin-owner';
 import { MasterApprovalNotifier } from '../notifications/notifications.interface';
 import { DataSource } from 'typeorm';
 import { UlipClient } from '../../adapters/ulip.client';
@@ -98,6 +99,7 @@ export function createMastersModule(
   const gstController = new GstController(gstVerificationService);
 
   const transporterRepository = new TransporterRepository(dataSource);
+  const gstinOwners = new GstinOwnerLookup(dataSource);
   const transporterService = new TransporterService(
     transporterRepository,
     deps.auditService,
@@ -105,6 +107,7 @@ export function createMastersModule(
     gstVerificationService,
     masterUsageRepository,
     idfyClient,
+    gstinOwners,
   );
   const transporterController = new TransporterController(transporterService);
   // Bulk-imported GSTINs are verified in the background on the shared 'gst-verification' queue.
@@ -120,6 +123,7 @@ export function createMastersModule(
     transporterRepository,
     deps.auditService,
     transporterGstVerification,
+    gstinOwners,
   );
   const transporterImportController = new TransporterImportController(transporterImportService);
 

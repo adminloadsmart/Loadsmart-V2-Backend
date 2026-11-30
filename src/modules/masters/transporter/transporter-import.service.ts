@@ -1,4 +1,5 @@
 import { ValidationError } from '../../../shared/errors';
+import { GstinOwnerLookup, gstinUsedByCustomer } from '../gstin-owner';
 import {
   finishReport,
   ImportReport,
@@ -18,20 +19,22 @@ import { IMPORT_COLUMNS } from './transporter-import.columns';
 import { TransporterGstVerificationService } from './transporter-gst-verification.service';
 
 /** Settings → Transporters "Bulk Upload". Rows are validated like POST /masters/transporters,
- *  deduped on phone (in the file and against existing transporters) and created one by one, so a
+ *  deduped on phone and GSTIN (in the file and against existing transporters) and created one by one, so a
  *  bad row never stops the rest. GSTIN rows are queued for background GST verification. */
 export class TransporterImportService {
   constructor(
     private readonly transporters: TransporterService,
-    private readonly repository: Pick<TransporterRepository, 'findByPhone'>,
+    private readonly repository: Pick<TransporterRepository, 'findByPhone' | 'findByGstin'>,
     private readonly audit: AuditService,
     private readonly gstVerification: TransporterGstVerificationService,
+    private readonly gstinOwners?: Pick<GstinOwnerLookup, 'customerWith'>,
   ) {}
 
   private async inspect(parsed: ParsedTransporterSheet, tenantId: string) {
     const valid: { row: number; input: CreateTransporterInput }[] = [];
     const errors: ImportRowError[] = [];
     const phones = new Set<string>();
+    const gstins = new Set<string>();
 
     for (const item of parsed.rows) {
       const result = transporterValidators.createTransporter.safeParse({ body: item.input });
@@ -55,12 +58,40 @@ export class TransporterImportService {
         });
         continue;
       }
+      if (input.gstin && gstins.has(input.gstin)) {
+        errors.push({
+          row: item.row,
+          field: 'GSTIN',
+          message: 'Duplicate GSTIN — already used by an earlier row in this file',
+        });
+        continue;
+      }
       phones.add(input.phone);
+      if (input.gstin) gstins.add(input.gstin);
       if (await this.repository.findByPhone(tenantId, input.phone)) {
         errors.push({
           row: item.row,
           field: 'Phone',
           message: `A transporter with phone "${input.phone}" already exists`,
+        });
+        continue;
+      }
+      if (input.gstin && (await this.repository.findByGstin(tenantId, input.gstin))) {
+        errors.push({
+          row: item.row,
+          field: 'GSTIN',
+          message: `A transporter with GSTIN "${input.gstin}" already exists`,
+        });
+        continue;
+      }
+      const customer = input.gstin
+        ? await this.gstinOwners?.customerWith(tenantId, input.gstin)
+        : null;
+      if (customer) {
+        errors.push({
+          row: item.row,
+          field: 'GSTIN',
+          message: gstinUsedByCustomer(input.gstin!, customer),
         });
         continue;
       }

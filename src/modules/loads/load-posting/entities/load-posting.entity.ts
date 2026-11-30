@@ -92,7 +92,8 @@ export class LoadPostingEntity {
   @Column({ name: 'pickup_at', type: 'timestamptz' })
   pickupAt!: Date;
 
-  /** Hours Placement added to the 4-hour bid window ("Extend bid window"), in minutes. */
+  /** Minutes added to the bid window by "Extend bid window" (Placement or the shipper). Bidding
+   *  closes 1 hour before pickupAt; an extension never takes it past pickupAt. */
   @Column({ name: 'bid_window_extra_minutes', type: 'integer', default: 0 })
   bidWindowExtraMinutes!: number;
 

@@ -20,6 +20,14 @@ export const CHARGE_HEADS = [
 ] as const;
 export type ChargeHead = (typeof CHARGE_HEADS)[number];
 
+/** Charge heads that go with the advance (loading side); the rest go with the balance. */
+export const LOADING_SIDE_HEADS: readonly string[] = [
+  'loading',
+  'loading_detention',
+  'tarpaulin',
+  'overloading',
+];
+
 /** What the shipper adds on an own-transporter or indent load — `detention` is Loadsmart's. */
 export const TRANSPORTER_CHARGE_HEADS = CHARGE_HEADS.filter(
   (head): head is Exclude<ChargeHead, 'detention'> => head !== 'detention',

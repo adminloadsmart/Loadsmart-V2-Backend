@@ -1,4 +1,5 @@
-import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
+import { applyArchivedFilter } from '../../../shared/archive/archive-filter';
 import { ProductEntity } from './entities/product.entity';
 import { ProductSubItemEntity } from './entities/product-sub-item.entity';
 import { ListProductsInput } from './product.interface';
@@ -59,17 +60,27 @@ export class ProductRepository {
       relations: { subItems: true },
     });
   }
+  /** Active or archived — for reads (detail) and restore, never for writes. */
+  findByIdIncludingArchived(tenantId: string, id: string) {
+    return this.products.findOne({ where: { id, tenantId }, relations: { subItems: true } });
+  }
   async list(tenantId: string, input: ListProductsInput): Promise<[ProductWithCreator[], number]> {
     const qb = this.products
       .createQueryBuilder('product')
-      .leftJoinAndSelect('product.subItems', 'subItem', 'subItem.deleted_at IS NULL')
+      // An archived product shows the sub-items archived together with it (same stamp).
+      .leftJoinAndSelect(
+        'product.subItems',
+        'subItem',
+        '(subItem.deleted_at IS NULL OR subItem.deleted_at = product.deleted_at)',
+      )
       .leftJoinAndMapOne(
         'product.createdByUser',
         UserEntity,
         'creator',
         'creator.id = product.created_by',
       )
-      .where('product.tenant_id = :tenantId AND product.deleted_at IS NULL', { tenantId });
+      .where('product.tenant_id = :tenantId', { tenantId });
+    applyArchivedFilter(qb, 'product', input.archived);
     if (input.status) qb.andWhere('product.status = :status', { status: input.status });
     if (input.approvalStatus)
       qb.andWhere('product.approval_status = :approvalStatus', {
@@ -158,18 +169,31 @@ export class ProductRepository {
   async softDelete(tenantId: string, id: string, actorId: string) {
     await this.dataSource.transaction(async (manager) => {
       const now = new Date();
-      await manager
-        .getRepository(ProductEntity)
-        .update(
-          { id, tenantId, deletedAt: IsNull() },
-          { deletedAt: now, deletedBy: actorId, status: 'inactive' },
-        );
+      await manager.getRepository(ProductEntity).update(
+        { id, tenantId, deletedAt: IsNull() },
+        // Status is left as is, so a restore brings the product back the way it was.
+        { deletedAt: now, deletedBy: actorId },
+      );
       await manager
         .getRepository(ProductSubItemEntity)
         .update(
           { productId: id, tenantId, deletedAt: IsNull() },
           { deletedAt: now, deletedBy: actorId },
         );
+    });
+  }
+  /** Un-archive a product and the sub-items archived with it (same `deleted_at` stamp). */
+  async restore(tenantId: string, id: string): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const productRepo = manager.getRepository(ProductEntity);
+      const product = await productRepo.findOneBy({ id, tenantId, deletedAt: Not(IsNull()) });
+      if (!product?.deletedAt) return false;
+      const deletedAt = product.deletedAt;
+      await productRepo.update({ id, tenantId }, { deletedAt: null, deletedBy: null });
+      await manager
+        .getRepository(ProductSubItemEntity)
+        .update({ productId: id, tenantId, deletedAt }, { deletedAt: null, deletedBy: null });
+      return true;
     });
   }
 }

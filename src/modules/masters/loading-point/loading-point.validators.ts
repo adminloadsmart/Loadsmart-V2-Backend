@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { paginationQuery as pagination } from '../../../shared/validators/pagination';
 import { LOADING_POINT_STATUSES } from './loading-point.types';
+import { archivedQuery } from '../../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
 const phone = z
@@ -48,6 +49,7 @@ export const loadingPointValidators = {
       search: z.string().min(1).optional(),
       city: z.string().trim().min(1).max(100).optional(),
       status: z.enum(LOADING_POINT_STATUSES).optional(),
+      archived: archivedQuery,
     }),
   }),
   get: z.object({ params }),
@@ -56,6 +58,7 @@ export const loadingPointValidators = {
       search: z.string().min(1).optional(),
       city: z.string().trim().min(1).max(100).optional(),
       status: z.enum(LOADING_POINT_STATUSES).optional(),
+      archived: archivedQuery,
     }),
   }),
   listCities: z.object({
@@ -98,4 +101,5 @@ export const loadingPointValidators = {
     body: z.object({ reason: z.string().trim().min(1) }),
   }),
   delete: z.object({ params }),
+  restore: z.object({ params }),
 };

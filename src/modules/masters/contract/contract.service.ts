@@ -54,6 +54,7 @@ export function toContractView(contract: TransporterContractEntity) {
       : null,
     status: contractDisplayStatus(contract),
     daysToExpiry: daysUntil(contract.validTo),
+    archivedAt: contract.deletedAt,
   };
 }
 
@@ -192,7 +193,8 @@ export class ContractService {
 
   async get(tenantId: string, id: string) {
     try {
-      const contract = await this.repository.findById(tenantId, id);
+      // Archived contracts stay readable — postings priced from them link here.
+      const contract = await this.repository.findByIdIncludingArchived(tenantId, id);
       if (!contract) throw new NotFoundError(`Contract ${id} not found`);
       return toContractView(contract);
     } catch (error) {
@@ -284,7 +286,8 @@ export class ContractService {
     }
   }
 
-  /** "Delete contract — remove this agreed rate and priority from active indenting". */
+  /** "Delete contract — remove this agreed rate and priority from active indenting". Archives:
+   *  postings already priced from it keep the reference, and it can be restored. */
   async delete(tenantId: string, actorId: string, id: string) {
     try {
       const existing = await this.repository.findById(tenantId, id);
@@ -299,6 +302,50 @@ export class ContractService {
       });
     } catch (error) {
       rethrow(error, 'Failed to delete contract');
+    }
+  }
+
+  /**
+   * Un-archive a contract. Its transporter must still be active, and the lane rules (one contract
+   * per transporter per period, unique priority, share ≤ 100%) are checked again, since another
+   * contract may have taken its slot while it was archived.
+   */
+  async restore(tenantId: string, actorId: string, id: string) {
+    try {
+      const existing = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!existing) throw new NotFoundError(`Contract ${id} not found`);
+      if (!existing.deletedAt) throw new ConflictError('Contract is not archived');
+      await this.assertTransporterUsable(tenantId, existing.transporterId);
+      await this.assertLaneRules(
+        tenantId,
+        {
+          transporterId: existing.transporterId,
+          ...laneOf(existing),
+          agreedRate: Number(existing.agreedRate),
+          billingUnit: existing.billingUnit,
+          validFrom: existing.validFrom,
+          validTo: existing.validTo,
+          priority: existing.priority,
+          sharePercentage:
+            existing.sharePercentage == null ? null : Number(existing.sharePercentage),
+          notes: existing.notes,
+        },
+        id,
+      );
+      if (!(await this.repository.restore(tenantId, id, actorId)))
+        throw new ConflictError('Contract restore failed');
+      const value = await this.repository.findById(tenantId, id);
+      if (!value) throw new NotFoundError(`Contract ${id} not found`);
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: 'TRANSPORTER_CONTRACT_RESTORED',
+        resourceType: 'transporter_contract',
+        newData: this.snapshot(value),
+      });
+      return toContractView(value);
+    } catch (error) {
+      rethrow(error, 'Failed to restore contract');
     }
   }
 

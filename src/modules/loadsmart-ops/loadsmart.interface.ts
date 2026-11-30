@@ -5,7 +5,7 @@ import type {
   WhatsappFailure,
 } from './placement-board-rules';
 import type { LaneMatchService } from '../lane-matching';
-import type { BalancePayer } from './receivables-rules';
+import type { BalancePayer, GstTreatment } from './receivables-rules';
 import type { LoadPostingService } from '../loads/load-posting/load-posting.service';
 import type { LoadPostingLookupService } from '../loads/load-posting/load-posting-lookup.service';
 import type { LoadDocumentService } from '../loads/documents/load-document.service';
@@ -235,6 +235,8 @@ export interface CommercialTermsInput {
   shipperAdvanceDays?: number | null;
   physicalLr?: boolean;
   physicalLrNote?: string | null;
+  /** How this shipper's invoices carry GST. Null: Settings' default. */
+  gstTreatment?: GstTreatment | null;
 }
 
 /** Approval team posts the load on the board, optionally changing the terms. */

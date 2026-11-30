@@ -23,7 +23,6 @@ import { LoadsmartRepository } from './loadsmart.repository';
 import {
   INVOICE_SETTLED_STATUSES,
   InvoiceSendChannel,
-  LOADING_SIDE_HEADS,
   LOADSMART_SEQUENCE_SCOPE,
   PaymentModeIn,
   ReceiptChannel,
@@ -38,18 +37,25 @@ import {
   buildInvoiceDraft,
   daysBetween,
   dueDateFrom,
+  gstRows,
+  placeOfSupplyLabel,
   reconcile,
 } from './billing-rules';
+import type { GstSplit } from './billing-rules';
+import { GST_STATE_CODES } from '../../shared/constants/gst-state-codes';
 import { tripAmount } from './loadsmart-rules';
+import { shipperAdvanceCharges, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { attachPaymentProof } from './ls-payment-proof';
 import {
   GstTreatment,
+  GstTreatmentSource,
   PayerPodStatus,
   RECEIVABLE_LOAD_STATUSES,
   RECEIVABLE_STATUSES,
   ReceivableStatus,
   expectedAdvance,
   receivableStatus,
+  resolveGstTreatment,
 } from './receivables-rules';
 import { LsServiceBase } from './ls-base';
 import { LoadsmartActor } from './loadsmart.interface';
@@ -152,6 +158,45 @@ export interface InvoicePreview {
   draft: InvoiceDraft | null;
   creditDays: number;
   blockers: string[];
+  /** Prefilled: the request's choice, else the shipper master's, else Settings' default. */
+  gstTreatment: GstTreatment;
+  gstTreatmentSource: GstTreatmentSource;
+  /** CGST + SGST or IGST with the place of supply, ready to show (null without a draft). */
+  gst: InvoiceGstView | null;
+}
+
+/** The invoice's GST as the screen shows it — the split rows, never a single "GST" line. */
+export interface InvoiceGstView {
+  percent: number;
+  taxable: number;
+  /** CGST + SGST, or IGST. */
+  amount: number;
+  /** The invoice total (GST left out under reverse charge). */
+  invoiceTotal: number;
+  interState: boolean;
+  reverseCharge: boolean;
+  placeOfSupply: { code: string; name: string | null; label: string };
+  rows: { label: string; percent: number; amount: number }[];
+}
+
+function gstView(
+  split: GstSplit,
+  amounts: { percent: number; taxable: number; gst: number; total: number },
+): InvoiceGstView {
+  return {
+    percent: amounts.percent,
+    taxable: amounts.taxable,
+    amount: amounts.gst,
+    invoiceTotal: amounts.total,
+    interState: split.interState,
+    reverseCharge: split.reverseCharge,
+    placeOfSupply: {
+      code: split.placeOfSupply,
+      name: split.placeOfSupplyName ?? GST_STATE_CODES[split.placeOfSupply] ?? null,
+      label: placeOfSupplyLabel(split),
+    },
+    rows: gstRows(split, amounts.percent),
+  };
 }
 
 /**
@@ -284,12 +329,12 @@ export class LsReceivablesService extends LsServiceBase {
                 value: rupees(line.amount),
               })),
               { label: 'Taxable value', value: rupees(draft.taxable) },
-              ...(draft.split.interState
-                ? [{ label: `IGST ${draft.gstPercent}%`, value: rupees(draft.split.igst) }]
-                : [
-                    { label: `CGST ${draft.gstPercent / 2}%`, value: rupees(draft.split.cgst) },
-                    { label: `SGST ${draft.gstPercent / 2}%`, value: rupees(draft.split.sgst) },
-                  ]),
+              { label: 'Place of supply', value: placeOfSupplyLabel(draft.split) },
+              { label: 'Reverse charge', value: draft.split.reverseCharge ? 'Yes' : 'No' },
+              ...gstRows(draft.split, draft.gstPercent).map((row) => ({
+                label: row.label,
+                value: rupees(row.amount),
+              })),
               ...(draft.split.reverseCharge
                 ? [{ label: 'GST payable by', value: 'Recipient (reverse charge)' }]
                 : []),
@@ -596,6 +641,9 @@ export class LsReceivablesService extends LsServiceBase {
       invoice ? Promise.resolve(null) : this.buildPreview(sourcing),
     ]);
     const settings = (await this.settings.forLoad(load)).values;
+    const defaultTreatment: GstTreatment = settings.gstReverseCharge
+      ? 'reverse_charge'
+      : 'forward_charge';
     const balanceRemaining = invoice ? Number(invoice.openAmount ?? invoice.balanceDue) : null;
     return {
       ...this.boardRow(fact),
@@ -618,12 +666,26 @@ export class LsReceivablesService extends LsServiceBase {
         approvedLoadingCharges: fact.approvedLoadingCharges,
         approvedCharges: fact.approvedCharges,
         freightPlusApprovedCharges: round2(fact.freight + fact.approvedCharges),
+        // Issued: what the invoice carries. Before that: prefilled from the shipper master, else
+        // Settings — never left unselected.
         gstTreatment: invoice?.gstSplit
           ? invoice.gstSplit.reverseCharge
             ? 'reverse_charge'
             : 'forward_charge'
-          : null,
-        defaultGstTreatment: settings.gstReverseCharge ? 'reverse_charge' : 'forward_charge',
+          : (preview?.gstTreatment ?? defaultTreatment),
+        gstTreatmentSource: invoice?.gstSplit
+          ? ('invoice' as const)
+          : (preview?.gstTreatmentSource ?? ('settings' as const)),
+        defaultGstTreatment: defaultTreatment,
+        // CGST + SGST or IGST and the place of supply — from the invoice once issued.
+        gst: invoice?.gstSplit
+          ? gstView(invoice.gstSplit, {
+              percent: Number(invoice.gstPercent),
+              taxable: Number(invoice.taxableAmount),
+              gst: Number(invoice.gstAmount),
+              total: Number(invoice.totalAmount),
+            })
+          : (preview?.gst ?? null),
         invoiceTotal: invoice ? Number(invoice.totalAmount) : null,
         advanceReceived: fact.advanceReceived,
         advanceRemaining: round2(Math.max(fact.advanceExpected - fact.advanceReceived, 0)),
@@ -648,7 +710,7 @@ export class LsReceivablesService extends LsServiceBase {
         head: charge.chargeType,
         amount: Number(charge.amount),
         status: charge.status,
-        paidWith: LOADING_SIDE_HEADS.includes(charge.chargeType) ? 'advance' : 'balance',
+        paidWith: shipperPaidWith(charge, load),
         includedInInvoice: charge.status === 'approved',
       })),
       receipts: [
@@ -897,11 +959,8 @@ export class LsReceivablesService extends LsServiceBase {
       const approvedCharges = round2(
         loadCharges.reduce((sum, charge) => sum + Number(charge.amount), 0),
       );
-      const approvedLoadingCharges = round2(
-        loadCharges
-          .filter((charge) => LOADING_SIDE_HEADS.includes(charge.chargeType))
-          .reduce((sum, charge) => sum + Number(charge.amount), 0),
-      );
+      // Only the loading-side charges approved while the advance was still open travel with it.
+      const approvedLoadingCharges = shipperAdvanceCharges(loadCharges, load);
       const freight = load.freightValue
         ? tripAmount(
             Number(load.freightValue),
@@ -1181,6 +1240,11 @@ export class LsReceivablesService extends LsServiceBase {
       terms?.creditDays ?? settings.defaultShipperCreditDays,
       settings.maxShipperCreditDays,
     );
+    const treatment = resolveGstTreatment(
+      gstTreatment,
+      terms?.gstTreatment,
+      settings.gstReverseCharge,
+    );
     const draft =
       shipperState && load.freightValue
         ? buildInvoiceDraft({
@@ -1197,10 +1261,8 @@ export class LsReceivablesService extends LsServiceBase {
               .map((charge) => ({ head: charge.chargeType, amount: Number(charge.amount) })),
             instructions: terms?.billingInstructions ?? [],
             gstPercent: settings.gstPercent,
-            // The invoice's own choice, else Settings' default.
-            reverseCharge: gstTreatment
-              ? gstTreatment === 'reverse_charge'
-              : settings.gstReverseCharge,
+            // The invoice's own choice, else the shipper master's, else Settings' default.
+            reverseCharge: treatment.treatment === 'reverse_charge',
             loadsmartStateCode: settings.loadsmartGstStateCode,
             shipperStateCode: shipperState,
             advanceReceived: payments
@@ -1211,7 +1273,21 @@ export class LsReceivablesService extends LsServiceBase {
               .reduce((sum, payment) => sum + Number(payment.amount), 0),
           })
         : null;
-    return { draft, creditDays, blockers };
+    return {
+      draft,
+      creditDays,
+      blockers,
+      gstTreatment: treatment.treatment,
+      gstTreatmentSource: treatment.source,
+      gst: draft
+        ? gstView(draft.split, {
+            percent: draft.gstPercent,
+            taxable: draft.taxable,
+            gst: draft.gst,
+            total: draft.total,
+          })
+        : null,
+    };
   }
 
   private freightLabel(load: LoadEntity): string {

@@ -508,14 +508,24 @@ export function buildStepper(
 /** Next-action panel — the current and next stage on this load's route, plus advance/balance.
  *  Advance/balance applicability and paid-state mirror the gating LoadPaymentService.
  *  recordAdvance/recordBalance enforce (market and indent only, gated by Loaded/delivered). */
-export function buildNextAction(load: LoadEntity, locale: Locale = DEFAULT_LOCALE): TripNextAction {
+/** `advanceCharges`: on a Loadsmart load, the approved loading-side charges its advance carries in
+ *  full on top of the advance share of the freight (money/charge-paid-with.ts). */
+export function buildNextAction(
+  load: LoadEntity,
+  locale: Locale = DEFAULT_LOCALE,
+  advanceCharges = 0,
+): TripNextAction {
   const path = stagePathFor(load);
   const currentIndex = path.indexOf(load.status);
   const nextStatus = path[currentIndex + 1] ?? null;
 
   const isMarket = load.postingType !== 'own_fleet'; // every route but own fleet pays freight
-  const advanceAmount =
+  const share =
     isMarket && load.freightValue ? computeShareAmount(load, load.advancePercentage ?? '0') : null;
+  const advanceAmount =
+    share !== null && load.route === 'loadsmart' && advanceCharges > 0
+      ? (Number(share) + advanceCharges).toFixed(2)
+      : share;
   const balanceAmount =
     isMarket && load.freightValue ? computeShareAmount(load, load.balancePercentage ?? '0') : null;
 

@@ -1,8 +1,8 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /** LS_N_0069 Reject memo: a memo the shipper turned down is `rejected`, logged as MEMO_REJECTED. */
-export class LoadMemoRejected1795610000000 implements MigrationInterface {
-  name = 'LoadMemoRejected1795610000000';
+export class LoadMemoRejected1795660000000 implements MigrationInterface {
+  name = 'LoadMemoRejected1795660000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(

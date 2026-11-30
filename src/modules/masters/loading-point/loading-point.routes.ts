@@ -87,6 +87,13 @@ export function createLoadingPointRoutes(
     validate(loadingPointValidators.delete),
     asyncHandler(controller.deleteLoadingPoint),
   );
+  // Un-archive a loading point "deleted" above.
+  router.post(
+    '/loading-points/:loadingPointId/restore',
+    canWrite,
+    validate(loadingPointValidators.restore),
+    asyncHandler(controller.restoreLoadingPoint),
+  );
 
   return router;
 }

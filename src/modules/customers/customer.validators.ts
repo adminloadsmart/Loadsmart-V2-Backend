@@ -6,6 +6,7 @@ import {
   CUSTOMER_STATUSES,
 } from './utils/customer.status';
 import { gstinSchema } from '../masters/gst/gst.validators';
+import { archivedQuery } from '../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
 const mobile = z
@@ -113,6 +114,7 @@ const deleteParams = z.object({ customer_id: uuid });
 const listQuery = paginationQuery.extend({
   status: z.enum(CUSTOMER_STATUSES).optional(),
   gstVerificationStatus: z.enum(CUSTOMER_GST_STATUSES).optional(),
+  archived: archivedQuery,
 });
 
 export const customerValidators = {
@@ -181,4 +183,6 @@ export const customerValidators = {
   reject: z.object({ params, body: z.object({ reason: z.string().trim().min(1) }) }),
   updateStatus: z.object({ params, body: z.object({ status: z.enum(['active', 'inactive']) }) }),
   delete: z.object({ params: deleteParams }),
+  restore: z.object({ params }),
+  deliveryPoint: z.object({ params: params.extend({ deliveryPointId: uuid }) }),
 };

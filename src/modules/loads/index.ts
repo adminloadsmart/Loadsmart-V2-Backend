@@ -245,6 +245,7 @@ export function createLoadsModule(
     loadActivityService,
     deps.auditService,
     loadDocumentService,
+    loadStageService,
   );
 
   const controller = new LoadsController(

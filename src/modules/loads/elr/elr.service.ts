@@ -6,6 +6,7 @@ import { StorageService } from '../../storage/storage.service';
 import { LoadActivityService } from '../activity/load-activity.service';
 import { LoadRepository, UpdateLoadData } from '../core/load.repository';
 import { LoadEntity } from '../entities/load.entity';
+import type { LoadStageService } from '../core/load-stage.service';
 import { istDateOf } from '../verification/verification-rules';
 import { buildElrContent } from './elr-content';
 import { renderElrPdf } from './elr-pdf';
@@ -56,6 +57,8 @@ export class ElrService {
     private readonly auditService: AuditService,
     /** The generated PDF is recorded in the documents register with the load's columns. */
     private readonly documents: LoadDocumentService,
+    /** Closing needs an LR: a paid-up load waiting on its e-LR closes once it is issued. */
+    private readonly stageService?: Pick<LoadStageService, 'closeIfReady'>,
     private readonly now: () => Date = () => new Date(),
   ) {
     this.revisions = dataSource.getRepository(LoadElrRevisionEntity);
@@ -276,7 +279,10 @@ export class ElrService {
       { tenantId, role: actorRole },
       file.key,
     );
-    return { load: updated, elrNumber, downloadUrl };
+    const closed = this.stageService
+      ? await this.stageService.closeIfReady(tenantId, actorId, updated)
+      : updated;
+    return { load: closed, elrNumber, downloadUrl };
   }
 
   private async saveRevision(

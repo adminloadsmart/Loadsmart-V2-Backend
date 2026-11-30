@@ -11,8 +11,8 @@ import {
   LS_SETTINGS_MANAGE,
   LS_TRACKING,
 } from '../../shared/constants/permissions';
-import { LoadStatus } from '../loads/utils/loads.types';
-import { InvoiceStatus, SourcingStatus } from './loadsmart.types';
+import { LoadRoute, LoadStatus } from '../loads/utils/loads.types';
+import { INVOICE_SETTLED_STATUSES, InvoiceStatus, SourcingStatus } from './loadsmart.types';
 
 /** Pure rules for the console's read views (L01, S01, S02, T07) — no DB/IO; unit-tested in
  *  console.test.ts. */
@@ -41,6 +41,8 @@ const EXECUTION: readonly LoadStatus[] = [
 export interface TeamHoldingInput {
   sourcingStatus: SourcingStatus;
   loadStatus: LoadStatus;
+  /** The load's route; null while it has no winner (a Loadsmart award waits on the memo). */
+  loadRoute?: LoadRoute | null;
   claimOpen: boolean;
   invoiceStatus: InvoiceStatus | null;
   carrierBalancePaid: boolean;
@@ -54,14 +56,16 @@ export function teamHolding(input: TeamHoldingInput): ConsoleTeam {
   if (sourcingStatus === 'pending_approval') return 'approval';
   if (sourcingStatus === 'posted' || sourcingStatus === 'bid_sent') return 'placement';
   if (sourcingStatus !== 'won') return 'off_loadsmart';
-  if (loadStatus === 'closed') return 'closed';
+  // Won once, but the load went to another route (truck cancelled and reopened, then given to
+  // the shipper's own transporter): not Loadsmart's to bill or close.
+  if (input.loadRoute && input.loadRoute !== 'loadsmart') return 'off_loadsmart';
   if (loadStatus === 'created' || loadStatus === 'bids_received') return 'placement';
   if (EXECUTION.includes(loadStatus)) return 'tracking';
   if (loadStatus === 'delivered_with_issues' && input.claimOpen) return 'cs';
+  // A Loadsmart load counts as closed only once Loadsmart's invoice is settled and the carrier is
+  // paid — a closed load missing either stays in that team's queue rather than looking done.
   const shipperSettled =
-    input.invoiceStatus === 'paid' ||
-    input.invoiceStatus === 'short_paid' ||
-    input.invoiceStatus === 'excess';
+    !!input.invoiceStatus && INVOICE_SETTLED_STATUSES.includes(input.invoiceStatus);
   if (!shipperSettled) return 'receivables';
   return input.carrierBalancePaid ? 'closed' : 'payables';
 }

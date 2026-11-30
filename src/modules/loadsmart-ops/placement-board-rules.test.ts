@@ -9,7 +9,13 @@ import {
   whatsappLink,
   type PlacementRowFacts,
 } from './placement-board-rules';
-import { bidWindowClosesAt, manualRateError } from '../loads/bids/bid-rules';
+import {
+  bidWindowClosesAt,
+  extendBlocker,
+  extraMinutesToReporting,
+  manualRateError,
+  reportingAtOfPickupDate,
+} from '../loads/bids/bid-rules';
 
 const todayStart = '2026-11-17T18:30:00.000Z'; // 18 Nov IST
 const todayEnd = '2026-11-18T18:30:00.000Z';
@@ -101,16 +107,51 @@ describe('requirement to brokers', () => {
   });
 });
 
-describe('extended bid window', () => {
-  const sentAt = new Date('2026-11-18T04:00:00Z');
-  it('adds the extension to the 4-hour window', () => {
-    expect(bidWindowClosesAt(sentAt).toISOString()).toBe('2026-11-18T08:00:00.000Z');
-    expect(bidWindowClosesAt(sentAt, 120).toISOString()).toBe('2026-11-18T10:00:00.000Z');
+describe('bid window — closes 1 hour before reporting', () => {
+  // The user's example: posted 27 Nov 17:43 IST, truck reporting 28 Nov 10:00 IST.
+  const sentAt = new Date('2026-11-27T17:43:00+05:30');
+  const reportingAt = new Date('2026-11-28T10:00:00+05:30');
+
+  it('closes 1 hour before reporting, not 4 hours after posting', () => {
+    expect(bidWindowClosesAt({ sentAt, reportingAt }).toISOString()).toBe(
+      new Date('2026-11-28T09:00:00+05:30').toISOString(),
+    );
+  });
+
+  it('an extension moves the close later, but never past reporting', () => {
+    expect(bidWindowClosesAt({ sentAt, reportingAt, extraMinutes: 30 }).toISOString()).toBe(
+      new Date('2026-11-28T09:30:00+05:30').toISOString(),
+    );
+    expect(bidWindowClosesAt({ sentAt, reportingAt, extraMinutes: 600 }).toISOString()).toBe(
+      reportingAt.toISOString(),
+    );
+    expect(extraMinutesToReporting({ sentAt, reportingAt })).toBe(60);
+  });
+
+  it('a load posted with under an hour to go stays open until reporting', () => {
+    const late = new Date('2026-11-28T09:30:00+05:30');
+    expect(bidWindowClosesAt({ sentAt: late, reportingAt }).toISOString()).toBe(
+      reportingAt.toISOString(),
+    );
+    expect(extendBlocker({ sentAt: late, reportingAt }, late)).toMatch(/already runs until/);
+  });
+
+  it('refuses an extension once reporting has passed', () => {
+    expect(extendBlocker({ sentAt, reportingAt }, reportingAt)).toMatch(/has passed/);
+    expect(extendBlocker({ sentAt, reportingAt }, sentAt)).toBeNull();
   });
 
   it('keeps phone rates open for the extended window', () => {
-    const at = new Date('2026-11-18T09:00:00Z');
-    expect(manualRateError(sentAt, at)).not.toBeNull();
-    expect(manualRateError(sentAt, at, 120)).toBeNull();
+    const at = new Date('2026-11-28T09:15:00+05:30');
+    expect(manualRateError({ sentAt, reportingAt }, at)).not.toBeNull();
+    expect(manualRateError({ sentAt, reportingAt, extraMinutes: 60 }, at)).toBeNull();
+  });
+
+  it('a requisition pickup date reports at midnight India time', () => {
+    const reporting = reportingAtOfPickupDate('2026-11-28');
+    expect(reporting.toISOString()).toBe('2026-11-27T18:30:00.000Z');
+    expect(bidWindowClosesAt({ sentAt, reportingAt: reporting }).toISOString()).toBe(
+      new Date('2026-11-27T23:00:00+05:30').toISOString(),
+    );
   });
 });

@@ -9,7 +9,7 @@ import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadBidService } from '../loads/bids/load-bid.service';
-import { brokerBiddingClosesAt } from '../loads/bids/bid-rules';
+import { bidWindowClosesAt } from '../loads/bids/bid-rules';
 import { LoadMemoService } from '../loads/memo/load-memo.service';
 import { LoadService } from '../loads/core/load.service';
 import { LoadStageService } from '../loads/core/load-stage.service';
@@ -216,6 +216,11 @@ export class LsSourcingService extends LsServiceBase {
       shipperAdvanceDays: terms?.shipperAdvanceDays ?? null,
       physicalLr: terms?.physicalLr ?? false,
       physicalLrNote: terms?.physicalLrNote ?? null,
+      // Null: Settings' default (defaultGstTreatment).
+      gstTreatment: terms?.gstTreatment ?? null,
+      defaultGstTreatment: values.gstReverseCharge
+        ? ('reverse_charge' as const)
+        : ('forward_charge' as const),
       isDefault: !terms,
     };
   }
@@ -262,6 +267,7 @@ export class LsSourcingService extends LsServiceBase {
           : {}),
         ...(input.physicalLr !== undefined ? { physicalLr: input.physicalLr } : {}),
         ...(input.physicalLrNote !== undefined ? { physicalLrNote: input.physicalLrNote } : {}),
+        ...(input.gstTreatment !== undefined ? { gstTreatment: input.gstTreatment } : {}),
         updatedBy: actorId,
       });
       await this.auditService.log({
@@ -1212,12 +1218,26 @@ export class LsSourcingService extends LsServiceBase {
     return updated;
   };
 
-  /** Another bid won, or the shipper assigned a truck themselves — Loadsmart lost the load. */
+  /** Another bid won, or the shipper assigned a truck themselves — Loadsmart lost the load.
+   *  A `won` sourcing counts too: after a truck cancellation that reopens the load, the shipper
+   *  may give it to their own transporter, and a sourcing left `won` would show that load as
+   *  Loadsmart's (closed with no Loadsmart invoice) on the console. */
   async markLostIfAssignedElsewhere(load: LoadEntity): Promise<void> {
+    if (load.route === 'loadsmart') return;
     const sourcing = await this.repository.findSourcingByLoad(load.id);
-    if (sourcing && ['pending_approval', 'posted', 'bid_sent'].includes(sourcing.status)) {
-      await this.repository.updateSourcing(sourcing.id, { status: 'lost' });
+    if (!sourcing || !['pending_approval', 'posted', 'bid_sent', 'won'].includes(sourcing.status)) {
+      return;
     }
+    await this.repository.updateSourcing(sourcing.id, { status: 'lost' });
+    await this.loadActivityService.record(
+      load.tenantId,
+      load.id,
+      load.updatedBy,
+      'LOADSMART_STEP',
+      sourcing.status,
+      'sourcing_lost',
+      { route: load.route },
+    );
   }
 
   // --- 9–12 · Driver, Verification, memo ---------------------------------------------------
@@ -1471,10 +1491,13 @@ function boardOfferOf(
     pickupAddress: posting?.pickupAddress ?? null,
     dropAddress: posting?.dropAddress ?? null,
     truckPick: posting?.truckPick ?? null,
-    biddingClosesAt: brokerBiddingClosesAt(
-      posting?.pickupAt ?? null,
-      posting?.bidWindowExtraMinutes ?? 0,
-    ),
+    biddingClosesAt: posting
+      ? bidWindowClosesAt({
+          sentAt: posting.createdAt,
+          reportingAt: posting.pickupAt,
+          extraMinutes: posting.bidWindowExtraMinutes,
+        })
+      : null,
     partners: [],
   };
 }

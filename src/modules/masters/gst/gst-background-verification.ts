@@ -163,8 +163,14 @@ export class GstBackgroundVerification<R extends GstTargetRecord> {
         ? this.target.verifiedColumns(record, result.verified)
         : { gstVerificationStatus: 'failed', gstVerificationError: result.failed.slice(0, 500) };
     await this.target.updateIfPending(record, gstin, columns);
-    const outcome = 'verified' in result ? 'verified' : 'failed';
-    const error = 'failed' in result ? result.failed : null;
+    // From the written columns: a found GSTIN can still be 'failed' (e.g. a name mismatch).
+    const outcome = columns.gstVerificationStatus === 'verified' ? 'verified' : 'failed';
+    const error =
+      'failed' in result
+        ? result.failed
+        : typeof columns.gstVerificationError === 'string'
+          ? columns.gstVerificationError
+          : null;
     console.info(
       `[gst-verification] ${this.log(record.id)} gstin=${maskGstin(gstin)} outcome=${outcome}${error ? ` error="${error}"` : ''}`,
     );

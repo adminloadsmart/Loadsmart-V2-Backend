@@ -4,6 +4,7 @@ import { CustomerDeliveryPointEntity } from './entities/customer-delivery-point.
 import { CustomerContactEntity } from './entities/customer-contact.entity';
 import { UserEntity } from '../auth/entities/user.entity';
 import { ValidationError } from '../../shared/errors';
+import { applyArchivedFilter, ArchivedFilter } from '../../shared/archive/archive-filter';
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
   resolveLocationSource,
@@ -214,19 +215,33 @@ export class CustomerRepository {
     return rows.map((row) => row.id);
   }
 
-  private detailQuery(manager?: EntityManager) {
+  /**
+   * Customer + its points and contacts. An active customer shows its live children; an archived
+   * one shows the children archived together with it (same `deleted_at` stamp, see softDelete),
+   * so its detail reads the way it did before archiving.
+   */
+  private detailQuery(manager?: EntityManager, archived: ArchivedFilter = 'false') {
     const repo = manager?.getRepository(CustomerEntity) ?? this.customers;
-    return repo
+    const query = repo
       .createQueryBuilder('customer')
-      .leftJoinAndSelect('customer.deliveryPoints', 'point', 'point.deleted_at IS NULL')
-      .leftJoinAndSelect('customer.contacts', 'contact', 'contact.deleted_at IS NULL')
+      .leftJoinAndSelect(
+        'customer.deliveryPoints',
+        'point',
+        '(point.deleted_at IS NULL OR point.deleted_at = customer.deleted_at)',
+      )
+      .leftJoinAndSelect(
+        'customer.contacts',
+        'contact',
+        '(contact.deleted_at IS NULL OR contact.deleted_at = customer.deleted_at)',
+      )
       .leftJoinAndMapOne(
         'customer.createdByUser',
         UserEntity,
         'creator',
         'creator.id = customer.created_by',
       )
-      .where('customer.deleted_at IS NULL');
+      .where('1 = 1');
+    return applyArchivedFilter(query, 'customer', archived);
   }
 
   async findById(
@@ -240,6 +255,58 @@ export class CustomerRepository {
       .addOrderBy('contact.sort_order', 'ASC')
       .getOne();
     return customer as CustomerWithCreator | null;
+  }
+
+  /** Active or archived — for reads (detail, usage, history) and restore, never for writes. */
+  async findByIdIncludingArchived(
+    tenantId: string,
+    id: string,
+    manager?: EntityManager,
+  ): Promise<CustomerWithCreator | null> {
+    const customer = await this.detailQuery(manager, 'all')
+      .andWhere('customer.tenant_id = :tenantId AND customer.id = :id', { tenantId, id })
+      .orderBy('point.created_at', 'ASC')
+      .addOrderBy('contact.sort_order', 'ASC')
+      .getOne();
+    return customer as CustomerWithCreator | null;
+  }
+
+  /** Unloading points archived on their own (not together with the customer), newest first. */
+  findArchivedPoints(tenantId: string, customer: Pick<CustomerEntity, 'id' | 'deletedAt'>) {
+    const query = this.points
+      .createQueryBuilder('point')
+      .where('point.tenant_id = :tenantId AND point.customer_id = :customerId', {
+        tenantId,
+        customerId: customer.id,
+      })
+      .andWhere('point.deleted_at IS NOT NULL');
+    if (customer.deletedAt)
+      query.andWhere('point.deleted_at <> :customerDeletedAt', {
+        customerDeletedAt: customer.deletedAt,
+      });
+    return query.orderBy('point.deleted_at', 'DESC').getMany();
+  }
+
+  findPoint(tenantId: string, customerId: string, pointId: string) {
+    return this.points.findOneBy({ id: pointId, tenantId, customerId });
+  }
+
+  /** Archive one unloading point. Returns false if it was already archived. */
+  async archivePoint(tenantId: string, customerId: string, pointId: string) {
+    const result = await this.points.update(
+      { id: pointId, tenantId, customerId, deletedAt: IsNull() },
+      { deletedAt: new Date() },
+    );
+    return result.affected === 1;
+  }
+
+  /** Un-archive one unloading point. Returns false if it was not archived. */
+  async restorePoint(tenantId: string, customerId: string, pointId: string) {
+    const result = await this.points.update(
+      { id: pointId, tenantId, customerId, deletedAt: Not(IsNull()) },
+      { deletedAt: null },
+    );
+    return result.affected === 1;
   }
 
   findByMobile(tenantId: string, mobile: string, manager?: EntityManager) {
@@ -257,8 +324,10 @@ export class CustomerRepository {
   }
 
   private filteredQuery(tenantId: string, filters: Omit<ListCustomersInput, 'page' | 'limit'>) {
-    const { search, status, gstVerificationStatus } = filters;
-    const query = this.detailQuery().andWhere('customer.tenant_id = :tenantId', { tenantId });
+    const { search, status, gstVerificationStatus, archived } = filters;
+    const query = this.detailQuery(undefined, archived).andWhere('customer.tenant_id = :tenantId', {
+      tenantId,
+    });
     if (status) query.andWhere('customer.status = :status', { status });
     if (gstVerificationStatus)
       query.andWhere('customer.gst_verification_status = :gstVerificationStatus', {
@@ -381,6 +450,30 @@ export class CustomerRepository {
     await manager
       .getRepository(CustomerContactEntity)
       .update({ tenantId, customerId: id, deletedAt: IsNull() }, { deletedAt });
+    return true;
+  }
+
+  /**
+   * Un-archive a customer, together with the unloading points and contacts archived with it
+   * (matched by the shared `deleted_at` stamp). Points archived on their own stay archived.
+   */
+  async restore(
+    tenantId: string,
+    id: string,
+    restoredBy: string,
+    manager: EntityManager,
+  ): Promise<boolean> {
+    const customerRepo = manager.getRepository(CustomerEntity);
+    const customer = await customerRepo.findOneBy({ id, tenantId, deletedAt: Not(IsNull()) });
+    if (!customer?.deletedAt) return false;
+    const deletedAt = customer.deletedAt;
+    await customerRepo.update({ id, tenantId }, { deletedAt: null, updatedBy: restoredBy });
+    await manager
+      .getRepository(CustomerDeliveryPointEntity)
+      .update({ tenantId, customerId: id, deletedAt }, { deletedAt: null });
+    await manager
+      .getRepository(CustomerContactEntity)
+      .update({ tenantId, customerId: id, deletedAt }, { deletedAt: null });
     return true;
   }
 }

@@ -9,6 +9,8 @@ import { CodeSequenceRepository } from '../../loads/code-sequence/code-sequence.
 import { formatTransporterCode } from '../../loads/utils/code.util';
 import { GstVerificationService, gstNameMatches } from '../gst/gst.service';
 import { MasterUsageRepository } from '../masters.usage';
+import { isUniqueViolation } from '../../maintenance/utils/unique-violation';
+import { GstinOwnerLookup, gstinUsedByCustomer } from '../gstin-owner';
 import { PAYMENTS_MANAGE } from '../../../shared/constants/permissions';
 import {
   hasPermission,
@@ -134,6 +136,7 @@ export function toTransporterView(
     },
     rating: null as number | null,
     tripsDone: stats?.tripsDone ?? 0,
+    archivedAt: transporter.deletedAt,
   };
 }
 
@@ -198,6 +201,30 @@ export function verifiedTransporterGstColumns(
   };
 }
 
+/** GST columns when the register knows the GSTIN but the entered name is not its legal/trade
+ *  name (e.g. another company's GSTIN). Kept, but 'failed' with the reason — never 'verified',
+ *  and nothing (constitution, address) is copied from a register entry that isn't this party. */
+export function nameMismatchTransporterGstColumns(
+  verified: Pick<GstVerificationEntity, 'id' | 'createdAt' | 'legalName' | 'tradeName'>,
+  name: string,
+): TransporterColumns {
+  const registryName = verified.legalName ?? verified.tradeName;
+  return {
+    gstVerificationStatus: 'failed',
+    gstVerificationId: verified.id,
+    gstVerifiedAt: verified.createdAt,
+    gstRegistryName: verified.legalName,
+    gstNameMatched: false,
+    gstVerificationError: `Name "${name}" does not match GST legal name "${registryName}"`,
+  };
+}
+
+/** Lost the race on transporters_tenant_gstin_active_unique (two saves of one GSTIN at once). */
+const isGstinTaken = (error: unknown) =>
+  isUniqueViolation(error) &&
+  (error as { driverError?: { constraint?: string } }).driverError?.constraint ===
+    'transporters_tenant_gstin_active_unique';
+
 export class TransporterService {
   constructor(
     private readonly repository: TransporterRepository,
@@ -206,6 +233,8 @@ export class TransporterService {
     private readonly gstVerification: GstVerificationService,
     private readonly usage: MasterUsageRepository,
     private readonly idfyClient: IdfyClient,
+    // A GSTIN on a customer of this tenant can't be a transporter's too.
+    private readonly gstinOwners?: GstinOwnerLookup,
   ) {}
   /** GST bookkeeping: verified only when backed by a verified lookup row. A verified lookup also
    *  fills PAN/constitution/company type and, where the form left them blank, the base address. */
@@ -265,6 +294,7 @@ export class TransporterService {
       const name = input.name.trim();
       if (await this.repository.findByPhone(tenantId, input.phone))
         throw new ConflictError(`A transporter with phone "${input.phone}" already exists`);
+      await this.assertGstinFree(tenantId, input.gstin);
       const extra: TransporterColumns = {
         ...(input.gstin
           ? await this.gstColumns(tenantId, input.gstin, input.gstVerificationId, name, input)
@@ -301,6 +331,8 @@ export class TransporterService {
       });
       return toTransporterView(transporter, undefined, viewer);
     } catch (error) {
+      if (isGstinTaken(error))
+        throw new ConflictError(`A transporter with GSTIN "${input.gstin}" already exists`);
       rethrow(error, 'Failed to create transporter');
     }
   }
@@ -348,7 +380,7 @@ export class TransporterService {
   }
   async get(tenantId: string, viewer: PermissionHolder, id: string) {
     try {
-      const transporter = await this.repository.findById(tenantId, id);
+      const transporter = await this.repository.findByIdIncludingArchived(tenantId, id);
       if (!transporter) throw new NotFoundError(`Transporter ${id} not found`);
       return toTransporterView(transporter, await this.repository.statsFor(tenantId, id), viewer);
     } catch (error) {
@@ -366,10 +398,21 @@ export class TransporterService {
     }
   }
 
+  /** For a load that already has this transporter (payments, history): archived ones included. */
+  async getTransporterForHistory(tenantId: string, id: string) {
+    try {
+      const transporter = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!transporter) throw new NotFoundError(`Transporter ${id} not found`);
+      return transporter;
+    } catch (error) {
+      rethrow(error, 'Failed to fetch transporter');
+    }
+  }
+
   /** Transporter detail drawer "LOADS MOVED", newest first. */
   async listLoads(tenantId: string, id: string, pagination: { page: number; limit: number }) {
     try {
-      if (!(await this.repository.findById(tenantId, id)))
+      if (!(await this.repository.findByIdIncludingArchived(tenantId, id)))
         throw new NotFoundError(`Transporter ${id} not found`);
       const result = await this.usage.loadHistory(
         tenantId,
@@ -386,7 +429,7 @@ export class TransporterService {
   /** Running loads (block inactivate/delete) plus live contracts (warned about, not blocking). */
   async usageOf(tenantId: string, id: string) {
     try {
-      if (!(await this.repository.findById(tenantId, id)))
+      if (!(await this.repository.findByIdIncludingArchived(tenantId, id)))
         throw new NotFoundError(`Transporter ${id} not found`);
       const [activeLoads, liveContracts] = await Promise.all([
         this.usage.activeLoads(tenantId, { kind: 'transporter', id }),
@@ -396,6 +439,15 @@ export class TransporterService {
     } catch (error) {
       rethrow(error, 'Failed to check transporter usage');
     }
+  }
+
+  /** One GSTIN, one transporter per tenant (other tenants may hold the same transporter). */
+  private async assertGstinFree(tenantId: string, gstin: string | null | undefined, id?: string) {
+    if (!gstin) return;
+    if (await this.repository.findByGstin(tenantId, gstin, id))
+      throw new ConflictError(`A transporter with GSTIN "${gstin}" already exists`);
+    const customer = await this.gstinOwners?.customerWith(tenantId, gstin);
+    if (customer) throw new ConflictError(gstinUsedByCustomer(gstin, customer));
   }
 
   private async assertNotInUse(tenantId: string, id: string, action: string) {
@@ -432,6 +484,7 @@ export class TransporterService {
       const extra: TransporterColumns = { ...truckTypeColumns(truckType) };
       const gstin = input.gstin === undefined ? existing.gstin : input.gstin;
       const gstinChanged = input.gstin !== undefined && input.gstin !== existing.gstin;
+      if (gstinChanged) await this.assertGstinFree(tenantId, gstin, id);
       if (gstVerificationId || gstinChanged) {
         Object.assign(
           extra,
@@ -446,6 +499,39 @@ export class TransporterService {
             state: columns.state === undefined ? existing.state : columns.state,
             pinCode: columns.pinCode === undefined ? existing.pinCode : columns.pinCode,
           }),
+        );
+      } else if (
+        name &&
+        name !== existing.name &&
+        existing.gstRegistryName &&
+        existing.gstVerificationId &&
+        existing.gstVerifiedAt &&
+        (existing.gstVerificationStatus === 'verified' ||
+          (existing.gstVerificationStatus === 'failed' && existing.gstNameMatched === false))
+      ) {
+        // Renamed with the GSTIN unchanged: re-check the name against the stored register name,
+        // so a mismatch is flagged and fixing the name clears it.
+        const matched = gstNameMatches(name, {
+          legalName: existing.gstRegistryName,
+          tradeName: null,
+        });
+        Object.assign(
+          extra,
+          matched === false
+            ? nameMismatchTransporterGstColumns(
+                {
+                  id: existing.gstVerificationId,
+                  createdAt: existing.gstVerifiedAt,
+                  legalName: existing.gstRegistryName,
+                  tradeName: null,
+                },
+                name,
+              )
+            : {
+                gstVerificationStatus: 'verified',
+                gstNameMatched: matched,
+                gstVerificationError: null,
+              },
         );
       }
       const accountNumber =
@@ -503,6 +589,8 @@ export class TransporterService {
       });
       return toTransporterView(updated, await this.repository.statsFor(tenantId, id), viewer);
     } catch (error) {
+      if (isGstinTaken(error))
+        throw new ConflictError(`A transporter with GSTIN "${input.gstin}" already exists`);
       rethrow(error, 'Failed to update transporter');
     }
   }
@@ -552,6 +640,42 @@ export class TransporterService {
       rethrow(error, 'Failed to delete transporter');
     }
   }
+  /** Un-archive a transporter. Blocked if its phone or GSTIN now belongs to an active one. */
+  async restore(tenantId: string, actorId: string, viewer: PermissionHolder, id: string) {
+    try {
+      const existing = await this.repository.findByIdIncludingArchived(tenantId, id);
+      if (!existing) throw new NotFoundError(`Transporter ${id} not found`);
+      if (!existing.deletedAt) throw new ConflictError('Transporter is not archived');
+      if (existing.phone && (await this.repository.findByPhone(tenantId, existing.phone)))
+        throw new ConflictError(
+          `Cannot restore — an active transporter already uses phone ${existing.phone}`,
+        );
+      await this.assertGstinFree(tenantId, existing.gstin, id);
+      const restored = await this.repository
+        .restore(tenantId, id, actorId)
+        .catch((error: unknown) => {
+          if (isUniqueViolation(error))
+            throw new ConflictError(
+              'Cannot restore — an active transporter already uses the same code, phone or GSTIN',
+            );
+          throw error;
+        });
+      if (!restored) throw new ConflictError('Transporter restore failed');
+      const value = await this.repository.findById(tenantId, id);
+      if (!value) throw new NotFoundError(`Transporter ${id} not found`);
+      await this.audit.log({
+        tenantId,
+        userId: actorId,
+        action: 'TRANSPORTER_RESTORED',
+        resourceType: 'transporter',
+        newData: this.snapshot(value),
+      });
+      return toTransporterView(value, await this.repository.statsFor(tenantId, id), viewer);
+    } catch (error) {
+      rethrow(error, 'Failed to restore transporter');
+    }
+  }
+
   private snapshot(value: TransporterEntity) {
     return {
       id: value.id,

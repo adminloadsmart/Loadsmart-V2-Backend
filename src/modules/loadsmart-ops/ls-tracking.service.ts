@@ -298,6 +298,9 @@ export class LsTrackingService extends LsServiceBase {
         'LS_CHARGE_DECIDED',
         { chargeId, amount: charge.amount, decision: input.decision, reason },
       );
+      if (input.decision === 'approved' && LOADING_SIDE_HEADS.includes(charge.chargeType)) {
+        await this.addToWaitingAdvance(actorId, sourcing.id, loadId, chargeId);
+      }
       await this.notifier.notifyUsers([charge.raisedBy], {
         type: `charge.${input.decision}`,
         title: `Charge ${input.decision} — ${sourcing.load.code}`,
@@ -308,6 +311,32 @@ export class LsTrackingService extends LsServiceBase {
       return (await this.repository.charges.findOneBy({ id: chargeId }))!;
     } catch (error) {
       rethrow(error, 'Failed to decide the charge');
+    }
+  }
+
+  /** Loading-side charges go with the advance. When one is approved while the carrier advance
+   *  still waits for Super Admin (raised or on hold), it is re-raised with the charge on it; once
+   *  that advance is approved or paid, the charge goes with the balance instead. Not raised yet:
+   *  raising picks up every approved loading charge anyway. */
+  private async addToWaitingAdvance(
+    actorId: string,
+    sourcingId: string,
+    loadId: string,
+    chargeId: string,
+  ): Promise<void> {
+    const advance = await this.repository.findPartnerPayment(sourcingId, 'advance');
+    if (advance?.status !== 'raised' && advance?.status !== 'on_hold') return;
+    const attached = await this.repository.charges.find({
+      where: { loadId, partnerPaymentId: advance.id },
+      select: { id: true },
+    });
+    try {
+      await this.raisePartnerAdvance(actorId, loadId, {
+        chargeIds: [...attached.map((charge) => charge.id), chargeId],
+      });
+    } catch (error) {
+      // The charge is approved either way; Tracking can still re-raise the advance by hand.
+      console.warn(`[loadsmart] could not add charge ${chargeId} to the carrier advance`, error);
     }
   }
 

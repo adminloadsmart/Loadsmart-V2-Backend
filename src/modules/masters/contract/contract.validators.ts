@@ -7,6 +7,7 @@ import {
   CONTRACT_MAX_PRIORITY,
   CONTRACT_SORT_FIELDS,
 } from './contract.types';
+import { archivedQuery } from '../../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
 const place = z.string().trim().min(1).max(100);
@@ -41,6 +42,7 @@ const listFilters = {
   transporterId: uuid.optional(),
   sortBy: z.enum(CONTRACT_SORT_FIELDS).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
+  archived: archivedQuery,
 };
 
 /** One bulk-upload row — the transporter is named by the template's dropdown value
@@ -82,6 +84,7 @@ export const contractValidators = {
   export: z.object({ query: z.object(listFilters) }),
   get: z.object({ params }),
   delete: z.object({ params }),
+  restore: z.object({ params }),
   laneAllocation: z.object({
     query: z.object({ ...lane, excludeContractId: uuid.optional() }),
   }),

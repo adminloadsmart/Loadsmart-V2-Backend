@@ -40,10 +40,52 @@ describe('team holding a load', () => {
       'receivables',
     );
     expect(teamHolding({ ...won, loadStatus: 'payment', invoiceStatus: 'paid' })).toBe('payables');
-    expect(teamHolding({ ...won, loadStatus: 'closed' })).toBe('closed');
+    expect(
+      teamHolding({
+        ...won,
+        loadRoute: 'loadsmart',
+        loadStatus: 'closed',
+        invoiceStatus: 'paid',
+        carrierBalancePaid: true,
+      }),
+    ).toBe('closed');
     expect(teamHolding({ ...won, sourcingStatus: 'lost', loadStatus: 'truck_assigned' })).toBe(
       'off_loadsmart',
     );
+  });
+});
+
+describe('a closed load counts as closed only when Loadsmart billed and settled it', () => {
+  const won = {
+    sourcingStatus: 'won' as const,
+    claimOpen: false,
+    invoiceStatus: null,
+    carrierBalancePaid: false,
+  };
+
+  it("treats a won load that went to another route as off Loadsmart, not Loadsmart's closed", () => {
+    expect(teamHolding({ ...won, loadRoute: 'own_transporter', loadStatus: 'closed' })).toBe(
+      'off_loadsmart',
+    );
+    expect(teamHolding({ ...won, loadRoute: 'indent', loadStatus: 'closed' })).toBe(
+      'off_loadsmart',
+    );
+  });
+
+  it('keeps a closed Loadsmart load with no invoice in Receivables', () => {
+    expect(teamHolding({ ...won, loadRoute: 'loadsmart', loadStatus: 'closed' })).toBe(
+      'receivables',
+    );
+  });
+
+  it('keeps a closed Loadsmart load with the carrier unpaid in Payables', () => {
+    expect(
+      teamHolding({ ...won, loadRoute: 'loadsmart', loadStatus: 'closed', invoiceStatus: 'paid' }),
+    ).toBe('payables');
+  });
+
+  it('a won load with no route yet (memo pending) is still Loadsmart’s', () => {
+    expect(teamHolding({ ...won, loadRoute: null, loadStatus: 'bids_received' })).toBe('placement');
   });
 });
 
@@ -140,6 +182,7 @@ const row = (overrides: Partial<AllLoadsRow>): AllLoadsRow => ({
   loadId: 'load-1',
   code: 'LOAD-1',
   status: 'loaded',
+  route: 'loadsmart',
   vehicleNumber: 'MH12AB1234',
   driverName: 'Ravi',
   driverNumber: '9876543210',

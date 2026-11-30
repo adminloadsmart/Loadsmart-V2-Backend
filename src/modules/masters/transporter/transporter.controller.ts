@@ -87,4 +87,14 @@ export class TransporterController {
     );
     respond(res, { success: true });
   };
+  restoreTransporter = async (req: Request, res: Response) =>
+    respond(
+      res,
+      await this.transporterService.restore(
+        requireTenantId(req),
+        req.user!.id,
+        req.user!,
+        String(req.params.transporterId),
+      ),
+    );
 }

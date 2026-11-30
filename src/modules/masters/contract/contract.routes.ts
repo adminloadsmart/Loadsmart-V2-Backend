@@ -58,5 +58,12 @@ export function createContractRoutes(controller: ContractController): Router {
     validate(contractValidators.delete),
     asyncHandler(controller.delete),
   );
+  // Un-archive a contract "deleted" above — the lane rules are checked again first.
+  router.post(
+    '/contracts/:contractId/restore',
+    canWrite,
+    validate(contractValidators.restore),
+    asyncHandler(controller.restore),
+  );
   return router;
 }

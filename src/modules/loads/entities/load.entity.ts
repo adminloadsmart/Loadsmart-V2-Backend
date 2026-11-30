@@ -83,8 +83,9 @@ export class LoadEntity {
   @Column({ name: 'tenant_id', type: 'uuid' })
   tenantId!: string;
 
-  /** Display code `LOAD-nnnn` — an independent, tenant-wide sequential number generated at
-   *  Dispatch Planning from CodeSequenceRepository, unrelated to the parent requisition's own
+  /** Display code `LOAD-nnnn` — one platform-wide sequential number (unique across tenants for
+   *  every load created since 1795600000000; older codes may repeat across tenants) handed out by
+   *  CodeSequenceRepository at Post a load / Dispatch Planning, unrelated to the parent requisition's own
    *  `REQ-nnnn` code. The UUID `id` stays the FK/lookup key everywhere else. */
   @Column({ type: 'varchar', length: 20 })
   code!: string;
@@ -525,7 +526,7 @@ export class LoadEntity {
   @Column({ name: 'loading_point_id', type: 'uuid', nullable: true })
   loadingPointId!: string | null;
 
-  @ManyToOne(() => LoadingPointEntity, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => LoadingPointEntity, { nullable: true, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'loading_point_id' })
   loadingPoint!: LoadingPointEntity | null;
 

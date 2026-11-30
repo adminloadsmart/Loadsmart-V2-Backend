@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { expectedAdvance, receivableStatus, type ReceivableStatusInput } from './receivables-rules';
+import {
+  expectedAdvance,
+  receivableStatus,
+  resolveGstTreatment,
+  type ReceivableStatusInput,
+} from './receivables-rules';
 
 describe('expected shipper advance', () => {
-  it('is the percent of freight plus approved loading charges', () => {
-    // The design's LD-260409: 50% of (₹92,000 + ₹1,600).
-    expect(expectedAdvance(50, 92_000, 1_600)).toBe(46_800);
+  it('is the percent of freight plus the approved loading charges in full', () => {
+    // LD-260409: 50% of ₹92,000 + the ₹1,600 loading charge.
+    expect(expectedAdvance(50, 92_000, 1_600)).toBe(47_600);
+    expect(expectedAdvance(80, 10_000, 500)).toBe(8_500);
   });
 
   it('is nothing when no advance is agreed', () => {
@@ -72,5 +78,32 @@ describe('receivables board status', () => {
     expect(receivableStatus({ ...invoiced, invoiceStatus: 'short_paid' })).toBe('short_excess');
     expect(receivableStatus({ ...invoiced, invoiceStatus: 'excess' })).toBe('short_excess');
     expect(receivableStatus({ ...invoiced, invoiceStatus: 'partly_paid' })).toBe('short_excess');
+  });
+});
+
+describe('invoice GST treatment', () => {
+  it('takes the invoice’s own choice first', () => {
+    expect(resolveGstTreatment('forward_charge', 'reverse_charge', true)).toEqual({
+      treatment: 'forward_charge',
+      source: 'invoice',
+    });
+  });
+
+  it('prefills from the shipper master when the invoice has none', () => {
+    expect(resolveGstTreatment(undefined, 'forward_charge', true)).toEqual({
+      treatment: 'forward_charge',
+      source: 'shipper',
+    });
+  });
+
+  it('falls back to Settings when the shipper master has none', () => {
+    expect(resolveGstTreatment(undefined, null, true)).toEqual({
+      treatment: 'reverse_charge',
+      source: 'settings',
+    });
+    expect(resolveGstTreatment(undefined, null, false)).toEqual({
+      treatment: 'forward_charge',
+      source: 'settings',
+    });
   });
 });

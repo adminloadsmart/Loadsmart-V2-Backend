@@ -94,5 +94,25 @@ export function createCustomerRoutes(
     validate(customerValidators.delete),
     asyncHandler(controller.delete),
   );
+  // Un-archive a customer "deleted" above.
+  router.post(
+    '/:customerId/restore',
+    requirePermission(CUSTOMERS_WRITE),
+    validate(customerValidators.restore),
+    asyncHandler(controller.restore),
+  );
+  // Archive / restore a single unloading point.
+  router.delete(
+    '/:customerId/delivery-points/:deliveryPointId',
+    requirePermission(CUSTOMERS_WRITE),
+    validate(customerValidators.deliveryPoint),
+    asyncHandler(controller.archiveDeliveryPoint),
+  );
+  router.post(
+    '/:customerId/delivery-points/:deliveryPointId/restore',
+    requirePermission(CUSTOMERS_WRITE),
+    validate(customerValidators.deliveryPoint),
+    asyncHandler(controller.restoreDeliveryPoint),
+  );
   return router;
 }

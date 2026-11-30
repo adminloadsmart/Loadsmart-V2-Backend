@@ -60,8 +60,8 @@ export const PARTNER_PAYMENT_STATUSES = [
 ] as const;
 export type PartnerPaymentStatus = (typeof PARTNER_PAYMENT_STATUSES)[number];
 
-/** Charge heads that go with the advance (loading side); the rest go with the balance. */
-export const LOADING_SIDE_HEADS = ['loading', 'loading_detention', 'tarpaulin', 'overloading'];
+/** Charge heads that go with the advance (loading side) — shared with the loads module. */
+export { LOADING_SIDE_HEADS } from '../loads/money/charge.types';
 
 /** Loadsmart-wide numbering (invoices, credit notes) — one sequence across every shipper. */
 export const LOADSMART_SEQUENCE_SCOPE = '00000000-0000-0000-0000-000000000000';

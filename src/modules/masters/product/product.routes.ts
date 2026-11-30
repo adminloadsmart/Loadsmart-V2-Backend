@@ -73,6 +73,13 @@ export function createProductRoutes(
     validate(productValidators.delete),
     asyncHandler(controller.deleteProduct),
   );
+  // Un-archive a product "deleted" above.
+  router.post(
+    '/products/:productId/restore',
+    canWrite,
+    validate(productValidators.restore),
+    asyncHandler(controller.restoreProduct),
+  );
 
   return router;
 }

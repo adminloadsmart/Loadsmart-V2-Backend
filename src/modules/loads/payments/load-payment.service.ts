@@ -16,6 +16,7 @@ import { LoadPaymentEntity } from '../entities/load-payment.entity';
 import type { AmountDue } from '../utils/trip-view';
 import { MONEY_LOAD_STATUSES } from '../utils/loads.types';
 import { ShipperAction, shipperActionFor } from '../utils/shipper-action';
+import { shipperAdvanceCharges } from '../money/charge-paid-with';
 import {
   RecordAdvanceInput,
   RecordBalanceInput,
@@ -95,10 +96,17 @@ export class LoadPaymentService {
         );
       }
 
+      // A Loadsmart advance also carries its approved loading-side charges in full.
+      const share = computeShareAmount(load, load.advancePercentage ?? '0');
       const amount =
         input.amount !== undefined
           ? input.amount.toFixed(2)
-          : computeShareAmount(load, load.advancePercentage ?? '0');
+          : load.route === 'loadsmart'
+            ? (
+                Number(share) +
+                shipperAdvanceCharges(await this.charges.listForLoad(tenantId, loadId), load)
+              ).toFixed(2)
+            : share;
       const payment = await this.repository.create({
         tenantId,
         loadId,
@@ -202,7 +210,7 @@ export class LoadPaymentService {
       }
 
       const transporter = load.transporterId
-        ? await this.transporterService.getTransporter(tenantId, load.transporterId)
+        ? await this.transporterService.getTransporterForHistory(tenantId, load.transporterId)
         : null;
       const dueDate = transporter
         ? toDateString(

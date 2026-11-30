@@ -4,6 +4,7 @@ import { DriverSessionEntity } from '../../driver/entities/driver-session.entity
 import { MaintenanceJobEntity } from '../../maintenance/entities/maintenance-job.entity';
 import { LoadEntity } from '../entities/load.entity';
 import { RequisitionEntity } from '../entities/requisition.entity';
+import { sortByLoadCode } from '../utils/code.util';
 import { CustomerEntity } from '../../customers/entities/customer.entity';
 import { CustomerDeliveryPointEntity } from '../../customers/entities/customer-delivery-point.entity';
 import { LoadingPointEntity } from '../../masters/loading-point/entities/loading-point.entity';
@@ -171,8 +172,8 @@ export class LoadPostingRepository {
   }
 
   /** The loads a posting spawned, one per truck. */
-  listLoadsByPosting(tenantId: string, postingId: string) {
-    return this.loads.find({ where: { tenantId, postingId }, order: { code: 'ASC' } });
+  async listLoadsByPosting(tenantId: string, postingId: string) {
+    return sortByLoadCode(await this.loads.find({ where: { tenantId, postingId } }));
   }
 
   // --- Workshop ---
@@ -286,6 +287,11 @@ export class LoadPostingRepository {
   findCustomers(tenantId: string, ids: string[]) {
     if (!ids.length) return Promise.resolve([] as CustomerEntity[]);
     return this.customers.find({ where: { tenantId, id: In(ids), deletedAt: IsNull() } });
+  }
+
+  /** Active or archived — for history reads (past loads of an archived customer), not pickers. */
+  findCustomerIncludingArchived(tenantId: string, id: string) {
+    return this.customers.findOneBy({ tenantId, id });
   }
 
   /** Search the Customer master by name or customer code, anywhere in the text, ignoring case

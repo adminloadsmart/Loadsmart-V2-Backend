@@ -1,3 +1,4 @@
+import { ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { TransporterEntity } from './entities/transporter.entity';
 import {
   TransporterCompanyType,
@@ -107,5 +108,6 @@ export interface ListTransportersInput extends PaginationInput {
   status?: TransporterStatus;
   sortBy?: TransporterSortField;
   sortOrder?: 'asc' | 'desc';
+  archived?: ArchivedFilter;
 }
 export type PaginatedTransporters = Paginated<TransporterEntity>;

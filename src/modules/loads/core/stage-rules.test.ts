@@ -75,3 +75,50 @@ describe('the POD on a Loadsmart load', () => {
     ).toBe(true);
   });
 });
+
+describe('closing needs an LR (e-LR or signed LR) and the POD', () => {
+  const PAID = new Date('2026-11-20T10:00:00Z');
+  const closable = (route: string, over: Record<string, unknown> = {}) =>
+    ({
+      status: route === 'own_fleet' ? 'delivered_ok' : 'payment',
+      route,
+      elrFileKey: 'trips/lr/signed.png',
+      elrDocumentFileKey: null,
+      podFileKey: 'trips/pod/a.png',
+      podStatus: 'accepted',
+      advancePaidAt: PAID,
+      balancePaidAt: PAID,
+      partnerBalancePaidAt: PAID,
+      shortageOrDamage: 'none',
+      deliveryIssueSettledAt: null,
+      ...over,
+    }) as never;
+  const ROUTES = ['loadsmart', 'own_transporter', 'indent', 'own_fleet'];
+
+  it('closes with a signed LR, or with the e-LR alone', () => {
+    for (const route of ROUTES) {
+      expect(decideStage(closable(route), 'settled', 'system').ok).toBe(true);
+      const eLrOnly = closable(route, {
+        elrFileKey: null,
+        elrDocumentFileKey: 'trips/lr/LR-1001.pdf',
+      });
+      expect(decideStage(eLrOnly, 'settled', 'system').ok).toBe(true);
+    }
+  });
+
+  it('refuses to close with no LR at all, on every route', () => {
+    for (const route of ROUTES) {
+      expect(decideStage(closable(route, { elrFileKey: null }), 'settled', 'system')).toMatchObject(
+        { ok: false, missing: ['e-LR or signed LR'] },
+      );
+    }
+  });
+
+  it('refuses to close without an accepted POD', () => {
+    for (const route of ROUTES) {
+      expect(
+        decideStage(closable(route, { podStatus: 'pending' }), 'settled', 'system'),
+      ).toMatchObject({ ok: false, missing: ['POD accepted'] });
+    }
+  });
+});

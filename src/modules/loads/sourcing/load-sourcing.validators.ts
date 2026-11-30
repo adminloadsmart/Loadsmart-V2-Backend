@@ -45,7 +45,7 @@ export const manualDriverCheckBody = z
 export const loadSourcingValidators = {
   listBids: z.object({ params }),
 
-  // "Extend": the bid window restarts at 4 hours from now — no body.
+  // "Extend": bidding then runs until the truck reporting time — no body.
   extendBidWindow: z.object({ params }),
 
   // A rate one of the shipper's transporters gave by phone — reason is required and logged.
