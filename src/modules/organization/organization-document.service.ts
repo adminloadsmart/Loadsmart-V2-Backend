@@ -1,11 +1,14 @@
 import { EntityManager } from 'typeorm';
-import { NotFoundError } from '../../shared/errors';
+import { ConflictError, NotFoundError } from '../../shared/errors';
 import { OrganizationDocumentRepository } from './organization-document.repository';
 import {
   DocumentVerificationStatus,
   OrganizationDocumentEntity,
   OrganizationDocumentInput,
 } from './entities/organization-document.entity';
+
+export const GSTIN_TAKEN_MESSAGE =
+  'This GSTIN is already registered by another company on Loadsmart';
 
 export class OrganizationDocumentService {
   constructor(private readonly organizationDocumentRepository: OrganizationDocumentRepository) {}
@@ -27,6 +30,17 @@ export class OrganizationDocumentService {
     documents: OrganizationDocumentInput[],
     manager?: EntityManager,
   ): Promise<OrganizationDocumentEntity[]> {
+    // One GSTIN, one company on the platform. Checked in the caller's transaction, before the
+    // save. The other company isn't named — it's another tenant.
+    for (const document of documents) {
+      if (document.documentType !== 'gst_certificate' || !document.documentNumber?.trim()) continue;
+      const holder = await this.organizationDocumentRepository.findActiveGstinHolder(
+        document.documentNumber,
+        organizationId,
+        manager,
+      );
+      if (holder) throw new ConflictError(GSTIN_TAKEN_MESSAGE);
+    }
     return this.organizationDocumentRepository.upsert(
       organizationId,
       actingUserId,

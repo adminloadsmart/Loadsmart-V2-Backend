@@ -10,12 +10,13 @@ import type { TransporterRepository } from './transporter.repository';
 import { TransporterImportService } from './transporter-import.service';
 import { TransporterService } from './transporter.service';
 import type { CreateTransporterInput } from './transporter.interface';
+import type { GstinOwnerLookup } from '../gstin-owner';
 
 const TENANT = 'tenant-1';
 const GSTIN = '27AAPFU0939F1ZV';
 const viewer = { permissions: [] } as never;
 
-function service(repository: Partial<TransporterRepository>) {
+function service(repository: Partial<TransporterRepository>, gstinOwners?: GstinOwnerLookup) {
   return new TransporterService(
     repository as TransporterRepository,
     { log: vi.fn() } as unknown as AuditService,
@@ -23,8 +24,13 @@ function service(repository: Partial<TransporterRepository>) {
     {} as GstVerificationService,
     {} as MasterUsageRepository,
     {} as IdfyClient,
+    gstinOwners,
   );
 }
+const customerOwner = { id: 'c-1', name: 'Acme Foods', code: 'CUS-1001' };
+const ownedByCustomer = {
+  customerWith: vi.fn().mockResolvedValue(customerOwner),
+} as unknown as GstinOwnerLookup;
 
 describe('transporter GSTIN uniqueness', () => {
   it('rejects creating a transporter whose GSTIN another transporter already has', async () => {
@@ -66,15 +72,67 @@ describe('transporter GSTIN uniqueness', () => {
   });
 });
 
+describe('a GSTIN already on a customer', () => {
+  it('refuses it on a new transporter', async () => {
+    const svc = service(
+      {
+        findByPhone: vi.fn().mockResolvedValue(null),
+        findByGstin: vi.fn().mockResolvedValue(null),
+      },
+      ownedByCustomer,
+    );
+    await expect(
+      svc.create(TENANT, 'actor', viewer, { name: 'B', phone: '9876543210', gstin: GSTIN }),
+    ).rejects.toThrow(`GSTIN "${GSTIN}" is already used by customer Acme Foods (CUS-1001)`);
+  });
+
+  it('refuses it when a transporter is edited to that GSTIN', async () => {
+    const svc = service(
+      {
+        findById: vi.fn().mockResolvedValue({ id: 't-1', gstin: null, name: 'A' }),
+        findByGstin: vi.fn().mockResolvedValue(null),
+      },
+      ownedByCustomer,
+    );
+    await expect(svc.update(TENANT, 'actor', viewer, 't-1', { gstin: GSTIN })).rejects.toThrow(
+      /already used by customer/,
+    );
+  });
+});
+
 describe('transporter import GSTIN checks', () => {
-  function importService(repository: Pick<TransporterRepository, 'findByPhone' | 'findByGstin'>) {
+  function importService(
+    repository: Pick<TransporterRepository, 'findByPhone' | 'findByGstin'>,
+    gstinOwners?: GstinOwnerLookup,
+  ) {
     return new TransporterImportService(
       {} as TransporterService,
       repository,
       {} as AuditService,
       {} as TransporterGstVerificationService,
+      gstinOwners,
     );
   }
+
+  it('flags a row whose GSTIN belongs to a customer', async () => {
+    const svc = importService(
+      {
+        findByPhone: vi.fn().mockResolvedValue(null),
+        findByGstin: vi.fn().mockResolvedValue(null),
+      },
+      ownedByCustomer,
+    );
+    const result = await inspect(svc)(
+      { rows: [row(2, { name: 'A', phone: '9876543210', gstin: GSTIN })] },
+      TENANT,
+    );
+    expect(result.valid).toHaveLength(0);
+    expect(result.errors[0]).toMatchObject({
+      row: 2,
+      field: 'GSTIN',
+      message: `GSTIN "${GSTIN}" is already used by customer Acme Foods (CUS-1001)`,
+    });
+  });
   const row = (row: number, input: CreateTransporterInput) => ({ row, input, slots: {} });
   type Inspect = (
     parsed: unknown,

@@ -18,6 +18,7 @@ const base: StageRuleLoad = {
   ewayBillNumber: null,
   ewayBillFileKey: null,
   elrFileKey: null,
+  elrDocumentFileKey: null,
   lsPapersApprovedAt: null,
   podFileKey: null,
   podStatus: null,

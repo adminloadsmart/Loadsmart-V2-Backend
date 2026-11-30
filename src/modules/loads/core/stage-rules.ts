@@ -79,6 +79,8 @@ export interface StageRuleLoad {
   ewayBillNumber: string | null;
   ewayBillFileKey: string | null;
   elrFileKey: string | null;
+  /** The generated e-LR (loads/elr/) — separate from elrFileKey, the signed LR. */
+  elrDocumentFileKey: string | null;
   lsPapersApprovedAt: Date | null;
   podFileKey: string | null;
   podStatus: string | null;
@@ -125,6 +127,17 @@ export function missingLoadingPapers(load: StageRuleLoad): string[] {
 
 const podDecided = (load: StageRuleLoad) =>
   need([!!load.podFileKey, 'POD'], [load.podStatus === 'accepted', 'POD accepted']);
+
+/** "Closing needs e-LR/LR and POD", on every route. Loaded checks the signed LR too, but a
+ *  Loadsmart truck can be released without one (the shipper's "Release the truck"), and an LR
+ *  can be removed or its e-LR cancelled after Loaded — so close checks again. Either the
+ *  generated e-LR or the signed LR is enough. */
+export function missingClosingPapers(load: StageRuleLoad): string[] {
+  return [
+    ...need([!!load.elrFileKey || !!load.elrDocumentFileKey, 'e-LR or signed LR']),
+    ...podDecided(load),
+  ];
+}
 
 export const STAGE_RULES: readonly StageRule[] = [
   // --- Sourcing -------------------------------------------------------------------------------
@@ -429,7 +442,7 @@ export const STAGE_RULES: readonly StageRule[] = [
     to: 'closed',
     routes: ['own_fleet'],
     actors: ['shipper', 'ls_team', 'system'],
-    requires: podDecided,
+    requires: missingClosingPapers,
   },
   {
     trigger: 'settled',
@@ -437,8 +450,10 @@ export const STAGE_RULES: readonly StageRule[] = [
     to: 'closed',
     routes: ['own_transporter', 'indent'],
     actors: ['shipper', 'ls_team', 'system'],
-    requires: (load) =>
-      need([!!load.advancePaidAt, 'advance payment'], [!!load.balancePaidAt, 'balance payment']),
+    requires: (load) => [
+      ...missingClosingPapers(load),
+      ...need([!!load.advancePaidAt, 'advance payment'], [!!load.balancePaidAt, 'balance payment']),
+    ],
   },
   {
     trigger: 'settled',
@@ -446,8 +461,9 @@ export const STAGE_RULES: readonly StageRule[] = [
     to: 'closed',
     routes: ['loadsmart'],
     actors: ['shipper', 'ls_team', 'system'],
-    requires: (load) =>
-      need(
+    requires: (load) => [
+      ...missingClosingPapers(load),
+      ...need(
         [!!load.balancePaidAt, "shipper's payment"],
         [!!load.partnerBalancePaidAt, "carrier's balance"],
         [
@@ -457,6 +473,7 @@ export const STAGE_RULES: readonly StageRule[] = [
           'the claim closed',
         ],
       ),
+    ],
   },
 ];
 

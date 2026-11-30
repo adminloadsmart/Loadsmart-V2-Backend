@@ -1,4 +1,5 @@
 import { ConflictError, NotFoundError, rethrow } from '../../shared/errors';
+import { GstinOwnerLookup, gstinUsedByTransporter } from '../masters/gstin-owner';
 import { CustomerDeliveryPointGeofenceSync } from './customer-delivery-point-geofence.sync';
 import { AuditService } from '../audit/audit.service';
 import { CUSTOMERS_APPROVE } from '../../shared/constants/permissions';
@@ -133,6 +134,8 @@ export class CustomerService {
     private readonly geofenceSync?: CustomerDeliveryPointGeofenceSync,
     // Pins a typed-in delivery point (no Google Places pick) so it still gets its geofence.
     private readonly pinLookup?: AddressPinLookup,
+    // A GSTIN on a transporter of this tenant can't be a customer's too.
+    private readonly gstinOwners?: GstinOwnerLookup,
   ) {}
 
   /** Delivery points sent without a pin (typed in by hand) get one from their address. */
@@ -169,8 +172,11 @@ export class CustomerService {
   }
 
   private async assertGstinFree(tenantId: string, gstin: string | null | undefined, id?: string) {
-    if (gstin && (await this.repository.findByGstin(tenantId, gstin, id)))
+    if (!gstin) return;
+    if (await this.repository.findByGstin(tenantId, gstin, id))
       throw new ConflictError(`A customer with GSTIN "${gstin}" already exists`);
+    const transporter = await this.gstinOwners?.transporterWith(tenantId, gstin);
+    if (transporter) throw new ConflictError(gstinUsedByTransporter(gstin, transporter));
   }
 
   private async assertNotInUse(tenantId: string, id: string, action: string) {

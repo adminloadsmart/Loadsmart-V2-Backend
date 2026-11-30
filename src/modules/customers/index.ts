@@ -1,4 +1,5 @@
 import { GooglePlacesClient } from '../../adapters/google-places.client';
+import { GstinOwnerLookup } from '../masters/gstin-owner';
 import { MasterApprovalNotifier } from '../notifications/notifications.interface';
 import { DataSource } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
@@ -30,6 +31,7 @@ export function createCustomersModule(
   masterApprovalNotifier?: MasterApprovalNotifier,
 ) {
   const repository = new CustomerRepository(dataSource);
+  const gstinOwners = new GstinOwnerLookup(dataSource);
   const service = new CustomerService(
     repository,
     dataSource,
@@ -40,6 +42,7 @@ export function createCustomersModule(
     masterApprovalNotifier,
     new CustomerDeliveryPointGeofenceSync(new GeofenceRepository(dataSource)),
     new GooglePlacesClient(),
+    gstinOwners,
   );
   const controller = new CustomerController(service);
   // Bulk-imported GSTINs are verified in the background, one IDfy lookup per window.
@@ -55,6 +58,7 @@ export function createCustomersModule(
     service,
     auditService,
     gstBackgroundVerification,
+    gstinOwners,
   );
   const importController = new CustomerImportController(importService);
   return {

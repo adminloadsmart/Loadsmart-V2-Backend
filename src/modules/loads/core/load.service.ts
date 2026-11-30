@@ -592,7 +592,15 @@ export class LoadService {
       await this.recordDocumentUpload(tenantId, loadId, actorId, input);
       await this.notifyEwayBillGenerated(tenantId, loadId, fields, updated);
 
-      return await this.advanceIfPapersComplete(tenantId, actorId, updated, driverOwnerId);
+      const advanced = await this.advanceIfPapersComplete(
+        tenantId,
+        actorId,
+        updated,
+        driverOwnerId,
+      );
+      // Closing needs an LR: a load whose payments are all done but was waiting on its signed LR
+      // closes as soon as the LR lands (a no-op otherwise).
+      return await this.stageService.closeIfReady(tenantId, actorId, advanced);
     } catch (error) {
       rethrow(error, 'Failed to update load documents');
     }

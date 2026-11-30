@@ -43,6 +43,25 @@ export class OrganizationDocumentRepository {
     return repo.findOne({ where: { organizationId, documentType, deletedAt: IsNull() } });
   }
 
+  /** Another organization's active GST document with this GSTIN (any verification status), or
+   *  null. Compared trimmed and upper-cased: onboarding only trims what the user typed. */
+  async findActiveGstinHolder(
+    gstin: string,
+    excludeOrganizationId: string,
+    manager?: EntityManager,
+  ): Promise<OrganizationDocumentEntity | null> {
+    const repo = manager ? manager.getRepository(OrganizationDocumentEntity) : this.repo;
+    return repo
+      .createQueryBuilder('document')
+      .where('document.document_type = :type', { type: 'gst_certificate' })
+      .andWhere('document.deleted_at IS NULL')
+      .andWhere('UPPER(TRIM(document.document_number)) = :gstin', {
+        gstin: gstin.trim().toUpperCase(),
+      })
+      .andWhere('document.organization_id <> :excludeOrganizationId', { excludeOrganizationId })
+      .getOne();
+  }
+
   // Upserts a document type for an organization, preserving a single active row per type.
   // This keeps the API idempotent while avoiding duplicate documents during repeated saves.
   async upsert(

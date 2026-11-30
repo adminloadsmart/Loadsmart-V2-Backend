@@ -1,4 +1,5 @@
 import { ValidationError } from '../../../shared/errors';
+import { GstinOwnerLookup, gstinUsedByCustomer } from '../gstin-owner';
 import {
   finishReport,
   ImportReport,
@@ -26,6 +27,7 @@ export class TransporterImportService {
     private readonly repository: Pick<TransporterRepository, 'findByPhone' | 'findByGstin'>,
     private readonly audit: AuditService,
     private readonly gstVerification: TransporterGstVerificationService,
+    private readonly gstinOwners?: Pick<GstinOwnerLookup, 'customerWith'>,
   ) {}
 
   private async inspect(parsed: ParsedTransporterSheet, tenantId: string) {
@@ -79,6 +81,17 @@ export class TransporterImportService {
           row: item.row,
           field: 'GSTIN',
           message: `A transporter with GSTIN "${input.gstin}" already exists`,
+        });
+        continue;
+      }
+      const customer = input.gstin
+        ? await this.gstinOwners?.customerWith(tenantId, input.gstin)
+        : null;
+      if (customer) {
+        errors.push({
+          row: item.row,
+          field: 'GSTIN',
+          message: gstinUsedByCustomer(input.gstin!, customer),
         });
         continue;
       }

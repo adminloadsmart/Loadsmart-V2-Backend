@@ -9,6 +9,7 @@ import { CodeSequenceRepository } from '../../loads/code-sequence/code-sequence.
 import { formatTransporterCode } from '../../loads/utils/code.util';
 import { GstVerificationService, gstNameMatches } from '../gst/gst.service';
 import { MasterUsageRepository } from '../masters.usage';
+import { GstinOwnerLookup, gstinUsedByCustomer } from '../gstin-owner';
 import { PAYMENTS_MANAGE } from '../../../shared/constants/permissions';
 import {
   hasPermission,
@@ -206,6 +207,8 @@ export class TransporterService {
     private readonly gstVerification: GstVerificationService,
     private readonly usage: MasterUsageRepository,
     private readonly idfyClient: IdfyClient,
+    // A GSTIN on a customer of this tenant can't be a transporter's too.
+    private readonly gstinOwners?: GstinOwnerLookup,
   ) {}
   /** GST bookkeeping: verified only when backed by a verified lookup row. A verified lookup also
    *  fills PAN/constitution/company type and, where the form left them blank, the base address. */
@@ -401,8 +404,11 @@ export class TransporterService {
 
   /** One GSTIN, one transporter per tenant (other tenants may hold the same transporter). */
   private async assertGstinFree(tenantId: string, gstin: string | null | undefined, id?: string) {
-    if (gstin && (await this.repository.findByGstin(tenantId, gstin, id)))
+    if (!gstin) return;
+    if (await this.repository.findByGstin(tenantId, gstin, id))
       throw new ConflictError(`A transporter with GSTIN "${gstin}" already exists`);
+    const customer = await this.gstinOwners?.customerWith(tenantId, gstin);
+    if (customer) throw new ConflictError(gstinUsedByCustomer(gstin, customer));
   }
 
   private async assertNotInUse(tenantId: string, id: string, action: string) {
