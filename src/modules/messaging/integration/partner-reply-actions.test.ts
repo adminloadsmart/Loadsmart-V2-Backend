@@ -25,6 +25,31 @@ const boardLoad = (overrides: Partial<LoadBoardOffer> = {}): LoadBoardOffer => (
   truckLabel: '24 ft',
   weightTonnes: '18.00',
   pickupAt: new Date(Date.UTC(2026, 10, 15, 4, 30)),
+  pickupAddress: {
+    label: 'Sohna plant',
+    addressLine1: 'Plot 12',
+    areaLocality: 'Sector 34',
+    city: 'Gurugram',
+    state: 'Haryana',
+    pinCode: '122004',
+    latitude: null,
+    longitude: null,
+    source: 'google',
+  },
+  dropAddress: {
+    label: 'Ludhiana DC',
+    addressLine1: null,
+    areaLocality: 'Focal Point',
+    city: 'Ludhiana',
+    state: 'Punjab',
+    pinCode: '141010',
+    latitude: null,
+    longitude: null,
+    source: 'pincode',
+  },
+  truckPick: { body: 'open', wheel: 10, capacityTons: 18, bodyLengthFt: '24' },
+  // 1 h before the 10:00 IST reporting time.
+  biddingClosesAt: new Date(Date.UTC(2026, 10, 15, 3, 30)),
   partners: [
     { id: 'partner-A', name: 'A', phone: '9876543210' },
     { id: 'partner-B', name: 'B', phone: '9876543211' },
@@ -242,28 +267,31 @@ describe('PartnerBoardNotifier', () => {
     });
     await notifier.postedToBoard(boardLoad());
     expect(sent.map((item) => `${item.templateKey}:${item.refId}`)).toEqual([
-      'LS_N_0105:partner-A',
-      'LS_N_0105:partner-B',
+      'LS_N_0105_RATE_OFFER:partner-A',
+      'LS_N_0105_RATE_OFFER:partner-B',
     ]);
-    // Catalog LS_N_0105: area, truck, weight, reporting time and rate — never the shipper's name.
+    // A target price: the rate offer — area, truck, weight, reporting time and rate, never the
+    // shipper's name.
     expect(sent[0].variables).toEqual({
       from_area: 'Gurugram',
       to_area: 'Ludhiana',
-      route: 'Gurugram to Ludhiana',
       truck_type: '24 ft',
       weight: '18',
       reporting_time: expect.any(String),
       rate: '42,000',
     });
+    // Asked for quotes: the LS_N_0105 rate request — full addresses (never the point's label),
+    // the truck type and when bidding closes; no rate.
     await notifier.postedToBoard(boardLoad({ partnerRate: null }));
-    expect(sent[2].templateKey).toBe('LS_N_0106');
-    // LS_N_0106 as approved: the route as one value, then truck type, weight, reporting time.
-    expect(orderTemplateVariables('LS_N_0106', sent[2].variables)).toEqual([
-      'Gurugram to Ludhiana',
-      '24 ft',
-      '18',
-      expect.any(String),
+    expect(sent[2].templateKey).toBe('LS_N_0105');
+    expect(orderTemplateVariables('LS_N_0105', sent[2].variables)).toEqual([
+      'Plot 12, Sector 34, Gurugram, Haryana 122004',
+      'Focal Point, Ludhiana, Punjab 141010',
+      '24 ft open body, 10 wheel, 18 t',
+      expect.stringMatching(/15 Nov.*10:00/),
+      expect.stringMatching(/15 Nov.*9:00/),
     ]);
+    expect(Object.values(sent[2].variables).join(' ')).not.toMatch(/Sohna plant|42,000/);
     // No partner on the lane: nothing goes out.
     await notifier.postedToBoard(boardLoad({ partners: [] }));
     expect(sent).toHaveLength(4);

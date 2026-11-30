@@ -8,14 +8,18 @@ import {
   CUSTOMERS_APPROVE,
   DISPATCH_PLANNING_MANAGE,
   LOADS_DOCUMENTS_MANAGE,
-  LOADS_POST,
   MAINTENANCE_MANAGE,
   MASTERS_APPROVE,
   MASTERS_WRITE,
   PAYMENTS_MANAGE,
   TRIP_TRACK,
 } from '../../../shared/constants/permissions';
-import { ORG_ADMIN_ROLE, DISPATCH_ROLE, DOCUMENTS_OPS_ROLE } from '../../../shared/constants/roles';
+import {
+  ORG_ADMIN_ROLE,
+  DISPATCH_ROLE,
+  DOCUMENTS_OPS_ROLE,
+  ORG_ASSIGNABLE_ROLES,
+} from '../../../shared/constants/roles';
 import { env } from '../../../config/env';
 import { toInternationalIndianNumber } from '../../../shared/utils/phone-number';
 import { NotificationTemplates, NotificationTypeDefinition } from './notification-catalog.types';
@@ -453,10 +457,30 @@ export interface CallReminderContext {
   parties?: string[];
 }
 
-/** load.no_transporter_on_lane — a market load none of the shipper's transporters runs. */
-export interface NoTransporterOnLaneContext extends LoadSummary {
+/** LS_N_0069 (in app) — a load memo version for the shipper account to accept; the same context
+ *  serves the P1 reminder 20 minutes before it expires. */
+export interface MemoToAcceptContext extends LoadSummary {
+  memoId: string;
+  version: number;
+  /** When this memo version expires (ISO). */
+  expiresAt: string;
+  // Filled in by the resolver:
+  driverName?: string | null;
+  driverPhone?: string | null;
+  dlNo?: string | null;
+  /** "45,000". */
+  price?: string | null;
+}
+
+/** LS_N_0066 — a market-fleet or indent load was posted. */
+export interface LoadPostedContext extends LoadSummary {
   /** When the load was posted (ISO). */
   postedAt: string;
+  // Filled in by the resolver:
+  origin?: string | null;
+  destination?: string | null;
+  /** When the truck must report at the loading point (ISO); null when the load has none. */
+  reportingAt?: string | null;
 }
 
 /** load.stage_changed — a stage without a notification of its own (STAGE_CHANGED_CARD_LABELS). */
@@ -1030,6 +1054,29 @@ function earlyLateOf(at: string, due: string): string {
 }
 
 /** Metadata every load-event card carries. */
+/** LS_N_0069's in-app copy: "Accept the load memo" ("…updated…" for a new version), and the
+ *  20-minute P1 reminder. */
+function memoToAcceptContent(context: MemoToAcceptContext, reminder: boolean) {
+  const loadName = context.loadCode ?? 'your load';
+  const base = context.version > 1 ? 'Accept the updated load memo' : 'Accept the load memo';
+  const driver = context.driverName ?? 'the driver';
+  // "(9876543210, DL HR0619850034761)", leaving out what isn't known.
+  const details = [context.driverPhone, context.dlNo ? `DL ${context.dlNo}` : null].filter(Boolean);
+  const driverDetails = details.length ? ` (${details.join(', ')})` : '';
+  return {
+    title: reminder ? `${base}: 20 minutes left` : base,
+    body: `Truck ${context.vehicleNo ?? '-'}, driver ${driver}${driverDetails}, ${context.price ?? '-'} for ${loadName}. The DL photo is in the memo. Accept by ${formatIndiaDateTime(context.expiresAt)} to confirm the truck.`,
+    highlights: [loadName],
+    metadata: {
+      ...loadMetadataOf(context),
+      memo_id: context.memoId,
+      cta_label: 'Accept memo',
+      secondary_cta_label: 'Reject memo',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+}
+
 function loadMetadataOf(context: LoadSummary): Record<string, string> {
   return {
     load_id: context.loadId,
@@ -2240,26 +2287,62 @@ export const NOTIFICATION_CATALOG = {
       };
     },
   },
-  // Lane matching: a market load goes only to the shipper's transporters whose lane covers it.
-  // With none, only Loadsmart got it — the shipper is told, in-app, to people who post loads.
-  'load.no_transporter_on_lane': {
-    label: 'No transporter on this lane',
+  // LS_N_0069 (in app) — the load memo to accept, to every user on the shipper account (load-flow
+  // spec §13; user, 30 Nov 2026). Its button opens the load, where Accept / Reject are.
+  'load.memo_to_accept': {
+    label: 'Load memo to accept',
     category: 'trip_execution',
     intent: 'action',
-    description: "None of your transporters runs a posted load's lane, so only Loadsmart got it.",
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: LOADS_POST }),
+    description: 'A load memo is ready: accept it to confirm the truck, or reject it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: MemoToAcceptContext) => context.memoId,
+    buildContent: (context: MemoToAcceptContext) => memoToAcceptContent(context, false),
+  },
+  // LS_N_0069 reminder — the same card at P1 when 20 minutes are left and it is still open.
+  'load.memo_expiring': {
+    label: 'Load memo expiring',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A load memo expires in 20 minutes and is not answered yet.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: MemoToAcceptContext) => context.memoId,
+    buildContent: (context: MemoToAcceptContext) => memoToAcceptContent(context, true),
+  },
+  // LS_N_0066 — confirms the post went through (load-flow spec §13). In app only, once per load,
+  // to every user on the shipper account: every one of them can see the load (user, 27 Nov).
+  // It replaced load.no_transporter_on_lane, which is not in the spec (user, 27 Nov).
+  'load.load_posted': {
+    label: 'Load posted',
+    category: 'trip_execution',
+    intent: 'update',
+    description: "Your load is posted and we're finding a truck. Bids show on the load.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
     channels: [],
     defaultChannels: [],
     severity: 'p3_info',
-    dedupeKey: (context: NoTransporterOnLaneContext) => context.loadId,
-    buildContent: (context: NoTransporterOnLaneContext) => {
+    dedupeKey: (context: LoadPostedContext) => context.loadId,
+    buildContent: (context: LoadPostedContext) => {
       const loadName = context.loadCode ?? 'Your load';
+      const lane =
+        context.origin && context.destination
+          ? `${context.origin} to ${context.destination}`
+          : (context.route ?? loadName);
+      const forWhen = context.reportingAt ? ` for ${formatIndiaDateTime(context.reportingAt)}` : '';
       return {
-        title: `${loadName}: no transporter on this lane`,
-        body: `None of your transporters runs ${context.route ?? "this load's lane"}, so ${loadName} went only to Loadsmart. Add the lane to a transporter in Masters to send them future loads.`,
+        title: `Load posted: ${lane}`,
+        body: `We're finding a truck${forWhen}. Bids will show here.`,
         highlights: [loadName],
-        metadata: { ...loadMetadataOf(context), cta_path: `/loads/${context.loadId}` },
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
       };
     },
   },

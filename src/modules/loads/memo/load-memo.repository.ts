@@ -46,6 +46,15 @@ export class LoadMemoRepository {
     return result.affected === 1;
   }
 
+  /** Rejects the memo only while it is still `sent` — the first answer wins (LS_N_0069). */
+  async markRejected(memo: LoadMemoEntity): Promise<boolean> {
+    const result = await this.memos.update(
+      { id: memo.id, tenantId: memo.tenantId, status: 'sent' },
+      { status: 'rejected' },
+    );
+    return result.affected === 1;
+  }
+
   async markExpired(memo: LoadMemoEntity): Promise<void> {
     await this.memos.update(
       { id: memo.id, tenantId: memo.tenantId, status: 'sent' },

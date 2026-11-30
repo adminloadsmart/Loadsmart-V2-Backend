@@ -12,6 +12,7 @@ import { LoadEvent, LoadEventNotifier } from '../../notifications/notifications.
 import { SettingsReader } from '../../settings/settings.types';
 import {
   BIDS_ROLLUP_INTERVAL_MS,
+  MEMO_ID_VARIABLE,
   MEMO_REMINDER_BEFORE_EXPIRY_MS,
   FOLLOW_UP_DEDUPE_WINDOW_MS,
   MESSAGING_ACTORS,
@@ -435,6 +436,8 @@ export class LoadPartyWhatsapp {
     switch (notice.kind) {
       case 'memo_sent':
         return this.memoSent(notice.tenantId, notice.loadId, notice.memoId);
+      case 'memo_rejected':
+        return this.memoRejected(notice.tenantId, notice.loadId, notice.memoId);
       case 'partner_paid':
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
@@ -539,9 +542,9 @@ export class LoadPartyWhatsapp {
     return user;
   }
 
-  /** LS_N_0069: the load memo to the shipper user who posted the load; "Accept memo" on it
-   *  accepts it as that user (ShipperReplyActions). A new version is a new message. The reminder
-   *  is queued for 20 minutes before it expires. */
+  /** LS_N_0069: the load memo to every user on the shipper account; Accept memo / Reject memo
+   *  on it answers it as that user (ShipperReplyActions). A new version is a new message. The
+   *  reminder is queued for 20 minutes before it expires. */
   private async memoSent(tenantId: string, loadId: string, memoId: string): Promise<void> {
     const sent = await this.sendMemo(tenantId, loadId, memoId);
     if (!sent || !this.scheduleMemoReminder) return;
@@ -564,7 +567,10 @@ export class LoadPartyWhatsapp {
     }
   }
 
-  /** LS_N_0069 to the shipper user who posted the load; the memo it went for, or null. */
+  /** LS_N_0069 to every user on the shipper account with a phone (user, 30 Nov 2026), with the
+   *  memo PDF as the document header; the memo it went for, or null. The first Accept / Reject on
+   *  any of them wins (the memo's compare-and-set). Each message names its memo, so a tap on an
+   *  older version is told a newer memo has been sent. */
   private async sendMemo(
     tenantId: string,
     loadId: string,
@@ -572,24 +578,68 @@ export class LoadPartyWhatsapp {
   ): Promise<LoadMemoEntity | null> {
     const notice = await this.store.findLoad(tenantId, loadId);
     const memo = await this.store.findMemo(tenantId, memoId);
-    if (!notice || !memo || !notice.load.createdBy || notice.load.memoAcceptedAt) return null;
-    const user = await this.store.findUser(notice.load.createdBy);
-    if (!user?.phone || user.tenantId !== tenantId) return null;
-    await this.send(
-      notice,
-      'LS_N_0069',
-      { kind: 'shipper_user', refId: user.id, name: user.name, phone: user.phone },
-      {
-        vehicle_no: valueOr(memo.vehicleNumber),
-        driver_name: valueOr(memo.driverName),
-        price: formatRupees(memo.freightValue),
-        origin: notice.origin,
-        destination: notice.destination,
-        expiry_time: formatReportingTime(memo.expiresAt),
-        load_uuid: notice.load.id,
-      },
+    if (!notice || !memo || notice.load.memoAcceptedAt) return null;
+    // The template's header is the memo PDF: without it MSG91 would refuse the send.
+    const headerDocument = await this.proofDocument(
+      memo.pdfFileKey,
+      `Load memo ${notice.load.code}`,
     );
+    if (!headerDocument) {
+      this.logger.error(
+        `[messaging] memo ${memo.id} on load ${loadId} has no PDF — LS_N_0069 not sent`,
+      );
+      return null;
+    }
+    const users = await this.store.listAccountUsersWithPhone(tenantId);
+    if (!users.length) return null;
+    const variables = {
+      origin: notice.origin,
+      destination: notice.destination,
+      vehicle_no: valueOr(memo.vehicleNumber),
+      driver_name: valueOr(memo.driverName),
+      driver_phone: valueOr(memo.driverMobile),
+      dl_no: valueOr(memo.driverLicenceNumber),
+      price: formatRupees(memo.freightValue),
+      expiry_time: formatReportingTime(memo.expiresAt),
+      // Not in the template: which memo version this message is for (stale-tap check).
+      [MEMO_ID_VARIABLE]: memo.id,
+    };
+    for (const user of users) {
+      await this.send(
+        notice,
+        'LS_N_0069',
+        { kind: 'shipper_user', refId: user.id, name: user.name, phone: user.phone },
+        variables,
+        { headerDocument },
+      );
+    }
     return memo;
+  }
+
+  /** MEMO-02: the shipper rejected the load memo — the broker (Loadsmart load) or transporter
+   *  (own transporter, indent) whose truck was on it is told the load is no longer available.
+   *  Sent before the award comes off, so the load still names them. Once per rejected memo. */
+  private async memoRejected(tenantId: string, loadId: string, memoId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const memo = await this.store.findMemo(tenantId, memoId);
+    if (!notice || !memo || notice.load.postingType === 'own_fleet') return;
+    let recipient: OutboundRecipient | null = null;
+    if (isLoadsmartLoad(notice.load)) {
+      const partner = await this.store.findLoadPartner(loadId);
+      if (partner) recipient = this.partnerRecipient(partner.contact);
+    } else {
+      const transporter = await this.transporterOf(notice);
+      if (transporter) recipient = this.transporterRecipient(transporter);
+    }
+    if (!recipient?.refId) return;
+    const earlier = await this.store.sentVariables(loadId, 'MEMO_02', recipient.refId);
+    if (earlier.some((sent) => sent[MEMO_ID_VARIABLE] === memo.id)) return;
+    await this.send(notice, 'MEMO_02', recipient, {
+      origin: notice.origin,
+      destination: notice.destination,
+      vehicle_no: valueOr(memo.vehicleNumber),
+      [MEMO_ID_VARIABLE]: memo.id,
+    });
   }
 
   /** LS_N_0112: Loadsmart paid its partner — the advance or the balance, with the proof. */

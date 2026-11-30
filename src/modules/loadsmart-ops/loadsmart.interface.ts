@@ -22,6 +22,7 @@ import type { LoadStageService } from '../loads/core/load-stage.service';
 import type { LoadPostingHooks } from '../loads/load-posting/utils/load-posting.interface';
 import type { LoadStageHook } from '../loads/utils/load.interface';
 import type { LoadStatus } from '../loads/utils/loads.types';
+import type { PostAddress, TruckPick } from '../loads/load-posting/utils/load-posting.types';
 import type { LoadVerificationService } from '../loads/verification/load-verification.service';
 import type { LsPartnerBidEntity } from './entities/ls-partner-bid.entity';
 import type { LsSourcingEntity } from './entities/ls-sourcing.entity';
@@ -275,8 +276,23 @@ export interface LoadBoardOffer {
   /** Load weight in tonnes, as posted (null when not given). */
   weightTonnes: string | null;
   pickupAt: Date | null;
+  /** The posting's full pickup and drop addresses — LS_N_0105 sends them complete (user, 27 Nov). */
+  pickupAddress: PostAddress | null;
+  dropAddress: PostAddress | null;
+  /** The truck-type picker choice behind the posting, when there is one. */
+  truckPick: TruckPick | null;
+  /** When brokers' bidding closes (1 h before reporting plus Placement's extensions). */
+  biddingClosesAt: Date | null;
   /** The brokers on the load's lane (lane-matching) — the only ones the offer goes to. */
   partners: BoardPartner[];
+}
+
+/** The fields that rank a broker's bid in Placement's table. */
+export interface RankablePartnerBid {
+  rate: string;
+  vehicleNumber: string | null;
+  truckVerified: boolean | null;
+  createdAt: Date;
 }
 
 /** A partner a board offer goes to. */

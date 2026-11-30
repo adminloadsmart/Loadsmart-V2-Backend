@@ -8,6 +8,7 @@ import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.e
 import { LoadRecipientEntity } from '../loads/load-posting/entities/load-recipient.entity';
 import { PostAddress } from '../loads/load-posting/utils/load-posting.types';
 import { bidWindowClosesAt, extendBlocker } from '../loads/bids/bid-rules';
+import { MS_PER_HOUR } from './loadsmart.constants';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { SettingsReader } from '../settings/settings.types';
 import { ConsoleRepository } from './console.repository';
@@ -744,8 +745,9 @@ export class LsPlacementBoardService extends LsServiceBase {
     }
   }
 
-  /** "Send Requirement" (spec step 4): Placement sends the load's WhatsApp offer — LS_N_0105 with
-   *  the partner rate, LS_N_0106 asking for rates — from Loadsmart's business number to the
+  /** "Send Requirement" (spec step 4): Placement sends the load's WhatsApp requirement — the
+   *  LS_N_0105 rate request (ask for quotes) or LS_N_0105_RATE_OFFER with the partner rate —
+   *  from Loadsmart's business number to the
    *  brokers it picked (without `partnerIds`, the matched brokers and any added by hand). A broker
    *  not on WhatsApp gets nothing and is saved `not_on_whatsapp` for Placement to call. A broker
    *  already sent to is skipped, so sending again only reaches the new ones; a failed send is
@@ -886,7 +888,8 @@ export class LsPlacementBoardService extends LsServiceBase {
       extraMinutes: posting.bidWindowExtraMinutes,
     });
     return {
-      hours: Math.round(((closesAt.getTime() - posting.createdAt.getTime()) / 3_600_000) * 10) / 10,
+      hours:
+        Math.round(((closesAt.getTime() - posting.createdAt.getTime()) / MS_PER_HOUR) * 10) / 10,
       extendedByMinutes: posting.bidWindowExtraMinutes,
       opensAt: posting.createdAt,
       closesAt,

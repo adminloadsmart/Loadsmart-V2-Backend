@@ -1,4 +1,5 @@
 import type { WhatsappOnlyBrokerResponse } from './loadsmart.types';
+import type { RankablePartnerBid } from './loadsmart.interface';
 /**
  * Placement's work queue and load page (Figma "Placement Work Queue"): the tabs a load shows
  * under, its memo state, the pricing guidance and the requirement sent to brokers. Pure.
@@ -222,4 +223,19 @@ export function whatsappFailureOf(failReason: string | null): WhatsappFailure {
     };
   }
   return { label: 'Not delivered', hint: "WhatsApp couldn't deliver it — call them" };
+}
+
+/** Placement's bid table order: a bid whose truck failed VAHAN last; then the lowest rate; at the
+ *  same rate a bid that came with a truck number ("With truck", LS_N_0105) above one without;
+ *  then the earlier bid. */
+export function rankPartnerBids<TBid extends RankablePartnerBid>(bids: TBid[]): TBid[] {
+  const usable = (bid: TBid) => bid.truckVerified !== false;
+  const withTruck = (bid: TBid) => Boolean(bid.vehicleNumber);
+  return [...bids].sort(
+    (a, b) =>
+      Number(usable(b)) - Number(usable(a)) ||
+      Number(a.rate) - Number(b.rate) ||
+      Number(withTruck(b)) - Number(withTruck(a)) ||
+      a.createdAt.getTime() - b.createdAt.getTime(),
+  );
 }

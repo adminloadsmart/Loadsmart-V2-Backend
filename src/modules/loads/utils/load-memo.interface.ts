@@ -88,3 +88,12 @@ export interface AcceptMemoInput {
 export interface MemoView extends Omit<LoadMemoEntity, 'load' | 'status'> {
   status: MemoStatus;
 }
+
+/** LS_N_0069 Reject memo: takes the award, truck and driver off the load (LoadBidService) — a
+ *  market load waits in Bids received for another pick, an indent opens to the market. */
+export type MemoAwardRelease = (
+  tenantId: string,
+  actorId: string | null,
+  loadId: string,
+  actorType: 'shipper' | 'ls_team',
+) => Promise<void>;

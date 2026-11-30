@@ -282,6 +282,7 @@ export const LOAD_ACTIVITY_ACTIONS = [
   'MEMO_SENT',
   'MEMO_ACCEPTED',
   'MEMO_WITHDRAWN',
+  'MEMO_REJECTED',
   'CHECKS_RERUN',
   'TRUCK_VERIFIED_MANUALLY',
   'DRIVER_VERIFIED_MANUALLY',
@@ -394,8 +395,16 @@ export type BidChannel = (typeof BID_CHANNELS)[number];
 
 /** The load memo the shipper accepts before the trip starts (loads/memo/). */
 /** `superseded`: a newer version went out before this one was accepted (a changed truck or
- *  driver, or a resend). */
-export const MEMO_STATUSES = ['sent', 'accepted', 'expired', 'superseded', 'withdrawn'] as const;
+ *  driver, or a resend). `rejected`: the shipper tapped Reject memo (LS_N_0069) — the award comes
+ *  off the load. */
+export const MEMO_STATUSES = [
+  'sent',
+  'accepted',
+  'expired',
+  'superseded',
+  'withdrawn',
+  'rejected',
+] as const;
 export type MemoStatus = (typeof MEMO_STATUSES)[number];
 
 /** How the memo was accepted: by the shipper in the app, or confirmed by Loadsmart's Placement

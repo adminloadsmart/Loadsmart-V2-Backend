@@ -243,4 +243,14 @@ export class LoadSourcingController {
     );
     respond(res, memo);
   };
+
+  /** LS_N_0069 Reject memo from the shipper portal. */
+  rejectMemo = async (req: Request<LoadParams>, res: Response) => {
+    const memo = await this.memoService.reject(
+      requireTenantId(req),
+      req.user!.id,
+      req.params.loadId,
+    );
+    respond(res, memo);
+  };
 }

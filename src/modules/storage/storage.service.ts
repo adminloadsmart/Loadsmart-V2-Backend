@@ -220,9 +220,12 @@ export class StorageService {
   // Signs a key straight against S3, with no storage.files lookup — for keys the caller read from
   // its own already-authorized record (e.g. a load's driver's driver_documents.file_url), some of
   // which have no files row to look up. Never pass a client-supplied key here.
-  async getPresignedDownloadUrlForKey(key: string): Promise<string> {
+  async getPresignedDownloadUrlForKey(
+    key: string,
+    expiresInSeconds: number = DOWNLOAD_URL_EXPIRY_SECONDS,
+  ): Promise<string> {
     try {
-      return await this.s3.getPresignedDownloadUrl(key, DOWNLOAD_URL_EXPIRY_SECONDS);
+      return await this.s3.getPresignedDownloadUrl(key, expiresInSeconds);
     } catch (error) {
       rethrow(error, 'Failed to create download URL');
     }

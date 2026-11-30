@@ -1,4 +1,10 @@
-import { MessageStatus, PostMode, PriceMode } from './utils/load-posting.types';
+import {
+  MessageStatus,
+  PostAddress,
+  PostMode,
+  PriceMode,
+  TruckPick,
+} from './utils/load-posting.types';
 
 export interface DispatchRecipient {
   recipientId: string;
@@ -25,6 +31,17 @@ export interface DispatchOffer {
   deliverByAt: Date | null;
   /** The goods, as posted ("Steel"). */
   goods: string;
+  /** How the goods are packed ("cartons"). */
+  packaging: string;
+  /** Over-dimensional cargo, as the shipper ticked it. */
+  isOdc: boolean;
+  /** The shipper's note for transporters (≤ 300 chars), when given. */
+  note: string | null;
+  /** The shipper's own title for the load, when given — LS_N_0120's {{load_label}}. */
+  title: string | null;
+  pickupAddress: PostAddress;
+  dropAddress: PostAddress;
+  truckPick: TruckPick | null;
   loads: { loadId: string; loadCode: string }[];
 }
 

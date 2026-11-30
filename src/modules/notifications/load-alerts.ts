@@ -34,7 +34,8 @@ import {
   VehicleInTransitContext,
   StageChangedContext,
   LoadsmartBidAcceptedContext,
-  NoTransporterOnLaneContext,
+  LoadPostedContext,
+  MemoToAcceptContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -52,6 +53,7 @@ import {
   MS_PER_DAY,
   MS_PER_HOUR,
   TRIP_COMPLETED_FALLBACK_MS,
+  MEMO_EXPIRING_ALERT_LEAD_MS,
   MS_PER_MINUTE,
   STAGE_CHANGED_CARD_LABELS,
   VEHICLE_HALT_SAME_SPOT_M,
@@ -114,8 +116,22 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             acceptedAt: event.at.toISOString(),
           });
           return;
-        case 'no_transporter_on_lane':
-          await triggers.enqueue('load.no_transporter_on_lane', tenantId, {
+        case 'memo_sent': {
+          const context = {
+            loadId,
+            memoId: event.memoId,
+            version: event.version,
+            expiresAt: event.expiresAt.toISOString(),
+          };
+          await triggers.enqueue('load.memo_to_accept', tenantId, context);
+          // The P1 reminder 20 minutes before it expires; dropped then if it was answered.
+          const delayMs = event.expiresAt.getTime() - MEMO_EXPIRING_ALERT_LEAD_MS - Date.now();
+          if (delayMs > 0)
+            await triggers.enqueue('load.memo_expiring', tenantId, context, { delayMs });
+          return;
+        }
+        case 'load_posted':
+          await triggers.enqueue('load.load_posted', tenantId, {
             loadId,
             postedAt: event.at.toISOString(),
           });
@@ -380,14 +396,47 @@ export function createLoadAlertResolvers(
       return { ...context, ...summaryOf(context.loadId, snapshot) };
     },
 
-    /** load.no_transporter_on_lane — the load's code and route; null once it is gone. */
-    noTransporterOnLane: async (
+    /** LS_N_0069 (in app, and its reminder) — the memo's truck, driver and price; null once this
+     *  version is no longer open (accepted, rejected, withdrawn, superseded or expired). */
+    memoToAccept: async (
       tenantId: string,
-      context: NoTransporterOnLaneContext,
-    ): Promise<NoTransporterOnLaneContext | null> => {
+      context: MemoToAcceptContext,
+    ): Promise<MemoToAcceptContext | null> => {
+      const [snapshot, memo] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findMemo(tenantId, context.memoId),
+      ]);
+      if (!snapshot || !memo || memo.status !== 'sent' || memo.expiresAt <= new Date()) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: memo.vehicleNumber,
+        driverName: memo.driverName,
+        driverPhone: memo.driverMobile,
+        dlNo: memo.driverLicenceNumber,
+        price: memo.freightValue ? formatRupees(Number(memo.freightValue)) : null,
+      };
+    },
+
+    /** LS_N_0066 — the lane and reporting time; null once the load is gone or cancelled, and for
+     *  own-fleet loads (outside the spec's routes). A bid arriving first doesn't stop it: the
+     *  card confirms the post went through. */
+    loadPosted: async (
+      tenantId: string,
+      context: LoadPostedContext,
+    ): Promise<LoadPostedContext | null> => {
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
-      if (!snapshot) return null;
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
+      if (!snapshot || snapshot.status === 'cancelled' || snapshot.postingType === 'own_fleet') {
+        return null;
+      }
+      const reportingAt = reportingAtOf(snapshot.pickupAt, snapshot.pickupDate);
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        origin: snapshot.originCity,
+        destination: snapshot.destinationCity,
+        reportingAt: reportingAt ? reportingAt.toISOString() : null,
+      };
     },
 
     /** LS_N_0024 — the load's documents and cargo, and who confirmed loading. */

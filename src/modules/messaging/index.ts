@@ -50,6 +50,7 @@ import { PartnerBoardGateway, PartnerReplyActions } from './integration/partner-
 import { PartnerBoardNotifier } from './integration/partner-board-notifier';
 import { LoadRecipientStatusListener } from './integration/load-recipient-status.listener';
 import { RequirementRecipientStatusListener } from './integration/requirement-recipient-status.listener';
+import { TemplateFallbackListener } from './outbound/template-fallback.listener';
 import { LoadPartyWhatsapp } from './integration/load-party-whatsapp';
 import { FileLinker, MemoGateway, ShipperBidGateway } from './integration/load-notices.interface';
 import { TypeormLoadNoticeStore } from './integration/load-notice-store';
@@ -168,6 +169,8 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       loadFacts: new TypeormLoadChannelFacts(dataSource),
     },
   );
+  // A v2 template WhatsApp refused as not approved yet goes out on its approved v1 (spec C21).
+  pipeline.addStatusListener(new TemplateFallbackListener(outbound));
   const replySender = new WhatsappReplySender(outbound);
   const webhookController = new WhatsappWebhookController(
     new Msg91WebhookParser({ token: env.msg91WebhookToken }),

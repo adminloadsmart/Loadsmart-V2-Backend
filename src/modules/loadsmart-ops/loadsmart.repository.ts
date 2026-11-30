@@ -1,5 +1,14 @@
 import { BrokerEntity } from '../brokers/broker.entity';
-import { DataSource, EntityManager, In, IsNull, MoreThan, Not, Repository } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  In,
+  IsNull,
+  LessThanOrEqual,
+  MoreThan,
+  Not,
+  Repository,
+} from 'typeorm';
 import { UserEntity } from '../auth/entities/user.entity';
 import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import { TruckTypeEntity } from '../masters/truck-type/entities/truck-type.entity';
@@ -350,14 +359,26 @@ export class LoadsmartRepository {
     });
   }
 
-  /** Partners with no bid on this sourcing yet — Placement's call list. */
-  async partnersWithoutBid(sourcingId: string): Promise<LsPartnerEntity[]> {
-    const bids = await this.partnerBids.findBy({ sourcingId });
-    const bidders = new Set(bids.map((bid) => bid.partnerId));
-    const partners = await this.partners.find({
-      where: { status: 'active' },
-      order: { name: 'ASC' },
-    });
-    return partners.filter((partner) => !bidders.has(partner.id));
+  /** Placement's call list (LS_N_0105; user, 27 Nov 2026): partners whose rate request failed
+   *  (e.g. 131049), or was sent at or before `sentBefore` and is still unread — and who haven't
+   *  bid or answered on this load. */
+  async partnersToCall(sourcingId: string, sentBefore: Date): Promise<LsPartnerEntity[]> {
+    const [failed, unread, bids, responses] = await Promise.all([
+      this.requirementRecipients.findBy({ sourcingId, status: 'failed' }),
+      this.requirementRecipients.findBy({
+        sourcingId,
+        status: 'sent',
+        readAt: IsNull(),
+        createdAt: LessThanOrEqual(sentBefore),
+      }),
+      this.partnerBids.findBy({ sourcingId }),
+      this.partnerBidResponses.findBy({ sourcingId }),
+    ]);
+    const answered = new Set([...bids, ...responses].map((row) => row.partnerId));
+    const partnerIds = [...new Set([...failed, ...unread].map((row) => row.partnerId))].filter(
+      (partnerId) => !answered.has(partnerId),
+    );
+    if (!partnerIds.length) return [];
+    return this.partners.find({ where: { id: In(partnerIds) }, order: { name: 'ASC' } });
   }
 }

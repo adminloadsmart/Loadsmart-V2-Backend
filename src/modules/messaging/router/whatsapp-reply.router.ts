@@ -5,6 +5,8 @@ import {
   ASKS_FOR_VARIABLE,
   LAST_ASK_WINDOW_MS,
   LOAD_PICK_TTL_MS,
+  RATE_REQUEST_TEMPLATE_KEY,
+  TRUCK_FORM_TEMPLATE_KEYS,
   STAGES_ACCEPTING_VALUE,
   TAPPED_MESSAGE_WAIT,
   UNREADABLE_REPLIED_TYPES,
@@ -24,6 +26,8 @@ import {
   decodeLoadRowId,
   decodeOfferButtonId,
   loadCodesIn,
+  parseRateForm,
+  parseTruckForm,
 } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from './reply-texts';
 import {
@@ -134,7 +138,10 @@ function asksCandidate(ask: MessageLogEntity, candidate: OpenRecipientLoad): boo
  *    are not asks); never a guess between two asked loads;
  * 6. still several → a "Load chunein" list (only the asked loads, if any were asked); the value
  *    waits on the inbound row until the pick — a list row or the typed load code;
- * 7. anything else (incl. Flow replies, not handled yet) → needs_review. Business writes go through ReplyActions, sends through ReplySender.
+ * 7. a Flow reply, matched by the message it answers (context.id): the Give rate form on the
+ *    LS_N_0105 rate request is the broker's bid; the truck form on LS_N_0120 (v1 / v2) is the
+ *    indent's acceptance; any other Flow reply → needs_review;
+ * 8. anything else → needs_review. Business writes go through ReplyActions, sends through ReplySender.
  */
 export class WhatsappReplyRouter implements InboundMessageHandler {
   private readonly now: () => Date;
@@ -156,9 +163,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       case 'list_pick':
         return this.routeLoadPick(inbound, senderIdentity);
       case 'flow_reply':
-        // Stored with its response_json; WhatsApp Flows are not in today's scope.
-        await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
-        return this.needsReview('Flow replies are not handled yet');
+        return this.routeFlowReply(inbound, senderIdentity);
       case 'image':
       case 'document':
         return this.routeValue(
@@ -294,6 +299,63 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
 
     const outcome = await this.actions.applyOfferAction(context, action, inbound);
     return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+  }
+
+  // ---------------------------------------------------------------- WhatsApp Flow forms
+
+  /** The Give rate form (ls_rate_form) opened from LS_N_0105: the submit answers that message,
+   *  so its WAMID gives the load and the broker (no flow_token is sent). */
+  private async routeFlowReply(
+    inbound: WhatsappInboundEntity,
+    senderIdentity: SenderIdentity,
+  ): Promise<InboundResolutionPatch | InboundRetry> {
+    const answeredMessage = await this.findAnsweredMessage(inbound);
+    if (!answeredMessage && inbound.contextMessageId) {
+      // Its message's WAMID may not be in yet, as with a tap.
+      const retry = this.waitForTappedMessage(inbound);
+      if (retry) return retry;
+    }
+    const templateKey = answeredMessage?.templateKey ?? null;
+    const isRateForm = templateKey === RATE_REQUEST_TEMPLATE_KEY;
+    const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
+    if (!answeredMessage || (!isRateForm && !isTruckForm)) {
+      await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
+      return this.needsReview('this Flow reply is not handled on WhatsApp yet');
+    }
+    if (!this.isSameSender(answeredMessage, senderIdentity)) {
+      await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.notYourLoadMessage, inbound.id);
+      return this.needsReview("form answers another user's message");
+    }
+    const context = contextFromMessageLog(answeredMessage);
+    if (isTruckForm && context) {
+      // LS_N_0120: submitting the truck number is the acceptance (VAHAN checks the truck).
+      const truckNumber = parseTruckForm(inbound.flowResponse);
+      if (!truckNumber) {
+        return this.finish(
+          {
+            resolution: 'validation_failed',
+            note: 'truck form without a truck number we can read',
+            confirmationText: REPLY_TEXTS.truckFormNotReadable,
+          },
+          context,
+          senderIdentity,
+          inbound.id,
+          'context_id',
+        );
+      }
+      const outcome = await this.actions.applyTruck(context, truckNumber, inbound);
+      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+    }
+    if (!context || !this.actions.applyRateForm) {
+      await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
+      return this.needsReview('rate form could not be matched to a load');
+    }
+    const outcome = await this.actions.applyRateForm(
+      context,
+      parseRateForm(inbound.flowResponse),
+      inbound,
+    );
+    return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
   }
 
   // ---------------------------------------------------------------- typed values, attachments

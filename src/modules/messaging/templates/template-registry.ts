@@ -23,13 +23,16 @@ import {
  *  the tapped message and this title); one without is shown but not handled yet; `url` buttons
  *  open a link. A URL button with `urlVariable` has a dynamic link: the template's URL ends in
  *  {{1}} and the send fills it with that variable's value (load_uuid → the load's id). One
- *  without `urlVariable` has a static link and is sent with no button parameter.
+ *  without `urlVariable` has a static link and is sent with no button parameter. A `flow` button
+ *  opens a WhatsApp Flow form (published in WhatsApp Manager); its submit comes back as a
+ *  flow_reply on the tapped message, routed by `action`.
  */
 export interface TemplateButton {
   title: string;
   action?: OfferAction;
   url?: boolean;
   urlVariable?: string;
+  flow?: boolean;
 }
 
 export interface TemplateDefinition {
@@ -52,6 +55,10 @@ export interface TemplateDefinition {
    *  (LS_N_0069) is the shipper's first WhatsApp; LS_N_0067 / LS_N_0103 are held (logged as
    *  suppressed). Set it back on those two to send them again. */
   sendsBeforeMemo?: boolean;
+  /** The approved template to send instead while this one isn't approved yet: no MSG91 name for
+   *  it, or MSG91 / Meta answers that the template isn't available (a v2 waiting on approval). The
+   *  fallback's variables must be a subset of this one's. */
+  fallbackTemplateKey?: string;
 }
 
 const BROKER: MessageRecipientKind[] = ['partner'];
@@ -61,33 +68,52 @@ const OFFER_REPLIES = [
   { title: 'Negotiate', action: 'negotiate' },
   { title: 'Reject', action: 'reject' },
 ] as const satisfies readonly TemplateButton[];
-const QUOTE_REPLIES = [
-  { title: 'Give rate', action: 'give_rate' },
+// LS_N_0120 (load-flow spec §13): Accept opens ls_truck_form (the truck number); Reject stays a
+// quick reply.
+const TRUCK_NEEDED_BUTTONS = [
+  { title: 'Accept', action: 'accept', flow: true },
+  { title: 'Reject', action: 'reject' },
+] as const satisfies readonly TemplateButton[];
+// LS_N_0105 (load-flow spec §13): Give rate opens ls_rate_form; Reject stays a quick reply.
+const RATE_REQUEST_BUTTONS = [
+  { title: 'Give rate', action: 'give_rate', flow: true },
   { title: 'Reject', action: 'reject' },
 ] as const satisfies readonly TemplateButton[];
 
 export const TEMPLATE_REGISTRY = {
   // ---- Task 7: requirement, quotes, indent, memo
+  // LS_N_0105 — rate request for an ask-for-quotes load (load-flow spec §13; MSG91
+  // ls_n_0105_rate_request_lane, named parameters). It replaced LS_N_0106. No rate, no shipper
+  // name and no load id in the text; the reply is matched by the tapped message.
   LS_N_0105: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['from_area', 'to_area', 'truck_type', 'weight', 'reporting_time', 'rate'],
-    // Approved in MSG91 as ls_n_0105 with {{from_area}}… rather than {{var1}}….
+    variables: ['from_address', 'to_address', 'truck_type', 'reporting_time', 'close_time'],
     catalogParameterNames: true,
-    body: 'New load from Loadsmart: {{from_area}} to {{to_area}}, {{truck_type}}, {{weight}} t, reporting {{reporting_time}}. Rate ₹{{rate}}. Are you interested?',
-    buttons: OFFER_REPLIES,
+    body:
+      '📋 *Rate request for your lane*\n\n' +
+      'As per your lane preferences with Loadsmart, here are the load details:\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'Tap Give rate to send your rate.',
+    buttons: RATE_REQUEST_BUTTONS,
   },
-  LS_N_0106: {
+  // The rate offer for a load with a target price (Accept / Negotiate / Reject) — kept by user
+  // decision 27 Nov 2026 (load-flow spec C20); MSG91 ls_n_0105, named parameters.
+  LS_N_0105_RATE_OFFER: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    // As approved in MSG91 (ls_n_0106, 4 variables): the route is one value, "from_area to to_area".
-    variables: ['route', 'truck_type', 'weight', 'reporting_time'],
-    body: 'New load from Loadsmart: {{route}}. Truck type: {{truck_type}}, weight: {{weight}} tons, reporting time: {{reporting_time}}. Send us your best rate. We have a new load opportunity available and look forward to receiving your quotation. Please share your best competitive price to proceed with the booking.',
-    buttons: QUOTE_REPLIES,
+    variables: ['from_area', 'to_area', 'truck_type', 'weight', 'reporting_time', 'rate'],
+    catalogParameterNames: true,
+    body: 'New load from Loadsmart: {{from_area}} to {{to_area}}, {{truck_type}}, {{weight}} t, reporting {{reporting_time}}. Rate ₹{{rate}}. Are you interested?',
+    buttons: OFFER_REPLIES,
   },
   LS_N_0119: {
     audience: TRANSPORTER,
@@ -126,17 +152,71 @@ export const TEMPLATE_REGISTRY = {
       'Please review the load details and submit your best quote.',
     buttons: [{ title: 'View load in app', url: true }],
   },
+  // LS_N_0120 — truck needed at the agreed freight (an indent; the word is never shown). MSG91
+  // ls_n_0120_truck_needed_agreed (v1, approved), named parameters. Accept opens ls_truck_form;
+  // its submit (the truck number) is the acceptance. Load-flow spec §13.
   LS_N_0120: {
     audience: TRANSPORTER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['shipper_name', 'origin', 'destination', 'truck_type', 'reporting_time', 'rate'],
-    body: 'New indent from {{shipper_name}}: {{origin}} to {{destination}}, {{truck_type}}, reporting {{reporting_time}}. Contract rate ₹{{rate}}. Will you take it?',
-    buttons: [
-      { title: 'Accept', action: 'accept' },
-      { title: 'Reject', action: 'reject' },
+    variables: [
+      'load_label',
+      'shipper_name',
+      'origin',
+      'destination',
+      'truck_type',
+      'reporting_time',
+      'agreed_freight',
     ],
+    catalogParameterNames: true,
+    body:
+      '🚛 *Truck needed · {{load_label}}*\n\n' +
+      '🏢 {{shipper_name}} needs a truck at your agreed freight.\n\n' +
+      '📍 From: {{origin}}\n' +
+      '🟢 To: {{destination}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Agreed freight: *₹{{agreed_freight}}*\n\n' +
+      'Accept and send your truck number, or reject.',
+    buttons: TRUCK_NEEDED_BUTTONS,
+  },
+  // v2 (artifact 28 Nov): adds goods, ODC and the shipper's note. MSG91
+  // ls_n_0120_truck_needed_agreed_v2 — sent first; while it isn't approved the send falls back to
+  // v1 (user, 30 Nov; spec C21).
+  LS_N_0120_V2: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'load_label',
+      'shipper_name',
+      'origin',
+      'destination',
+      'truck_type',
+      'commodity',
+      'packaging',
+      'odc',
+      'reporting_time',
+      'agreed_freight',
+      'note',
+    ],
+    catalogParameterNames: true,
+    body:
+      '🚛 *Truck needed · {{load_label}}*\n\n' +
+      '🏢 {{shipper_name}} needs a truck at your agreed freight.\n\n' +
+      '📍 From: {{origin}}\n' +
+      '🟢 To: {{destination}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '📦 Goods: {{commodity}}, {{packaging}}\n' +
+      '📏 ODC: *{{odc}}*\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Agreed freight: *₹{{agreed_freight}}*\n' +
+      '📝 Note: {{note}}\n\n' +
+      'Accept and send your truck number, or reject.',
+    buttons: TRUCK_NEEDED_BUTTONS,
+    fallbackTemplateKey: 'LS_N_0120',
   },
   // ---- Shipper, before the memo — held by the channel rule until the memo (user decision 23 Nov)
   LS_N_0067: {
@@ -161,17 +241,54 @@ export const TEMPLATE_REGISTRY = {
     body: 'Your load {{origin}} to {{destination}} has {{bid_count}} bids. Lowest is ₹{{best_rate}}. Pick one to get the truck details.',
     buttons: [{ title: 'Compare bids', url: true, urlVariable: 'load_uuid' }],
   },
+  // LS_N_0069 — the load memo to accept (load-flow spec §13; MSG91 ls_n_0069_load_memo, named
+  // parameters). The memo PDF rides as the document header. Accept / Reject are quick replies; a
+  // tap on an older version is answered "A newer memo has been sent" (ShipperReplyActions).
   LS_N_0069: {
     audience: ['shipper_user'],
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['vehicle_no', 'driver_name', 'price', 'origin', 'destination', 'expiry_time'],
-    body: 'Your load memo is ready: truck {{vehicle_no}}, driver {{driver_name}}, ₹{{price}} for {{origin}} to {{destination}}. Accept it by {{expiry_time}} to confirm the truck.',
+    variables: [
+      'origin',
+      'destination',
+      'vehicle_no',
+      'driver_name',
+      'driver_phone',
+      'dl_no',
+      'price',
+      'expiry_time',
+    ],
+    catalogParameterNames: true,
+    body:
+      '📄 *Your load memo is ready*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '👤 Driver: {{driver_name}}\n' +
+      '📞 Mobile: {{driver_phone}}\n' +
+      '🪪 DL: {{dl_no}} (photo in the memo above)\n' +
+      '💰 Rate: *₹{{price}}*\n\n' +
+      '⏰ Accept by *{{expiry_time}}* to confirm the truck.',
+    headerDocument: true,
     buttons: [
       { title: 'Accept memo', action: 'accept' },
-      { title: 'View memo', url: true, urlVariable: 'load_uuid' },
+      { title: 'Reject memo', action: 'reject' },
     ],
+  },
+  // MEMO-02 — the shipper rejected the memo: the broker (Loadsmart load) or transporter whose truck
+  // was on it is told (MSG91 memo_02_load_not_available, named parameters). Information only.
+  MEMO_02: {
+    audience: [...BROKER, ...TRANSPORTER],
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'vehicle_no'],
+    catalogParameterNames: true,
+    body:
+      '❌ *Load no longer available*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n\n' +
+      'Sorry, this load is no longer available. The customer has cancelled it for your truck, so you do not need to send it.',
   },
 
   // ---- Task 8: confirmations, papers approved, payment advice, POD, balance on hold
@@ -352,6 +469,13 @@ export function urlButtonsOf(
   );
 }
 
+/** The 1-based places of a template's WhatsApp Flow buttons (sent as button_<n> subtype flow). */
+export function flowButtonsOf(templateKey: TemplateKey): { position: number }[] {
+  return (getTemplateDefinition(templateKey).buttons ?? []).flatMap(
+    (button: TemplateButton, index) => (button.flow ? [{ position: index + 1 }] : []),
+  );
+}
+
 /** The action of a tapped quick-reply button, from its text (MSG91 returns the button text). */
 export function actionOfButtonTitle(
   templateKey: TemplateKey,
@@ -359,9 +483,16 @@ export function actionOfButtonTitle(
 ): OfferAction | null {
   if (!title) return null;
   const wanted = title.trim().toLowerCase();
-  const button = (getTemplateDefinition(templateKey).buttons ?? []).find(
-    (candidate) => candidate.title.toLowerCase() === wanted,
-  );
+  const buttonsOf = (key: TemplateKey) => getTemplateDefinition(key).buttons ?? [];
+  const button =
+    buttonsOf(templateKey).find((candidate) => candidate.title.toLowerCase() === wanted) ??
+    // A rate offer sent before 27 Nov is logged as LS_N_0105 (the key was renamed then): its
+    // Accept / Negotiate taps still resolve.
+    (templateKey === 'LS_N_0105'
+      ? buttonsOf('LS_N_0105_RATE_OFFER').find(
+          (candidate) => candidate.title.toLowerCase() === wanted,
+        )
+      : undefined);
   return button?.action ?? null;
 }
 

@@ -28,6 +28,14 @@ export type LoadsmartBidAcceptedHook = (
   actorId: string,
 ) => Promise<void>;
 
+/** The shipper rejected the memo on Loadsmart's accepted bid (LS_N_0069): the Loadsmart ops module
+ *  puts its sourcing back to bidding and tells Placement. */
+export type LoadsmartAwardReleasedHook = (
+  bid: LoadBidEntity,
+  load: LoadEntity,
+  actorId: string | null,
+) => Promise<void>;
+
 /** The shipper countered or rejected Loadsmart's own bid (Placement picks it up). */
 export type LoadsmartBidEventHook = (bid: LoadBidEntity, load: LoadEntity) => Promise<void>;
 

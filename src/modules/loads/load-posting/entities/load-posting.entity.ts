@@ -181,6 +181,10 @@ export class LoadPostingEntity {
   @Column({ type: 'varchar', length: 300, nullable: true })
   note!: string | null;
 
+  /** Over-dimensional cargo (ODC), as the shipper ticked it — told to transporters. */
+  @Column({ name: 'is_odc', type: 'boolean', default: false })
+  isOdc!: boolean;
+
   /** Optional shipper-given title; copied onto every Load the posting creates. */
   @Column({ type: 'varchar', length: 100, nullable: true })
   title!: string | null;

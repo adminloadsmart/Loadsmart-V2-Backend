@@ -34,6 +34,8 @@ export interface TemplateMessage {
   headerDocument?: { link: string; filename: string };
   /** The dynamic part of the template's URL buttons; `position` is the button's 1-based place. */
   urlButtons?: { position: number; value: string }[];
+  /** The template's WhatsApp Flow buttons, by 1-based place. */
+  flowButtons?: { position: number }[];
 }
 
 export interface ReplyButton {

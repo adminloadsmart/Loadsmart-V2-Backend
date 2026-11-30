@@ -300,6 +300,12 @@ export function createLoadsModule(
     deps.storageService,
     loadDocumentService,
   );
+  // LS_N_0069 Reject memo: the award comes off through the bid service; every memo version is
+  // also an in-app card (modules/notifications).
+  loadMemoService.setAwardRelease((tenantId, actorId, loadId, actorType) =>
+    loadBidService.releaseAwardAfterMemoRejected(tenantId, actorId, loadId, actorType),
+  );
+  if (deps.onLoadEvent) loadMemoService.setLoadEventNotifier(deps.onLoadEvent);
   loadService.setAmountDueResolver(loadPaymentService.amountDueFor);
   const matchDriverAccount = createDriverAccountMatcher(dataSource);
   loadService.setDriverAccountMatcher(matchDriverAccount);

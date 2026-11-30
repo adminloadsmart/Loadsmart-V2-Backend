@@ -358,6 +358,7 @@ export class LoadPostingService {
             advancePercentage: advance,
             balancePaidBy: input.mode === 'own_fleet' ? null : (input.balancePaidBy ?? 'shipper'),
             note: input.note ?? null,
+            isOdc: input.odc ?? false,
             title: input.title || null,
             messageText,
             idempotencyKey: idempotencyKey ?? null,
@@ -501,11 +502,13 @@ export class LoadPostingService {
           );
         }
       }
-      if (input.mode === 'market_fleet' && !transporters.length) {
-        // No transporter got the load (none ticked, none on the lane): only Loadsmart did.
+      if (input.mode === 'market_fleet' || input.mode === 'indent') {
+        // LS_N_0066 — "Load posted" to the shipper account, once per load. Staff posting for a
+        // shipper (ls-approval) comes through here too. Own-fleet loads go straight to Truck
+        // assigned and are outside the spec's routes.
         for (const load of result.loads) {
           await this.onLoadEvent?.({
-            kind: 'no_transporter_on_lane',
+            kind: 'load_posted',
             tenantId,
             loadId: load.id,
             at: new Date(),
@@ -1258,6 +1261,8 @@ export class LoadPostingService {
                   balancePaidBy: input.balancePaidBy ?? posting.balancePaidBy ?? 'shipper',
                 }),
             note: input.note ?? null,
+            // An edit that leaves ODC out keeps what the posting has.
+            isOdc: input.odc ?? posting.isOdc,
             title: input.title || null,
             messageText,
           },
@@ -1481,6 +1486,13 @@ function dispatchOfferOf(posting: LoadPostingEntity, loads: LoadEntity[]): Dispa
     pickupAt: posting.pickupAt,
     deliverByAt: posting.deliverByAt,
     goods: posting.commodityName,
+    packaging: posting.packaging,
+    isOdc: posting.isOdc,
+    note: posting.note,
+    title: posting.title,
+    pickupAddress: posting.pickupAddress,
+    dropAddress: posting.dropAddress,
+    truckPick: posting.truckPick,
     loads: loads.map((load) => ({ loadId: load.id, loadCode: load.code })),
   };
 }

@@ -7,7 +7,7 @@ import { failReasonOf } from './load-recipient-status.listener';
 
 /**
  * Keeps loads.ls_requirement_recipients honest once WhatsApp reports on a broker's requirement
- * (LS_N_0105 / LS_N_0106 sent by "Send requirement"): the first delivered_at and read_at, or
+ * (LS_N_0105 / LS_N_0105_RATE_OFFER sent by "Send requirement"): the first delivered_at and read_at, or
  * `failed` with WhatsApp's reason — spec "Sent and read status saved per broker".
  */
 export class RequirementRecipientStatusListener implements DeliveryStatusListener {

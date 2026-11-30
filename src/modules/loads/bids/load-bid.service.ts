@@ -32,6 +32,7 @@ import {
   IndentAcceptanceInput,
   IndentAcceptanceResult,
   LoadBidsView,
+  LoadsmartAwardReleasedHook,
   LoadsmartBidAcceptedHook,
   LoadsmartBidEventHook,
   LoadsmartBidInput,
@@ -40,6 +41,11 @@ import {
 } from '../utils/load-bid.interface';
 import { BidChannel } from '../utils/loads.types';
 import { LoadEventNotifier } from '../../notifications/notifications.interface';
+import {
+  AWARD_REJECTION_MATCH_WINDOW_MS,
+  MEMO_REJECTED_ROUTE_CHANGE_REASON,
+  TRUCK_CLEARED,
+} from '../memo/load-memo.constants';
 import { LoadPartyNotifier } from '../utils/load-party-notifier.interface';
 
 const normalizePlate = (value: string) => value.replace(/\s+/g, '').toUpperCase();
@@ -78,6 +84,103 @@ export class LoadBidService {
 
   setLoadsmartBidAcceptedHook(hook: LoadsmartBidAcceptedHook): void {
     this.onLoadsmartBidAccepted = hook;
+  }
+
+  private onLoadsmartAwardReleased?: LoadsmartAwardReleasedHook;
+
+  /** Set by the Loadsmart ops module: the memo on Loadsmart's accepted bid was rejected. */
+  setLoadsmartAwardReleasedHook(hook: LoadsmartAwardReleasedHook): void {
+    this.onLoadsmartAwardReleased = hook;
+  }
+
+  /**
+   * After the shipper rejected the load memo (LS_N_0069; user, 30 Nov 2026) — the truck and driver
+   * are released:
+   *  - a market load stays in Bids received with no award: the accepted bid and the bids the award
+   *    rejected are live again, so the shipper (or Placement, for Loadsmart's bid) picks again;
+   *  - an indent opens to the market at Created, Loadsmart included, as when the transporter
+   *    rejects it — but with no penalty, since the shipper chose.
+   */
+  async releaseAwardAfterMemoRejected(
+    tenantId: string,
+    actorId: string | null,
+    loadId: string,
+    actorType: 'shipper' | 'ls_team',
+  ): Promise<void> {
+    const load = await this.assertLoad(tenantId, loadId);
+    if (load.status !== 'bids_received') return;
+    const bid = load.awardedBidId
+      ? await this.bidRepository.findById(tenantId, loadId, load.awardedBidId)
+      : null;
+    const released = {
+      ...TRUCK_CLEARED,
+      awardedBidId: null,
+      transporterId: null,
+      freightValue: null,
+    };
+    if (load.postingType === 'indent') {
+      const transporterId = load.transporterId;
+      const updated = await this.stageService.transition({
+        tenantId,
+        loadId,
+        trigger: 'memo_rejected_indent',
+        actorType,
+        actorId,
+        load,
+        auditAction: 'LOAD_MEMO_REJECTED',
+        fields: { ...released, expectedRate: load.expectedRate ?? load.freightValue },
+        metadata: { bidId: bid?.id ?? null, transporterId },
+      });
+      await this.bidRepository.recordRouteChange({
+        tenantId,
+        loadId,
+        fromPostingType: 'indent',
+        toPostingType: 'market_fleet',
+        reason: MEMO_REJECTED_ROUTE_CHANGE_REASON,
+        contractId: null,
+        transporterId,
+        penaltyAmount: null,
+        changedBy: actorId,
+      });
+      const recipients = load.postingId
+        ? await this.bidRepository.addTransporterRecipients(tenantId, load.postingId)
+        : 0;
+      await this.loadActivityService.record(
+        tenantId,
+        loadId,
+        actorId,
+        'INDENT_REJECTED',
+        'indent',
+        'market_fleet',
+        { reason: MEMO_REJECTED_ROUTE_CHANGE_REASON, transporterId, recipientsAdded: recipients },
+      );
+      // "Loadsmart included" — Loadsmart opens its sourcing as for any market post.
+      await this.postingHooks.onMarketLoadsPosted?.([updated], actorId ?? load.createdBy);
+      return;
+    }
+    const updated = await this.stageService.transition({
+      tenantId,
+      loadId,
+      trigger: 'memo_rejected',
+      actorType,
+      actorId,
+      load,
+      auditAction: 'LOAD_MEMO_REJECTED',
+      fields: released,
+      metadata: { bidId: bid?.id ?? null, transporterId: load.transporterId },
+    });
+    if (!bid) return;
+    await this.bidRepository.reopenAccepted(bid);
+    if (bid.decidedAt) {
+      await this.bidRepository.reopenRejectedByAward(
+        tenantId,
+        loadId,
+        bid.decidedBy,
+        new Date(bid.decidedAt.getTime() - AWARD_REJECTION_MATCH_WINDOW_MS),
+        new Date(bid.decidedAt.getTime() + AWARD_REJECTION_MATCH_WINDOW_MS),
+      );
+    }
+    if (bid.source === 'loadsmart') await this.onLoadsmartAwardReleased?.(bid, updated, actorId);
   }
 
   /** Set by the Loadsmart ops module: the shipper countered or rejected Loadsmart's bid. */

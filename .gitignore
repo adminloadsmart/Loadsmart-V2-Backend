@@ -5,3 +5,5 @@ dist/
 # Local notes stay untracked; the RBAC reference is shared.
 docs/*
 !docs/rbac.md
+# Local Claude instructions stay untracked.
+CLAUDE.md

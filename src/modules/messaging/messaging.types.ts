@@ -104,6 +104,8 @@ export const SEND_ERROR_CODES = [
   'window_closed',
   'recipient_not_allowed',
   'invalid_parameter',
+  // The template isn't approved (yet), paused or disabled — a v2 then goes out as its v1.
+  'template_unavailable',
   'network',
   'unknown',
 ] as const;
@@ -149,4 +151,11 @@ export interface PartnerDriverChecks {
   /** The check couldn't confirm (not reachable / not found): Placement may pass it by hand. */
   truckManualAllowed: boolean;
   driverManualAllowed: boolean;
+}
+
+/** A submitted Give rate form (ls_rate_form): the rate in whole rupees, and the truck number when
+ *  given. `rate` is null when the form held no usable rate. */
+export interface RateFormReply {
+  rate: number | null;
+  truckNumber: string | null;
 }

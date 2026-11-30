@@ -1,5 +1,5 @@
-/** Broker answers that only come in as a tap on the WhatsApp requirement (LS_N_0105 / LS_N_0106):
- *  Negotiate / Give rate — the broker was asked for a rate and hasn't sent it yet. Saved in the
+/** Broker answers that only come in as a tap on the WhatsApp requirement (LS_N_0105_RATE_OFFER):
+ *  Negotiate — the broker was asked for a rate and hasn't sent it yet. Saved in the
  *  broker's history beside the responses Placement logs by hand (BROKER_RESPONSES); not accepted
  *  from Placement's "Log bid" form. */
 export const WHATSAPP_ONLY_BROKER_RESPONSES = ['negotiating'] as const;
@@ -15,3 +15,9 @@ export const PARTNER_LOAD_STATUSES = [
   'given_to_other',
   'cancelled',
 ] as const;
+
+export const MS_PER_HOUR = 60 * 60 * 1000;
+
+/** A broker who still hasn't read the rate request this long after it was sent goes on
+ *  Placement's call list (LS_N_0105; user, 27 Nov 2026). */
+export const REQUIREMENT_UNREAD_CALL_AFTER_MS = 30 * 60 * 1000;

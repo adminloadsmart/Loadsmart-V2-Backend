@@ -196,9 +196,18 @@ export type LoadEvent =
   /** The shipper rejected a live bid (in the app or on WhatsApp) — the bidder is told on
    *  WhatsApp when its 24-h window is open (load-party-whatsapp.ts). */
   | { kind: 'bid_rejected'; tenantId: string; loadId: string; bidId: string; at: Date }
-  /** A market load posted with none of the shipper's transporters on its lane (lane-matching) —
-   *  only Loadsmart got it. load.no_transporter_on_lane. */
-  | { kind: 'no_transporter_on_lane'; tenantId: string; loadId: string; at: Date };
+  /** LS_N_0066 — a market-fleet or indent load was posted (by the shipper, or by Loadsmart staff
+   *  for the shipper). load.load_posted. Own-fleet posts don't send it. */
+  | { kind: 'load_posted'; tenantId: string; loadId: string; at: Date }
+  /** LS_N_0069 (in app) — a load memo version went to the shipper; it expires at `expiresAt`. */
+  | {
+      kind: 'memo_sent';
+      tenantId: string;
+      loadId: string;
+      memoId: string;
+      version: number;
+      expiresAt: Date;
+    };
 
 /** Who did something on a load: the assigned driver (driver app) or a staff user. */
 export type LoadPersonRef = { driverId: string } | { userId: string };

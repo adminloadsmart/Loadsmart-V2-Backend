@@ -6,6 +6,7 @@ import { MessageLogEntity } from '../entities/message-log.entity';
 import {
   ASKS_FOR_VARIABLE,
   CUSTOMER_SERVICE_WINDOW_MS,
+  MESSAGING_ACTORS,
   OUTBOUND_JOB_NAME,
   OUTBOUND_JOB_RETRY,
   SUPPRESSED_REASONS,
@@ -33,6 +34,7 @@ import {
   orderTemplateVariables,
   renderTemplateBody,
   urlButtonsOf,
+  flowButtonsOf,
 } from '../templates/template-registry';
 
 export interface OutboundRecipient {
@@ -66,6 +68,8 @@ export type OutboundContent =
       quickReplyPayloads?: string[];
       headerDocument?: { link: string; filename: string };
       urlButtons?: { position: number; value: string }[];
+      /** WhatsApp Flow buttons, by 1-based place in the template. */
+      flowButtons?: { position: number }[];
     };
 
 export interface TemplateSendRequest extends OutboundLoadRef {
@@ -109,6 +113,7 @@ export interface OutboundMessageStore {
   updateMessageLog(messageLogId: string, patch: MessageLogPatch): Promise<void>;
   latestInboundAt(phone: string): Promise<Date | null>;
   findInboundProviderMessageId(inboundId: string): Promise<string | null>;
+  findMessageLog(messageLogId: string): Promise<MessageLogEntity | null>;
 }
 
 /** WhatsApp opt-in per contact (Meta requires it). Interim: allow all (contact-consent.ts). */
@@ -163,7 +168,41 @@ export class OutboundMessageService {
     );
   }
 
-  async sendTemplate(request: TemplateSendRequest): Promise<OutboundResult> {
+  /** The template a send goes out as: the asked one when MSG91 has its name, else its approved
+   *  fallback when that one is configured (a v2 waiting on approval; spec C21). */
+  private resolveTemplateKey(templateKey: TemplateKey): TemplateKey {
+    if (this.config.templateNames[templateKey]) return templateKey;
+    const fallback = getTemplateDefinition(templateKey).fallbackTemplateKey;
+    return fallback && isTemplateKey(fallback) && this.config.templateNames[fallback]
+      ? fallback
+      : templateKey;
+  }
+
+  /** The same message once more on its template's approved fallback, after MSG91 / Meta said the
+   *  template isn't available (not approved yet, paused or disabled). Null when it has none. */
+  async sendFallbackFor(messageLogId: string): Promise<OutboundResult | null> {
+    const failed = await this.store.findMessageLog(messageLogId);
+    if (!failed?.templateKey || !isTemplateKey(failed.templateKey)) return null;
+    const fallback = getTemplateDefinition(failed.templateKey).fallbackTemplateKey;
+    if (!fallback || !isTemplateKey(fallback) || !this.config.templateNames[fallback]) return null;
+    return this.sendTemplate({
+      tenantId: failed.tenantId,
+      loadId: failed.loadId,
+      loadRef: failed.loadRef,
+      recipient: {
+        kind: failed.recipientKind,
+        refId: failed.recipientRefId,
+        name: failed.recipientName,
+        phone: failed.address,
+      },
+      templateKey: fallback,
+      variables: (failed.variables ?? {}) as Record<string, string>,
+      actor: failed.actor ?? MESSAGING_ACTORS.templateFallback,
+    });
+  }
+
+  async sendTemplate(asked: TemplateSendRequest): Promise<OutboundResult> {
+    const request = { ...asked, templateKey: this.resolveTemplateKey(asked.templateKey) };
     const definition = getTemplateDefinition(request.templateKey);
     const templateName = this.config.templateNames[request.templateKey];
     const bodyVariables = orderTemplateVariables(request.templateKey, request.variables);
@@ -186,6 +225,7 @@ export class OutboundMessageService {
           )
         : [];
     const urlButtons = urlButtonsOf(request.templateKey, request.variables);
+    const flowButtons = flowButtonsOf(request.templateKey);
     return this.queueMessage(
       baseRow,
       request,
@@ -198,6 +238,7 @@ export class OutboundMessageService {
         ...(quickReplyPayloads.length > 0 ? { quickReplyPayloads } : {}),
         ...(request.headerDocument ? { headerDocument: request.headerDocument } : {}),
         ...(urlButtons.length > 0 ? { urlButtons } : {}),
+        ...(flowButtons.length > 0 ? { flowButtons } : {}),
       },
       request.driverHasApp,
     );
@@ -234,7 +275,7 @@ export class OutboundMessageService {
   ): Promise<OutboundResult> {
     const definition = getTemplateDefinition(request.templateKey);
     if (
-      this.config.templateNames[request.templateKey] ||
+      this.config.templateNames[this.resolveTemplateKey(request.templateKey)] ||
       !request.recipient.refId ||
       !request.loadRef
     ) {
@@ -297,6 +338,9 @@ export class OutboundMessageService {
       failedAt: this.now(),
       error: { code: result.errorCode, detail: result.detail },
     });
+    // A v2 template MSG91 doesn't have (approved) yet: send it as its approved v1 instead.
+    if (result.errorCode === 'template_unavailable')
+      await this.sendFallbackFor(payload.messageLogId);
   }
 
   private baseRow(

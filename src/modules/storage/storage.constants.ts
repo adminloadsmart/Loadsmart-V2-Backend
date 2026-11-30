@@ -164,6 +164,10 @@ export const UPLOAD_POLICIES: Record<UploadPurpose, UploadPolicy> = {
 // expiry costs nothing in latency — it just limits how long a leaked URL stays useful.
 export const PRESIGNED_POST_EXPIRY_SECONDS = 5 * 60;
 export const DOWNLOAD_URL_EXPIRY_SECONDS = 5 * 60;
+/** A document sent as a WhatsApp template header (the load memo PDF, a payment proof): MSG91 /
+ *  Meta fetch it when the queued send goes out, which can be minutes later — as long as the memo
+ *  stays open. */
+export const WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS = 60 * 60;
 
 // Default threshold for purgeStalePending — not enforced by any scheduler yet (see
 // storage.service.ts), just the intended value for whenever one gets built.

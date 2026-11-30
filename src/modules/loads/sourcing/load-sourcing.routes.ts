@@ -120,6 +120,12 @@ export function createLoadSourcingRoutes(controller: LoadSourcingController): Ro
     validate(v.acceptMemo),
     asyncHandler(controller.acceptMemo),
   );
+  router.post(
+    '/loads/:loadId/memo/reject',
+    canManageDispatch,
+    validate(v.rejectMemo),
+    asyncHandler(controller.rejectMemo),
+  );
 
   // --- Truck cancelled before loading ---
   router.post(

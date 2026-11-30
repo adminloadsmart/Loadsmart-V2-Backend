@@ -213,7 +213,7 @@ export class TransporterReplyActions implements ReplyActions {
           await this.offers.recordReply(offer.recipientId, 'rejected', this.now());
           return {
             resolution: 'rejected',
-            confirmationText: REPLY_TEXTS.indentRejected(offer.loadCode),
+            confirmationText: REPLY_TEXTS.indentRejected,
           };
         });
       }

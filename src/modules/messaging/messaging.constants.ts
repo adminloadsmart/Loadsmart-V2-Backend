@@ -42,6 +42,16 @@ export const BARE_LOAD_CODE_PATTERN = /^\s*(LOAD-\d+)\s*$/i;
 export const TYPED_RATE_RANGE = { min: 1_000, max: 1_000_000 } as const;
 export const RATE_SUFFIX_MULTIPLIER = 1_000; // "45k", "45 hazar"
 
+/** The template whose Give rate form (WhatsApp Flow ls_rate_form) is taken on WhatsApp, and the
+ *  fields the form returns on submit (load-flow spec §5). */
+export const RATE_REQUEST_TEMPLATE_KEY = 'LS_N_0105';
+export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
+
+/** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
+ *  and v2. Its submit (the truck number) is the indent's acceptance (load-flow spec §13). */
+export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0120_V2'];
+export const TRUCK_FORM_FIELDS = { truckNumber: 'truck_no' } as const;
+
 export const INDIAN_TRUCK_NUMBER_PATTERN = /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/;
 export const INDIAN_MOBILE_PATTERN = /^[6-9]\d{9}$/;
 export const INDIAN_MOBILE_DIGITS = 10;
@@ -199,7 +209,19 @@ export const MESSAGING_ACTORS = {
   notifications: 'system:notifications',
   replyRouter: 'whatsapp:reply-router',
   loadNotices: 'system:load-notices',
+  templateFallback: 'system:template-fallback',
 } as const;
+
+/** WhatsApp (Meta) failures that mean the template itself can't be used: it doesn't exist /
+ *  isn't approved (132001), is paused (132015) or disabled (132016). A template with a
+ *  fallbackTemplateKey (a v2 waiting on approval) is then sent as its fallback (spec C21). */
+export const TEMPLATE_UNAVAILABLE_ERROR_CODES: readonly string[] = ['132001', '132015', '132016'];
+
+/** MSG91's answer to a send whose template it can't use, matched on its text: it names the
+ *  template and says it isn't there or isn't approved. ⚠️ Inferred — check against the first real
+ *  rejection and tighten. */
+export const TEMPLATE_UNAVAILABLE_TEXT_PATTERN =
+  /template[^"]{0,80}(not found|not exist|does not exist|doesn't exist|not approved|pending|rejected|paused|disabled|inactive|invalid)|(132001|132015|132016)/i;
 
 /** A WhatsApp report that means the offer reached the transporter (load_recipients → sent). */
 export const REACHED_DELIVERY_STATUSES: readonly MessageLogStatus[] = ['sent', 'delivered', 'read'];
@@ -223,6 +245,11 @@ export const SHIPPER_VISIBLE_RECIPIENT_KINDS: readonly MessageRecipientKind[] = 
 export const SHIPPER_NAME_FALLBACK = 'your customer';
 /** A template variable can't be empty (MSG91 / Meta reject an empty parameter). */
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
+
+/** {{odc}} and {{note}} on the v2 transporter templates (load-flow spec, BID-T1 / LS_N_0120). */
+export const ODC_YES_TEXT = 'Yes, over-dimensional cargo';
+export const ODC_NO_TEXT = 'No';
+export const NOTE_NONE_TEXT = 'None';
 /** Offer values (rupees, reporting time) are written the Indian way, in India time. */
 export const INDIAN_NUMBER_LOCALE = 'en-IN';
 export const REPORTING_TIME_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
@@ -286,6 +313,10 @@ export const BIDS_ROLLUP_JOB = 'bids-received-rollup';
 export const BIDS_ROLLUP_JOB_ID_PREFIX = 'bids-rollup-';
 /** LS_N_0069 again to the shipper when this much of the load memo's time is left (catalog: "P1
  *  when 20 minutes are left"). */
+/** The extra variable LS_N_0069 / MEMO-02 messages carry (not in the template): the memo version
+ *  they are for — a tap on an older version is answered "A newer memo has been sent". */
+export const MEMO_ID_VARIABLE = 'memo_id';
+
 export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
 /** The delayed memo reminder on the whatsapp-schedules queue, one per memo version. */
 export const MEMO_REMINDER_JOB = 'memo-expiry-reminder';

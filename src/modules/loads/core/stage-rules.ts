@@ -24,6 +24,8 @@ export const STAGE_TRIGGERS = [
   'indent_accepted',
   'indent_rejected',
   'memo_accepted',
+  'memo_rejected',
+  'memo_rejected_indent',
   'trip_started',
   'reached_loading',
   'papers_complete',
@@ -199,6 +201,29 @@ export const STAGE_RULES: readonly StageRule[] = [
     actors: ['transporter', 'shipper'],
     before: (load) => need([load.postingType === 'indent', 'an indent']),
     effect: () => ({ postingType: 'market_fleet' }),
+  },
+  {
+    // LS_N_0069 Reject memo on a market load (own transporter or Loadsmart's bid): the award, truck
+    // and driver come off; the load waits in Bids received for another pick (user, 30 Nov 2026).
+    trigger: 'memo_rejected',
+    from: ['bids_received'],
+    to: 'bids_received',
+    routes: ['own_transporter', 'unrouted', 'loadsmart'],
+    actors: ['shipper', 'ls_team'],
+    before: (load) => need([load.postingType === 'market_fleet', 'a market load']),
+    effect: () => ({ route: null, awardedParty: null }),
+  },
+  {
+    // LS_N_0069 Reject memo on an indent: the contracted transporter is out and the load opens to
+    // the market at Created, Loadsmart included — as when a transporter rejects the indent, but
+    // with no penalty (user, 30 Nov 2026).
+    trigger: 'memo_rejected_indent',
+    from: ['bids_received'],
+    to: 'created',
+    routes: ['indent'],
+    actors: ['shipper'],
+    before: (load) => need([load.postingType === 'indent', 'an indent']),
+    effect: () => ({ route: null, awardedParty: null, postingType: 'market_fleet' }),
   },
   {
     // "Memo acceptance is the trigger into Truck assigned" — on every route but own fleet.
