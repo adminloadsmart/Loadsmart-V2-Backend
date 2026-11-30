@@ -3,6 +3,9 @@ import {
   INDIAN_NUMBER_LOCALE,
   REPORTING_TIME_FORMAT_OPTIONS,
   TEMPLATE_VALUE_NOT_GIVEN,
+  NOTE_NONE_TEXT,
+  ODC_NO_TEXT,
+  ODC_YES_TEXT,
 } from '../messaging.constants';
 import type { PostAddress, TruckPick } from '../../loads/load-posting/utils/load-posting.types';
 
@@ -62,4 +65,27 @@ export function formatFullAddress(address: PostAddress | null): string {
 export function formatTruckType(pick: TruckPick | null, fallback: string): string {
   if (!pick) return fallback;
   return `${pick.bodyLengthFt} ft ${pick.body} body, ${pick.wheel} wheel, ${pick.capacityTons} t`;
+}
+
+/** {{odc}}: always filled (load-flow spec, BID-T1 / LS_N_0120 v2). */
+export function formatOdc(isOdc: boolean): string {
+  return isOdc ? ODC_YES_TEXT : ODC_NO_TEXT;
+}
+
+/** {{note}}: the shipper's note for transporters on one line ("; " for each line break, as Meta
+ *  variables can't hold them), or "None" when there is none. */
+export function formatShipperNote(note: string | null): string {
+  const oneLineNote = (note ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('; ')
+    .replace(/[\t ]+/g, ' ');
+  return oneLineNote || NOTE_NONE_TEXT;
+}
+
+/** "Cartons" for {{packaging}}. */
+export function formatPackaging(packaging: string | null): string {
+  if (!packaging) return TEMPLATE_VALUE_NOT_GIVEN;
+  return packaging.charAt(0).toUpperCase() + packaging.slice(1);
 }

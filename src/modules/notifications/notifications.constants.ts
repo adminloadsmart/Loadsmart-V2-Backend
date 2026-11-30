@@ -266,3 +266,6 @@ export const STAGE_CHANGED_CARD_LABELS: Partial<Record<LoadStatus, string>> = {
   closed: 'Load closed',
   cancelled: 'Load cancelled',
 };
+
+/** LS_N_0069 — the P1 in-app reminder goes this long before an open load memo expires. */
+export const MEMO_EXPIRING_ALERT_LEAD_MS = 20 * 60 * 1000;

@@ -10,6 +10,7 @@ import {
 } from '../entities/load-cancellation.entity';
 import { LoadEntity } from '../entities/load.entity';
 import { TRUCK_CANCELLABLE_STAGES } from '../money/money-rules';
+import { TRUCK_CLEARED } from '../memo/load-memo.constants';
 
 export interface CancelTruckInput {
   /** An active reason code from Super Admin → Settings (e.g. truck_cancelled_by_carrier). */
@@ -18,19 +19,6 @@ export interface CancelTruckInput {
   /** `new_truck`: the same transporter sends another truck. `reopen`: back to Created. */
   next: TruckCancellationNextStep;
 }
-
-/** The truck and driver come off the load; the memo has to be accepted again. */
-const TRUCK_CLEARED: UpdateLoadData = {
-  vehicleNumber: null,
-  vehicleId: null,
-  driverId: null,
-  driverName: null,
-  driverNumber: null,
-  driverLicenceNumber: null,
-  driverDateOfBirth: null,
-  memoAcceptedAt: null,
-  trackingSource: null,
-};
 
 /**
  * "Truck cancelled before loading": from Truck assigned until Loaded the shipper marks the truck

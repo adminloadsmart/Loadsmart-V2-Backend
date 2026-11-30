@@ -13,6 +13,7 @@ import {
   WhatsappProviderCapabilities,
 } from '../whatsapp-provider.interface';
 import { MSG91_AUTH_HTTP, MSG91_RETRYABLE_HTTP } from './msg91.constants';
+import { TEMPLATE_UNAVAILABLE_TEXT_PATTERN } from '../../messaging.constants';
 
 type SendPort = Pick<Msg91Client, 'postWhatsappTemplate' | 'postWhatsappSession'>;
 type FetchFunction = typeof fetch;
@@ -46,6 +47,10 @@ export function sendResultOf(outcome: Msg91WhatsappSendOutcome): SendResult {
   const detail = `HTTP ${outcome.httpStatus}: ${body ? JSON.stringify(body).slice(0, 500) : 'no JSON body'}`;
   if (MSG91_AUTH_HTTP.includes(outcome.httpStatus))
     return { ok: false, errorCode: 'token_invalid', retryable: false, detail };
+  // The template isn't there or isn't approved (e.g. a v2 still under review): not retried; a
+  // template with a fallback goes out as that instead (OutboundMessageService.deliver).
+  if (body && TEMPLATE_UNAVAILABLE_TEXT_PATTERN.test(JSON.stringify(body)))
+    return { ok: false, errorCode: 'template_unavailable', retryable: false, detail };
   if (MSG91_RETRYABLE_HTTP.includes(outcome.httpStatus)) {
     return {
       ok: false,

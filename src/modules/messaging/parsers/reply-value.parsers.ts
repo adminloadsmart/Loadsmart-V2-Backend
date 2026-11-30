@@ -7,6 +7,7 @@ import {
   LIST_ROW_ID_PREFIX,
   LOAD_CODE_IN_TEXT_PATTERN,
   RATE_FORM_FIELDS,
+  TRUCK_FORM_FIELDS,
   RATE_SUFFIX_MULTIPLIER,
   TYPED_RATE_RANGE,
 } from '../messaging.constants';
@@ -233,4 +234,11 @@ export function parseRateForm(response: Record<string, unknown> | null): RateFor
       ? (findTruckNumber(rawTruck)?.truckNumber ?? null)
       : null;
   return { rate, truckNumber };
+}
+
+/** The truck form's answer (WhatsApp Flow ls_truck_form, field truck_no): the truck number,
+ *  normalised like a typed one (MH12AB1234), or null when it isn't one. */
+export function parseTruckForm(response: Record<string, unknown> | null): string | null {
+  const rawTruck = response?.[TRUCK_FORM_FIELDS.truckNumber];
+  return typeof rawTruck === 'string' ? (findTruckNumber(rawTruck)?.truckNumber ?? null) : null;
 }

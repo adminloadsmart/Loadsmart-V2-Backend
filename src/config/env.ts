@@ -43,7 +43,17 @@ if (jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
 }
 
 /** Env keys naming the MSG91 template of a load-flow WhatsApp notification (LS_N_…). */
-const MSG91_LOAD_TEMPLATE_ENV_PREFIX = 'MSG91_WHATSAPP_TEMPLATE_LS_N_';
+// The load-flow spec's message families (docs/load-flow-notifications-spec.md): LS_N_…, and the ones
+// added in review (MEMO_02, BID_T1, PLC_01…). MSG91_WHATSAPP_TEMPLATE_<registry key>.
+const MSG91_LOAD_TEMPLATE_ENV_PREFIXES = [
+  'LS_N_',
+  'MEMO_',
+  'BID_',
+  'PLC_',
+  'NEG_',
+  'LSB_',
+  'IND_',
+].map((family) => `MSG91_WHATSAPP_TEMPLATE_${family}`);
 
 export const env = {
   nodeEnv,
@@ -323,7 +333,9 @@ export const env = {
   msg91WhatsappLoadTemplateNames: Object.fromEntries(
     Object.entries(process.env)
       .filter(
-        ([key, value]) => key.startsWith(MSG91_LOAD_TEMPLATE_ENV_PREFIX) && Boolean(value?.trim()),
+        ([key, value]) =>
+          MSG91_LOAD_TEMPLATE_ENV_PREFIXES.some((prefix) => key.startsWith(prefix)) &&
+          Boolean(value?.trim()),
       )
       .map(([key, value]) => [key.slice('MSG91_WHATSAPP_TEMPLATE_'.length), value!.trim()]),
   ) as Record<string, string>,

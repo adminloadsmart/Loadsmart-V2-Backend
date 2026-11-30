@@ -1182,6 +1182,36 @@ export class LsSourcingService extends LsServiceBase {
     });
   };
 
+  /** LoadBidService hook: the shipper rejected the memo on Loadsmart's bid (LS_N_0069; user,
+   *  30 Nov 2026) — Loadsmart's sourcing goes back to bidding: the won partner bid and the ones the
+   *  win made lost are live again, and the partner and prices come off. Returns the sourcing, or
+   *  null when the load had none in `won`. */
+  onLoadsmartAwardReleased = async (
+    _bid: LoadBidEntity,
+    load: LoadEntity,
+    actorId: string | null,
+  ): Promise<LsSourcingEntity | null> => {
+    const sourcing = await this.repository.findSourcingByLoad(load.id);
+    if (!sourcing || sourcing.status !== 'won') return null;
+    await this.repository.partnerBids.update(
+      { sourcingId: sourcing.id, status: In(['won', 'lost']) },
+      { status: 'received' },
+    );
+    const updated = await this.repository.updateSourcing(sourcing.id, {
+      status: 'bid_sent',
+      partnerId: null,
+      partnerBidId: null,
+      partnerRate: null,
+      shipperPrice: null,
+      effectiveMarginPercent: null,
+    });
+    await this.step(updated, actorId, 'memo_rejected', 'LOAD_MEMO_REJECTED', {
+      partnerId: sourcing.partnerId,
+      partnerBidId: sourcing.partnerBidId,
+    });
+    return updated;
+  };
+
   /** Another bid won, or the shipper assigned a truck themselves — Loadsmart lost the load. */
   async markLostIfAssignedElsewhere(load: LoadEntity): Promise<void> {
     const sourcing = await this.repository.findSourcingByLoad(load.id);

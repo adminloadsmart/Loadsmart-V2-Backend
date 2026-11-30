@@ -6,8 +6,16 @@ import {
 } from '../../loads/load-posting/load-dispatch-notifier';
 import { MessageStatus } from '../../loads/load-posting/utils/load-posting.types';
 import { OutboundMessageService, OutboundResult } from '../outbound/outbound-message.service';
-import { TemplateKey } from '../templates/template-registry';
-import { formatReportingTime, formatRupees } from './offer-formatting';
+import { TemplateKey, renderTemplateBody } from '../templates/template-registry';
+import {
+  formatFullAddress,
+  formatOdc,
+  formatPackaging,
+  formatReportingTime,
+  formatRupees,
+  formatShipperNote,
+  formatTruckType,
+} from './offer-formatting';
 import {
   MESSAGING_ACTORS,
   SHIPPER_NAME_FALLBACK,
@@ -26,12 +34,14 @@ export interface ShipperNameLookup {
 
 /** Which catalog template a posting goes out as (load-flow notifications): a market post with a
  *  price → LS_N_0119 (Accept / Negotiate / Reject); asking for quotes → its variant LS_N_0119_QUOTE
- *  (Give rate / Reject); an indent → LS_N_0120 (Accept / Reject at the contract rate). Own fleet
+ *  (Give rate / Reject); an indent → LS_N_0120 v2 (truck needed at the agreed freight; Accept
+ *  form / Reject), which goes out as the approved v1 until v2 is approved (spec C21). Own fleet
  *  goes to no transporter. */
 export function offerTemplateFor(
   offer: DispatchOffer,
-): { templateKey: TemplateKey; priceVariable: 'price' | 'rate' | null } | null {
-  if (offer.mode === 'indent') return { templateKey: 'LS_N_0120', priceVariable: 'rate' };
+): { templateKey: TemplateKey; priceVariable: 'price' | 'agreed_freight' | null } | null {
+  if (offer.mode === 'indent')
+    return { templateKey: 'LS_N_0120_V2', priceVariable: 'agreed_freight' };
   if (offer.mode !== 'market_fleet') return null;
   if (offer.priceMode === 'set_target' && offer.rate)
     return { templateKey: 'LS_N_0119', priceVariable: 'price' };
@@ -99,6 +109,7 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
     };
     if (template.priceVariable && offer.rate)
       variables[template.priceVariable] = formatRupees(offer.rate);
+    if (offer.mode === 'indent') Object.assign(variables, truckNeededVariablesOf(offer));
     const priceText = template.priceVariable && offer.rate ? ` · ₹${formatRupees(offer.rate)}` : '';
     try {
       const result: OutboundResult = await this.outbound.sendOffer({
@@ -114,7 +125,10 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
         templateKey: template.templateKey,
         variables,
         actor: MESSAGING_ACTORS.loadPosting,
-        sessionBodyText: `New load from ${shipperName}: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, reporting ${reportingTime}${priceText}`,
+        sessionBodyText:
+          offer.mode === 'indent'
+            ? renderTemplateBody(template.templateKey, variables)
+            : `New load from ${shipperName}: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, reporting ${reportingTime}${priceText}`,
       });
       return result.status === 'queued' ? 'pending' : 'failed';
     } catch (error) {
@@ -125,4 +139,22 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
       return 'failed';
     }
   }
+}
+
+/** LS_N_0120 (v1 and v2; the word indent is never shown): the shipper's title for the load, else
+ *  From → To; full addresses; the truck pick; and for v2 the goods, ODC and the shipper's note.
+ *  v1 uses a subset of these, so one set serves both. */
+function truckNeededVariablesOf(offer: DispatchOffer): Record<string, string> {
+  const fromCity = offer.pickupAddress.city || offer.pickupLabel;
+  const toCity = offer.dropAddress.city || offer.dropLabel;
+  return {
+    load_label: offer.title?.trim() || `${fromCity} → ${toCity}`,
+    origin: formatFullAddress(offer.pickupAddress),
+    destination: formatFullAddress(offer.dropAddress),
+    truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+    commodity: offer.goods || TEMPLATE_VALUE_NOT_GIVEN,
+    packaging: formatPackaging(offer.packaging),
+    odc: formatOdc(offer.isOdc),
+    note: formatShipperNote(offer.note),
+  };
 }

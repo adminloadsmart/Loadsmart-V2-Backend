@@ -75,7 +75,11 @@ export const REPLY_TEXTS = {
   rateFormNotReadable:
     "Sorry, we couldn't read that rate. Tap Give rate again and enter it in ₹, for example 42000.",
   transporterRejected: (loadRef: string) => `${loadRef}: Okay, noted.`,
-  indentRejected: (loadRef: string) => `${loadRef}: Noted. The load goes to the open market.`,
+  // LS_N_0120 Reject (load-flow spec; user, 30 Nov): the artifact's wording, no load code.
+  indentRejected: 'Noted. Thanks for letting us know.',
+  // The truck form (ls_truck_form) on LS_N_0120 came without a truck number we can read.
+  truckFormNotReadable:
+    "Sorry, we couldn't read that truck number. Tap Accept again and enter it, for example MH12AB1234.",
   // CTA sheet, Loadsmart's bid to the shipper (LS_N_0067): Accept → "Done. Truck details will
   // follow."; Counter → "Type your price in ₹", then "Got it. We'll come back to you."; Reject →
   // "Noted. We'll come back with a better bid."
@@ -90,6 +94,14 @@ export const REPLY_TEXTS = {
   memoAccepted: (loadRef: string, vehicleNumber: string) =>
     `${loadRef}: Confirmed. Truck ${vehicleNumber} is on its way.`,
   memoExpired: (loadRef: string) => `${loadRef}: This memo has expired. We'll send a new one.`,
+  // LS_N_0069 Reject memo (load-flow spec wording).
+  memoRejected: (loadRef: string) => `${loadRef}: Noted. We'll come back to you.`,
+  // A tap on an older memo version.
+  memoSuperseded: (loadRef: string) =>
+    `${loadRef}: A newer memo has been sent. Please answer that one.`,
+  // A tap on a memo already accepted or rejected (in the app or on WhatsApp).
+  memoAlreadyAnswered: (loadRef: string, status: 'accepted' | 'rejected') =>
+    `${loadRef}: This memo is already ${status}.`,
   loadClosed: (loadRef: string) => `${loadRef} is no longer open, so this reply was not recorded.`,
   // Why a reply couldn't be taken, when we know — instead of the general wrongStage / notRecorded.
   truckInUse: (loadRef: string, truckNumber: string) =>

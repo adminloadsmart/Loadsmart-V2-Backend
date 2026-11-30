@@ -136,6 +136,8 @@ export const postLoadBody = z
     advancePercentage: advancePercentage.optional(),
     balancePaidBy: z.enum(BALANCE_PAID_BY).optional(),
     note: z.string().trim().max(NOTE_MAX_LENGTH).optional(),
+    /** Over-dimensional cargo (ODC) — shown to transporters (LS_N_0120 v2 / BID-T1). */
+    odc: z.boolean().optional(),
     title: z.string().trim().max(TITLE_MAX_LENGTH).optional(),
   })
   .strict()

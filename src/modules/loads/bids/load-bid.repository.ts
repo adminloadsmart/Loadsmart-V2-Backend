@@ -1,4 +1,4 @@
-import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
+import { Between, DataSource, In, IsNull, Not, Repository } from 'typeorm';
 import { CustomerContractEntity } from '../load-posting/entities/customer-contract.entity';
 import { TransporterEntity } from '../../masters/transporter/entities/transporter.entity';
 import { LoadRouteChangeEntity } from '../entities/load-route-change.entity';
@@ -87,6 +87,37 @@ export class LoadBidRepository {
       { status: 'accepted', decidedAt: new Date(), decidedBy: actorId },
     );
     return result.affected === 1;
+  }
+
+  /** LS_N_0069 Reject memo: the accepted bid is live again (only while it is still accepted). */
+  async reopenAccepted(bid: LoadBidEntity): Promise<boolean> {
+    const result = await this.bids.update(
+      { id: bid.id, tenantId: bid.tenantId, status: 'accepted' },
+      { status: 'received', decidedAt: null, decidedBy: null },
+    );
+    return result.affected === 1;
+  }
+
+  /** The bids the award rejected (rejectOthers: the same actor, at the award's moment) are live
+   *  again — a bid the shipper rejected on its own stays rejected. */
+  async reopenRejectedByAward(
+    tenantId: string,
+    loadId: string,
+    decidedBy: string | null,
+    from: Date,
+    to: Date,
+  ): Promise<number> {
+    const result = await this.bids.update(
+      {
+        tenantId,
+        loadId,
+        status: 'rejected',
+        decidedBy: decidedBy ?? IsNull(),
+        decidedAt: Between(from, to),
+      },
+      { status: 'received', decidedAt: null, decidedBy: null },
+    );
+    return result.affected ?? 0;
   }
 
   async rejectOthers(tenantId: string, loadId: string, acceptedId: string, actorId: string) {

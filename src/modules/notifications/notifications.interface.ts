@@ -198,7 +198,16 @@ export type LoadEvent =
   | { kind: 'bid_rejected'; tenantId: string; loadId: string; bidId: string; at: Date }
   /** LS_N_0066 — a market-fleet or indent load was posted (by the shipper, or by Loadsmart staff
    *  for the shipper). load.load_posted. Own-fleet posts don't send it. */
-  | { kind: 'load_posted'; tenantId: string; loadId: string; at: Date };
+  | { kind: 'load_posted'; tenantId: string; loadId: string; at: Date }
+  /** LS_N_0069 (in app) — a load memo version went to the shipper; it expires at `expiresAt`. */
+  | {
+      kind: 'memo_sent';
+      tenantId: string;
+      loadId: string;
+      memoId: string;
+      version: number;
+      expiresAt: Date;
+    };
 
 /** Who did something on a load: the assigned driver (driver app) or a staff user. */
 export type LoadPersonRef = { driverId: string } | { userId: string };

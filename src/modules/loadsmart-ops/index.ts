@@ -12,7 +12,7 @@ import { LsApprovalService } from './ls-approval.service';
 import { LsTrackingService } from './ls-tracking.service';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LsCallLogService } from './ls-call-log.service';
-import { LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
+import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
 import { LsCsService } from './ls-cs.service';
 import { LsPlacementBoardService } from './ls-placement-board.service';
 import { LsReceivablesService } from './ls-receivables.service';
@@ -169,6 +169,21 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     await sourcing.refreshForEditedLoads(loads);
   };
   deps.loadBidService.setLoadsmartBidAcceptedHook(sourcing.onLoadsmartBidAccepted);
+  // LS_N_0069 Reject memo on Loadsmart's bid: the sourcing goes back to bidding and Placement is
+  // told on the console (the load's Placement owner, else everyone on Placement).
+  deps.loadBidService.setLoadsmartAwardReleasedHook(async (bid, load, actorId) => {
+    const released = await sourcing.onLoadsmartAwardReleased(bid, load, actorId);
+    if (!released) return;
+    const notice = {
+      type: 'load.memo_rejected',
+      title: `Memo rejected — ${load.code}`,
+      body: `The shipper rejected the load memo for truck ${bid.vehicleNumber ?? 'on the load'}. The partner was told the load is no longer available; pick another bid.`,
+      loadId: load.id,
+      metadata: { bidId: bid.id, sourcingId: released.id },
+    };
+    const owners = await staffNotifier.notifyUsers([released.placementOwnerId], notice);
+    if (!owners) await staffNotifier.notifyPermission([LS_PLACEMENT], notice);
+  });
   deps.loadBidService.setLoadsmartBidEventHooks({
     countered: sourcing.onLoadsmartBidCountered,
     rejected: sourcing.onLoadsmartBidRejected,

@@ -442,6 +442,7 @@ export class LoadPostingLookupService {
               advancePercentage: latest.advancePercentage,
               balancePaidBy: latest.balancePaidBy,
               note: latest.note,
+              isOdc: latest.isOdc,
             },
           };
         }),

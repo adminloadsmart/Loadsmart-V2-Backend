@@ -133,6 +133,15 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       : null;
   }
 
+  async listAccountUsersWithPhone(tenantId: string) {
+    const users = await this.dataSource
+      .getRepository(UserEntity)
+      .findBy({ tenantId, deletedAt: IsNull(), phoneNumber: Not(IsNull()) });
+    return users
+      .filter((user) => user.phoneNumber.trim().length > 0)
+      .map((user) => ({ id: user.id, name: user.fullName, phone: user.phoneNumber }));
+  }
+
   shipperName(tenantId: string): Promise<string | null> {
     return this.shipperNames.nameOf(tenantId);
   }

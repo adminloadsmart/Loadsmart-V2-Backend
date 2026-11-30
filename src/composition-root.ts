@@ -1,3 +1,4 @@
+import { WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS } from './modules/storage/storage.constants';
 import { Router, RequestHandler } from 'express';
 import { DataSource } from 'typeorm';
 import { TenancyGateway } from './shared/tenancy/tenancy.gateway';
@@ -494,6 +495,9 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
       // LS_N_0066 — a market-fleet or indent load was posted.
       'load.load_posted': loadAlertResolvers.loadPosted,
+      // LS_N_0069 (in app) — the memo to accept, and its 20-minute P1 reminder.
+      'load.memo_to_accept': loadAlertResolvers.memoToAccept,
+      'load.memo_expiring': loadAlertResolvers.memoToAccept,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
       'call.reminder': async (_tenantId: string, context: CallReminderContext) => {
@@ -565,7 +569,8 @@ export function buildContainer(dataSource: DataSource): Container {
   // shipper, Loadsmart's partners, own transporters and drivers (modules/messaging/integration).
   const loadNotices = messaging.createLoadNotices({
     settings: settings.service,
-    linkFile: (fileKey) => storage.service.getPresignedDownloadUrlForKey(fileKey),
+    linkFile: (fileKey) =>
+      storage.service.getPresignedDownloadUrlForKey(fileKey, WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS),
   });
   const notifyLoadEventInApp = createLoadEventNotifier(notifications.triggers);
   const loads = createLoadsModule(dataSource, {

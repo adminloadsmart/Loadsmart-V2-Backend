@@ -20,6 +20,7 @@ import { VehicleEntity } from '../masters/vehicle/entities/vehicle.entity';
 import { ProductEntity } from '../masters/product/entities/product.entity';
 import { LoadIssueReportEntity } from '../loads/entities/load-issue-report.entity';
 import { LoadActivityEntity } from '../loads/entities/load-activity.entity';
+import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import {
   DELIVERED_LOAD_STATUSES,
   LoadStatus,
@@ -120,8 +121,10 @@ export class LoadAlertRepository {
   private readonly verifications: Repository<DriverVerificationEntity>;
   private readonly vehicles: Repository<VehicleEntity>;
   private readonly products: Repository<ProductEntity>;
+  private readonly memos: Repository<LoadMemoEntity>;
 
   constructor(dataSource: DataSource) {
+    this.memos = dataSource.getRepository(LoadMemoEntity);
     this.organizations = dataSource.getRepository(OrganizationEntity);
     this.issueReports = dataSource.getRepository(LoadIssueReportEntity);
     this.loads = dataSource.getRepository(LoadEntity);
@@ -135,6 +138,11 @@ export class LoadAlertRepository {
     this.verifications = dataSource.getRepository(DriverVerificationEntity);
     this.vehicles = dataSource.getRepository(VehicleEntity);
     this.products = dataSource.getRepository(ProductEntity);
+  }
+
+  /** LS_N_0069 (in app) — one load memo version, or null. */
+  findMemo(tenantId: string, memoId: string): Promise<LoadMemoEntity | null> {
+    return this.memos.findOneBy({ id: memoId, tenantId });
   }
 
   /** Null when the load doesn't exist in this tenant. Route/consignee come from the requisition

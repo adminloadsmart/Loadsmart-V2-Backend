@@ -457,6 +457,21 @@ export interface CallReminderContext {
   parties?: string[];
 }
 
+/** LS_N_0069 (in app) — a load memo version for the shipper account to accept; the same context
+ *  serves the P1 reminder 20 minutes before it expires. */
+export interface MemoToAcceptContext extends LoadSummary {
+  memoId: string;
+  version: number;
+  /** When this memo version expires (ISO). */
+  expiresAt: string;
+  // Filled in by the resolver:
+  driverName?: string | null;
+  driverPhone?: string | null;
+  dlNo?: string | null;
+  /** "45,000". */
+  price?: string | null;
+}
+
 /** LS_N_0066 — a market-fleet or indent load was posted. */
 export interface LoadPostedContext extends LoadSummary {
   /** When the load was posted (ISO). */
@@ -1039,6 +1054,29 @@ function earlyLateOf(at: string, due: string): string {
 }
 
 /** Metadata every load-event card carries. */
+/** LS_N_0069's in-app copy: "Accept the load memo" ("…updated…" for a new version), and the
+ *  20-minute P1 reminder. */
+function memoToAcceptContent(context: MemoToAcceptContext, reminder: boolean) {
+  const loadName = context.loadCode ?? 'your load';
+  const base = context.version > 1 ? 'Accept the updated load memo' : 'Accept the load memo';
+  const driver = context.driverName ?? 'the driver';
+  // "(9876543210, DL HR0619850034761)", leaving out what isn't known.
+  const details = [context.driverPhone, context.dlNo ? `DL ${context.dlNo}` : null].filter(Boolean);
+  const driverDetails = details.length ? ` (${details.join(', ')})` : '';
+  return {
+    title: reminder ? `${base}: 20 minutes left` : base,
+    body: `Truck ${context.vehicleNo ?? '-'}, driver ${driver}${driverDetails}, ${context.price ?? '-'} for ${loadName}. The DL photo is in the memo. Accept by ${formatIndiaDateTime(context.expiresAt)} to confirm the truck.`,
+    highlights: [loadName],
+    metadata: {
+      ...loadMetadataOf(context),
+      memo_id: context.memoId,
+      cta_label: 'Accept memo',
+      secondary_cta_label: 'Reject memo',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+}
+
 function loadMetadataOf(context: LoadSummary): Record<string, string> {
   return {
     load_id: context.loadId,
@@ -2248,6 +2286,33 @@ export const NOTIFICATION_CATALOG = {
         },
       };
     },
+  },
+  // LS_N_0069 (in app) — the load memo to accept, to every user on the shipper account (load-flow
+  // spec §13; user, 30 Nov 2026). Its button opens the load, where Accept / Reject are.
+  'load.memo_to_accept': {
+    label: 'Load memo to accept',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A load memo is ready: accept it to confirm the truck, or reject it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: MemoToAcceptContext) => context.memoId,
+    buildContent: (context: MemoToAcceptContext) => memoToAcceptContent(context, false),
+  },
+  // LS_N_0069 reminder — the same card at P1 when 20 minutes are left and it is still open.
+  'load.memo_expiring': {
+    label: 'Load memo expiring',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A load memo expires in 20 minutes and is not answered yet.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: MemoToAcceptContext) => context.memoId,
+    buildContent: (context: MemoToAcceptContext) => memoToAcceptContent(context, true),
   },
   // LS_N_0066 — confirms the post went through (load-flow spec §13). In app only, once per load,
   // to every user on the shipper account: every one of them can see the load (user, 27 Nov).

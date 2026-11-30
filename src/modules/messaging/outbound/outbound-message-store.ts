@@ -22,6 +22,10 @@ export class RepositoryOutboundMessageStore implements OutboundMessageStore {
     return this.inboundRepository.latestReceivedAtFrom(phone);
   }
 
+  findMessageLog(messageLogId: string): Promise<MessageLogEntity | null> {
+    return this.messageLogRepository.findById(messageLogId);
+  }
+
   async findInboundProviderMessageId(inboundId: string): Promise<string | null> {
     return (await this.inboundRepository.findById(inboundId))?.providerMessageId ?? null;
   }

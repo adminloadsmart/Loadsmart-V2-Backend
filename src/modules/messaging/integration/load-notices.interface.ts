@@ -67,6 +67,8 @@ export interface LoadNoticeStore {
   findTransporter(tenantId: string, transporterId: string): Promise<NoticeContact | null>;
   findLoadPartner(loadId: string): Promise<LoadPartner | null>;
   findUser(userId: string): Promise<(NoticeContact & { tenantId: string | null }) | null>;
+  /** Every user on the shipper account with a phone number — LS_N_0069 goes to each of them. */
+  listAccountUsersWithPhone(tenantId: string): Promise<NoticeContact[]>;
   shipperName(tenantId: string): Promise<string | null>;
   findBid(tenantId: string, bidId: string): Promise<LoadBidEntity | null>;
   findMemo(tenantId: string, memoId: string): Promise<LoadMemoEntity | null>;
@@ -169,7 +171,8 @@ export interface LiveLoadsmartBid {
 export interface ShipperLoadStore {
   findUser(userId: string): Promise<ShipperUser | null>;
   findUsersByPhone(phones: string[]): Promise<ShipperUser[]>;
-  /** Loads this user posted that wait at Bids received with the memo not yet accepted. */
+  /** Loads on this user's shipper account that wait at Bids received with the memo not yet
+   *  accepted — LS_N_0069 goes to every user on the account. */
   findLoadsAwaitingMemo(user: ShipperUser): Promise<ShipperLoad[]>;
   /** Market loads this user posted, not awarded yet, with a live bid from Loadsmart. */
   findLoadsWithLoadsmartBid(user: ShipperUser): Promise<ShipperLoad[]>;
@@ -177,17 +180,23 @@ export interface ShipperLoadStore {
   findLiveLoadsmartBid(tenantId: string, loadId: string): Promise<LiveLoadsmartBid | null>;
   /** The user's latest answer (Accept / Counter / Reject) on this load. */
   latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null>;
+  /** The memo version a sent LS_N_0069 message was for (its memo_id), or null. */
+  memoIdOfMessage(messageLogId: string): Promise<string | null>;
 }
 
 /** LoadMemoService satisfies this. */
 export interface MemoGateway {
-  getCurrent(tenantId: string, loadId: string): Promise<{ status: string; vehicleNumber: string }>;
+  getCurrent(
+    tenantId: string,
+    loadId: string,
+  ): Promise<{ id: string; status: string; vehicleNumber: string }>;
   accept(
     tenantId: string,
     actorId: string,
     loadId: string,
     input: AcceptMemoInput,
   ): Promise<unknown>;
+  reject(tenantId: string, actorId: string | null, loadId: string): Promise<unknown>;
 }
 
 /** LoadBidService satisfies this — the shipper's own bid actions, as in the app. */

@@ -12,6 +12,7 @@ import { LoadVerificationService } from '../verification/load-verification.servi
 import {
   AcceptMemoInput,
   LoadingContact,
+  MemoAwardRelease,
   MemoView,
   NameDriverInput,
   NameDriverOptions,
@@ -30,6 +31,7 @@ import { StorageService } from '../../storage/storage.service';
 import { LoadDocumentService } from '../documents/load-document.service';
 import { buildMemoPdfContent, renderMemoPdf } from './memo-pdf';
 import { FailedCheck, LoadPartyNotifier } from '../utils/load-party-notifier.interface';
+import type { LoadEventNotifier } from '../../notifications/notifications.interface';
 import type { DriverLicenceLookup } from '../core/tracking-source.hook';
 
 /** A sent memo past its hour is expired, whatever the row still says. */
@@ -83,6 +85,20 @@ export class LoadMemoService {
   /** Told after every memo version is sent (the shipper gets it on WhatsApp — modules/messaging). */
   setPartyNotifier(notifier: LoadPartyNotifier): void {
     this.notifyParties = notifier;
+  }
+
+  /** LS_N_0069 in app: every memo version is a card to the shipper account (modules/notifications). */
+  private onLoadEvent?: LoadEventNotifier;
+
+  setLoadEventNotifier(notifier: LoadEventNotifier): void {
+    this.onLoadEvent = notifier;
+  }
+
+  /** Takes the award off the load after a rejected memo (LoadBidService). */
+  private releaseAward?: MemoAwardRelease;
+
+  setAwardRelease(release: MemoAwardRelease): void {
+    this.releaseAward = release;
   }
 
   /** The truck (checked now if it never was) and driver checks the memo waits on. */
@@ -403,6 +419,14 @@ export class LoadMemoService {
       loadId: load.id,
       memoId: memo.id,
     });
+    await this.onLoadEvent?.({
+      kind: 'memo_sent',
+      tenantId: load.tenantId,
+      loadId: load.id,
+      memoId: memo.id,
+      version: memo.version,
+      expiresAt: memo.expiresAt,
+    });
     return this.toView(memo, sentAt);
   }
 
@@ -683,6 +707,64 @@ export class LoadMemoService {
    *  the load becomes a Loadsmart load. Loadsmart staff record an acceptance given on a call
    *  (`actorType` 'ls_team', Loadsmart loads only), recorded as accepted on a call. The accepted
    *  version's PDF goes into the load's documents register. */
+  /**
+   * LS_N_0069 Reject memo (app or WhatsApp): the open memo is rejected — first answer wins, as
+   * with accept. The broker or transporter whose truck was on it is told (MEMO-02) while the load
+   * still names them; then the award, truck and driver come off (a market load waits in Bids
+   * received for another pick, an indent opens to the market — user, 30 Nov 2026). `actorId` is
+   * null for a tap from a WhatsApp number with no user.
+   */
+  async reject(
+    tenantId: string,
+    actorId: string | null,
+    loadId: string,
+    actorType: 'shipper' | 'ls_team' = 'shipper',
+  ): Promise<MemoView> {
+    try {
+      const load = await this.assertMemoLoad(tenantId, loadId);
+      if (actorType === 'ls_team' && !isLoadsmartLoad(load)) {
+        throw new ConflictError('Only the shipper rejects the memo on this load');
+      }
+      const memo = await this.memoRepository.findLatest(tenantId, loadId);
+      if (!memo) throw new ConflictError('No load memo has been sent yet');
+      const now = this.now();
+      const status = effectiveMemoStatus(memo, now);
+      if (status === 'expired') {
+        await this.memoRepository.markExpired(memo);
+        throw new ConflictError('The load memo has expired — send a fresh one');
+      }
+      if (status !== 'sent') throw new ConflictError(`The load memo is already ${status}`);
+      if (!(await this.memoRepository.markRejected(memo))) {
+        throw new ConflictError('The load memo changed — reload and try again');
+      }
+      await this.loadActivityService.record(
+        tenantId,
+        loadId,
+        actorId,
+        'MEMO_REJECTED',
+        null,
+        memo.id,
+        {
+          reference: memo.reference,
+          vehicleNumber: memo.vehicleNumber,
+        },
+      );
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'LOAD_MEMO_REJECTED',
+        resourceType: 'load_memo',
+        newData: { id: memo.id, loadId, reference: memo.reference },
+      });
+      // MEMO-02 first: it is addressed from the award that is about to come off.
+      await this.notifyParties?.({ kind: 'memo_rejected', tenantId, loadId, memoId: memo.id });
+      await this.releaseAward?.(tenantId, actorId, loadId, actorType);
+      return this.toView({ ...memo, status: 'rejected' }, now);
+    } catch (error) {
+      rethrow(error, 'Failed to reject the load memo');
+    }
+  }
+
   async accept(
     tenantId: string,
     actorId: string,

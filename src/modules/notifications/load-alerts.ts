@@ -35,6 +35,7 @@ import {
   StageChangedContext,
   LoadsmartBidAcceptedContext,
   LoadPostedContext,
+  MemoToAcceptContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -52,6 +53,7 @@ import {
   MS_PER_DAY,
   MS_PER_HOUR,
   TRIP_COMPLETED_FALLBACK_MS,
+  MEMO_EXPIRING_ALERT_LEAD_MS,
   MS_PER_MINUTE,
   STAGE_CHANGED_CARD_LABELS,
   VEHICLE_HALT_SAME_SPOT_M,
@@ -114,6 +116,20 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             acceptedAt: event.at.toISOString(),
           });
           return;
+        case 'memo_sent': {
+          const context = {
+            loadId,
+            memoId: event.memoId,
+            version: event.version,
+            expiresAt: event.expiresAt.toISOString(),
+          };
+          await triggers.enqueue('load.memo_to_accept', tenantId, context);
+          // The P1 reminder 20 minutes before it expires; dropped then if it was answered.
+          const delayMs = event.expiresAt.getTime() - MEMO_EXPIRING_ALERT_LEAD_MS - Date.now();
+          if (delayMs > 0)
+            await triggers.enqueue('load.memo_expiring', tenantId, context, { delayMs });
+          return;
+        }
         case 'load_posted':
           await triggers.enqueue('load.load_posted', tenantId, {
             loadId,
@@ -378,6 +394,28 @@ export function createLoadAlertResolvers(
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
       if (!snapshot) return null;
       return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0069 (in app, and its reminder) — the memo's truck, driver and price; null once this
+     *  version is no longer open (accepted, rejected, withdrawn, superseded or expired). */
+    memoToAccept: async (
+      tenantId: string,
+      context: MemoToAcceptContext,
+    ): Promise<MemoToAcceptContext | null> => {
+      const [snapshot, memo] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findMemo(tenantId, context.memoId),
+      ]);
+      if (!snapshot || !memo || memo.status !== 'sent' || memo.expiresAt <= new Date()) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: memo.vehicleNumber,
+        driverName: memo.driverName,
+        driverPhone: memo.driverMobile,
+        dlNo: memo.driverLicenceNumber,
+        price: memo.freightValue ? formatRupees(Number(memo.freightValue)) : null,
+      };
     },
 
     /** LS_N_0066 — the lane and reporting time; null once the load is gone or cancelled, and for

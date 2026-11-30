@@ -4,9 +4,11 @@ import { UserEntity } from '../../auth/entities/user.entity';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
+import { MessageLogEntity } from '../entities/message-log.entity';
 import {
   LANE_LABEL_MAX_LENGTH,
   LIVE_BID_STATUS,
+  MEMO_ID_VARIABLE,
   MEMO_WAITING_LOAD_STATUS,
   OFFER_ANSWER_RESOLUTIONS,
   WHATSAPP_ANSWERABLE_LOAD_STATUSES,
@@ -80,10 +82,17 @@ export class ShipperReplyActions implements ReplyActions {
   ): Promise<ActionOutcome> {
     const load = await this.loadFor(context);
     if (!load) return closed(context.loadRef);
-    const bid = await this.store.findLiveLoadsmartBid(load.tenantId, load.loadId);
+    // A tap on an LS_N_0069 message is about the memo, even if Loadsmart's bid is live again
+    // (a rejected memo puts it back).
+    const tappedMemo = context.messageLogId
+      ? await this.store.memoIdOfMessage(context.messageLogId)
+      : null;
+    const bid = tappedMemo
+      ? null
+      : await this.store.findLiveLoadsmartBid(load.tenantId, load.loadId);
     return bid
       ? this.answerBid(load, bid, context.recipientRefId, action)
-      : this.answerMemo(load, context.recipientRefId, action);
+      : this.answerMemo(load, context.recipientRefId, action, context.messageLogId);
   }
 
   /** A typed price: the shipper's counter to Loadsmart's live bid. */
@@ -163,32 +172,74 @@ export class ShipperReplyActions implements ReplyActions {
 
   // ------------------------------------------------------------------ the load memo
 
+  /** Accept memo / Reject memo on LS_N_0069. A tap on an older version is answered "A newer memo
+   *  has been sent"; one on a memo already answered says so. First answer wins (the memo
+   *  service's compare-and-set), across WhatsApp and the app. */
   private async answerMemo(
     load: ShipperLoad,
     userId: string,
     action: OfferAction,
+    messageLogId: string | null,
   ): Promise<ActionOutcome> {
-    if (action !== 'accept') {
+    if (action !== 'accept' && action !== 'reject') {
       return { resolution: 'needs_review', note: `"${action}" on a load memo` };
     }
-    const status = await this.memoStatus(load);
-    if (status === 'expired') {
+    const memo = await this.currentMemo(load);
+    if (!memo) return closed(load.loadCode);
+    const tappedMemoId = messageLogId ? await this.store.memoIdOfMessage(messageLogId) : null;
+    if (tappedMemoId && tappedMemoId !== memo.id) {
+      return {
+        resolution: 'late',
+        note: `tap on memo ${tappedMemoId}; the current one is ${memo.id}`,
+        confirmationText: REPLY_TEXTS.memoSuperseded(load.loadCode),
+      };
+    }
+    if (memo.status === 'expired') {
       return {
         resolution: 'late',
         note: 'load memo expired',
         confirmationText: REPLY_TEXTS.memoExpired(load.loadCode),
       };
     }
-    if (status === null) return closed(load.loadCode);
+    if (memo.status === 'accepted' || memo.status === 'rejected') {
+      return {
+        resolution: 'late',
+        note: `load memo already ${memo.status}`,
+        confirmationText: REPLY_TEXTS.memoAlreadyAnswered(load.loadCode, memo.status),
+      };
+    }
+    if (memo.status !== 'sent') return closed(load.loadCode);
+    if (action === 'reject') {
+      return this.attempt(load, async () => {
+        await this.memos.reject(load.tenantId, userId, load.loadId);
+        return {
+          resolution: 'rejected',
+          note: 'load memo rejected on WhatsApp',
+          confirmationText: REPLY_TEXTS.memoRejected(load.loadCode),
+        };
+      });
+    }
     return this.attempt(load, async () => {
       await this.memos.accept(load.tenantId, userId, load.loadId, {});
-      const memo = await this.memos.getCurrent(load.tenantId, load.loadId);
+      const accepted = await this.memos.getCurrent(load.tenantId, load.loadId);
       return {
         resolution: 'accepted',
         note: 'load memo accepted on WhatsApp',
-        confirmationText: REPLY_TEXTS.memoAccepted(load.loadCode, memo.vehicleNumber),
+        confirmationText: REPLY_TEXTS.memoAccepted(load.loadCode, accepted.vehicleNumber),
       };
     });
+  }
+
+  /** The latest memo, or null when there is none. */
+  private async currentMemo(
+    load: ShipperLoad,
+  ): Promise<{ id: string; status: string; vehicleNumber: string } | null> {
+    try {
+      return await this.memos.getCurrent(load.tenantId, load.loadId);
+    } catch (error) {
+      if (error instanceof AppError) return null;
+      throw error;
+    }
   }
 
   /** The latest memo's status ('sent', 'expired', 'accepted'…), or null when there is none. */
@@ -290,7 +341,6 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
     const loads = await this.dataSource.getRepository(LoadEntity).find({
       where: {
         tenantId: user.tenantId,
-        createdBy: user.id,
         status: MEMO_WAITING_LOAD_STATUS,
         memoAcceptedAt: IsNull(),
       },
@@ -331,9 +381,9 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
     loadRef: string,
   ): Promise<ShipperLoad | null> {
     if (!user.tenantId) return null;
+    // Any load on the user's shipper account: the memo goes to every user on it.
     const load = await this.dataSource.getRepository(LoadEntity).findOneBy({
       tenantId: user.tenantId,
-      createdBy: user.id,
       ...(loadId ? { id: loadId } : { code: loadRef }),
     });
     return load ? toShipperLoad(load) : null;
@@ -347,6 +397,14 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
       order: { createdAt: 'DESC' },
     });
     return bid ? { id: bid.id, rate: bid.rate } : null;
+  }
+
+  async memoIdOfMessage(messageLogId: string): Promise<string | null> {
+    const log = await this.dataSource
+      .getRepository(MessageLogEntity)
+      .findOne({ where: { id: messageLogId }, select: { id: true, variables: true } });
+    const memoId = (log?.variables as Record<string, unknown> | null)?.[MEMO_ID_VARIABLE];
+    return typeof memoId === 'string' ? memoId : null;
   }
 
   async latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null> {

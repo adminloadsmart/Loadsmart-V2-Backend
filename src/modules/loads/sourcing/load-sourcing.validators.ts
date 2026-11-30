@@ -182,4 +182,5 @@ export const loadSourcingValidators = {
       })
       .strict(),
   }),
+  rejectMemo: z.object({ params, body: z.object({}).strict().optional() }),
 };

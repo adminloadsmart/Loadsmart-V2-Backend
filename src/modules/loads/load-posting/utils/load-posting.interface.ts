@@ -100,6 +100,8 @@ export interface PostLoadInput {
   advancePercentage?: number;
   balancePaidBy?: BalancePaidBy;
   note?: string;
+  /** Over-dimensional cargo; unset is no. */
+  odc?: boolean;
   /** Optional load title; blank is stored as none. */
   title?: string;
 }

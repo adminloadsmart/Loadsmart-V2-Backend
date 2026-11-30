@@ -104,6 +104,8 @@ export const SEND_ERROR_CODES = [
   'window_closed',
   'recipient_not_allowed',
   'invalid_parameter',
+  // The template isn't approved (yet), paused or disabled — a v2 then goes out as its v1.
+  'template_unavailable',
   'network',
   'unknown',
 ] as const;
