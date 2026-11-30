@@ -1,10 +1,14 @@
 /**
  * Human-readable display codes — `REQ-nnnn` (requisition) and `LOAD-nnnn` (load, one per truck)
  * — layered on top of the UUID primary keys everything else in this module still uses for FKs/
- * lookups. Both are independent, tenant-wide sequential counters (CodeSequenceRepository.next,
- * scoped per tenant) — a load's code carries no relationship to its parent requisition's code,
- * by design.
+ * lookups. Requisition codes are a per-tenant counter; load codes are one platform-wide counter
+ * (scope LOAD_CODE_SEQUENCE_SCOPE) so no two companies are ever handed the same LOAD-nnnn — they
+ * travel to brokers on WhatsApp and show up side by side in the ops and super-admin views. A
+ * load's code carries no relationship to its parent requisition's code, by design.
  */
+
+/** `scopeId` of the single, platform-wide `entity: 'load'` counter in loads.code_sequences. */
+export const LOAD_CODE_SEQUENCE_SCOPE = '00000000-0000-0000-0000-000000000000';
 
 const REQUISITION_CODE_OFFSET = 1000;
 const LOAD_CODE_OFFSET = 1000;

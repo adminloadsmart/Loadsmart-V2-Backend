@@ -16,7 +16,7 @@ import { LoadActivityService } from '../activity/load-activity.service';
 import { RequisitionEntity } from '../entities/requisition.entity';
 import { LoadEntity } from '../entities/load.entity';
 import { computeFitVerdict, FitResult } from '../utils/fit-engine';
-import { formatLoadCode } from '../utils/code.util';
+import { formatLoadCode, LOAD_CODE_SEQUENCE_SCOPE } from '../utils/code.util';
 import {
   AvailableVehicleRow,
   CapacitySummary,
@@ -153,14 +153,14 @@ export class DispatchPlanningService {
 
         const allRows = built.flatMap((line) => line.rows);
 
-        // LOAD-nnnn — an independent, tenant-wide sequence, unrelated to the parent
+        // LOAD-nnnn — one platform-wide sequence (unique across tenants), unrelated to the parent
         // requisition's own code or to which dispatch round created it. Sequential, not
         // Promise.all: each call takes a row lock on the same counter row, so awaiting one at a
         // time is both correct and no slower than they'd serialize to anyway.
         for (const row of allRows) {
           const loadSequenceValue = await this.codeSequenceRepository.next(
             'load',
-            tenantId,
+            LOAD_CODE_SEQUENCE_SCOPE,
             manager,
           );
           row.code = formatLoadCode(loadSequenceValue);

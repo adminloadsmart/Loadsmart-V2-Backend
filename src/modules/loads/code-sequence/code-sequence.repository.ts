@@ -1,52 +1,35 @@
-import { DataSource, EntityManager, Repository } from 'typeorm';
-import { CodeSequenceEntity } from '../entities/code-sequence.entity';
+import { EntityManager } from 'typeorm';
 import { CodeSequenceEntityKind } from '../utils/loads.types';
 
 export class CodeSequenceRepository {
-  private readonly sequences: Repository<CodeSequenceEntity>;
-
-  constructor(dataSource: DataSource) {
-    this.sequences = dataSource.getRepository(CodeSequenceEntity);
-  }
+  // Kept for the existing construction sites; `next` works off the caller's transaction only.
+  constructor(_dataSource?: unknown) {}
 
   /**
-   * Atomically returns the next integer for (entityKind, scopeId), row-locked inside the
-   * caller's transaction so two concurrent creates against the same scope can never see the
-   * same value. `scopeId` is always the tenant here — both requisition codes (REQ-nnnn) and
-   * load codes (LOAD-nnnn) are independent, tenant-wide sequences.
+   * Atomically returns the next integer for (entityKind, scopeId). Most counters are scoped per
+   * tenant; load codes use the single platform-wide LOAD_CODE_SEQUENCE_SCOPE (code.util.ts).
    *
-   * Must be called with the transactional `manager` from `dataSource.transaction(...)` — the
-   * row lock only holds for the lifetime of that transaction. The very first call for a given
-   * scope has no row to lock yet; two concurrent "first calls" racing to insert one is resolved
-   * by Postgres itself (the second insert blocks on the unique constraint until the first
-   * commits, then fails and falls back to the now-existing, lockable row) rather than by any
-   * check-then-insert logic here.
+   * One upsert does it all: the first call for a scope inserts the row with 1, every later call
+   * bumps it. Postgres row-locks the counter until the caller's transaction ends, so two
+   * concurrent creates can never be handed the same value, and a rolled-back create gives its
+   * number back. (The old find → insert → catch fallback failed on a first-call race: the losing
+   * INSERT aborted the whole transaction before the fallback could re-read the row.)
+   *
+   * Must be called with the transactional `manager` from `dataSource.transaction(...)`.
    */
   async next(
     entityKind: CodeSequenceEntityKind,
     scopeId: string,
     manager: EntityManager,
   ): Promise<number> {
-    const repo = manager.getRepository(CodeSequenceEntity);
-
-    let row = await repo.findOne({
-      where: { entity: entityKind, scopeId },
-      lock: { mode: 'pessimistic_write' },
-    });
-
-    if (!row) {
-      try {
-        row = await repo.save(repo.create({ entity: entityKind, scopeId, value: 0 }));
-      } catch {
-        row = await repo.findOneOrFail({
-          where: { entity: entityKind, scopeId },
-          lock: { mode: 'pessimistic_write' },
-        });
-      }
-    }
-
-    row.value += 1;
-    await repo.save(row);
-    return row.value;
+    const rows: { value: number }[] = await manager.query(
+      `INSERT INTO "loads"."code_sequences" ("entity", "scope_id", "value")
+       VALUES ($1, $2, 1)
+       ON CONFLICT ("entity", "scope_id")
+       DO UPDATE SET "value" = "code_sequences"."value" + 1, "updated_at" = now()
+       RETURNING "value"`,
+      [entityKind, scopeId],
+    );
+    return Number(rows[0].value);
   }
 }

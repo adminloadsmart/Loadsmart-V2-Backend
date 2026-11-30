@@ -21,7 +21,7 @@ import { CodeSequenceRepository } from '../code-sequence/code-sequence.repositor
 import { LoadRepository, CreateLoadData } from '../core/load.repository';
 import { LoadActivityService } from '../activity/load-activity.service';
 import { LoadEntity } from '../entities/load.entity';
-import { formatLoadCode } from '../utils/code.util';
+import { formatLoadCode, LOAD_CODE_SEQUENCE_SCOPE } from '../utils/code.util';
 import { driverAssignmentMessage, FleetOwnerLookup } from '../utils/driver-assignment-message';
 import { LoadStageHook } from '../utils/load.interface';
 import { assertOwnFleetAllowed, OwnsFleetLookup } from '../utils/own-fleet-guard';
@@ -289,7 +289,9 @@ export class LoadPostingService {
         const loadCodes: string[] = [];
         for (let i = 0; i < input.truckCount; i += 1) {
           loadCodes.push(
-            formatLoadCode(await this.codeSequenceRepository.next('load', tenantId, manager)),
+            formatLoadCode(
+              await this.codeSequenceRepository.next('load', LOAD_CODE_SEQUENCE_SCOPE, manager),
+            ),
           );
         }
 
