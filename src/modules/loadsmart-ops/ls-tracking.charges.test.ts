@@ -6,7 +6,7 @@ const TENANT = '00000000-0000-4000-8000-0000000000aa';
 
 type Charge = Record<string, unknown>;
 
-function setup(options: { preapproved?: boolean; charge?: Charge } = {}) {
+function setup(options: { preapproved?: boolean; charge?: Charge; carrierAdvance?: Charge } = {}) {
   const sourcing = {
     id: 's-1',
     tenantId: TENANT,
@@ -23,6 +23,7 @@ function setup(options: { preapproved?: boolean; charge?: Charge } = {}) {
   const saved: Charge[] = [];
   const repository = {
     findSourcingByLoad: vi.fn().mockResolvedValue(sourcing),
+    findPartnerPayment: vi.fn().mockResolvedValue(options.carrierAdvance ?? null),
     terms: {
       findOneBy: vi.fn().mockResolvedValue({
         preapprovedCharges: options.preapproved ? [{ head: 'loading', maxAmount: null }] : [],
@@ -35,6 +36,7 @@ function setup(options: { preapproved?: boolean; charge?: Charge } = {}) {
         return { id: 'c-1', loadId: LOAD_ID, ...row };
       }),
       findOneBy: vi.fn().mockResolvedValue(options.charge ?? null),
+      find: vi.fn().mockResolvedValue([{ id: 'c-0' }]),
       update: vi.fn().mockResolvedValue({ affected: 1 }),
     },
   };
@@ -99,6 +101,43 @@ describe('Loadsmart charges: shipper first, then Super Admin', () => {
       ['tracking-1'],
       expect.objectContaining({ type: 'charge.approved' }),
     );
+  });
+
+  const loadingCharge = {
+    id: 'c-1',
+    status: 'pending_admin',
+    chargeType: 'loading',
+    amount: '500',
+    raisedBy: 'tracking-1',
+  };
+
+  it('adds an approved loading charge to a carrier advance still waiting for Super Admin', async () => {
+    const { service } = setup({
+      charge: loadingCharge,
+      carrierAdvance: { id: 'pp-1', status: 'raised' },
+    });
+    const raise = vi.spyOn(service, 'raisePartnerAdvance').mockResolvedValue({} as never);
+    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
+    expect(raise).toHaveBeenCalledWith('admin-1', LOAD_ID, { chargeIds: ['c-0', 'c-1'] });
+  });
+
+  it('leaves an approved or paid carrier advance alone — the charge goes with the balance', async () => {
+    for (const status of ['approved', 'paid']) {
+      const { service } = setup({ charge: loadingCharge, carrierAdvance: { id: 'pp-1', status } });
+      const raise = vi.spyOn(service, 'raisePartnerAdvance');
+      await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
+      expect(raise).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not touch the advance for an unloading-side charge', async () => {
+    const { service } = setup({
+      charge: { ...loadingCharge, chargeType: 'unloading' },
+      carrierAdvance: { id: 'pp-1', status: 'raised' },
+    });
+    const raise = vi.spyOn(service, 'raisePartnerAdvance');
+    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
+    expect(raise).not.toHaveBeenCalled();
   });
 
   it('refuses a charge the shipper has not approved, and a rejection with no reason', async () => {

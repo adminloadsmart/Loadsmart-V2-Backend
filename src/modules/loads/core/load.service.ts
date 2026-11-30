@@ -96,6 +96,7 @@ import {
   buildIncident,
   AmountDue,
 } from '../utils/trip-view';
+import { shipperAdvanceCharges } from '../money/charge-paid-with';
 import { DEFAULT_LOCALE, Locale } from '../../../shared/i18n/locales';
 import { DriverTripNotifier } from '../utils/load-alert.interface';
 import {
@@ -2037,6 +2038,14 @@ export class LoadService {
         signLicenceKey(licenceKeys.dlBackKey),
       ]);
 
+      // A Loadsmart advance carries its approved loading-side charges in full.
+      const advanceCharges =
+        load.route === 'loadsmart'
+          ? shipperAdvanceCharges(
+              await this.repository.listApprovedCharges(tenantId, load.id),
+              load,
+            )
+          : 0;
       return {
         load: {
           ...loadWithUrls,
@@ -2067,7 +2076,7 @@ export class LoadService {
         payments,
         ewayBillExpiry: this.getEwayBillExpiry(load),
         stepper: buildStepper(load, locale, incident),
-        nextAction: buildNextAction(load, locale),
+        nextAction: buildNextAction(load, locale, advanceCharges),
         incident,
       };
     } catch (error) {

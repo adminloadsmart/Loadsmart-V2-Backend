@@ -49,14 +49,15 @@ export const RECEIVABLE_LOAD_STATUSES: readonly LoadStatus[] = [
 ];
 
 /** "Advance calculation: X% of freight + shipper-approved loading charges" — the percent of the
- *  freight plus the approved loading-side charges (those are paid with the advance). */
+ *  freight, plus the approved loading-side charges in full (they are paid with the advance, as on
+ *  the carrier side — loadsmart-rules.ts partnerAdvanceWithCharges). */
 export function expectedAdvance(
   percent: number,
   freight: number,
   approvedLoadingCharges: number,
 ): number {
   if (percent <= 0) return 0;
-  return round2(((freight + approvedLoadingCharges) * percent) / 100);
+  return round2((freight * percent) / 100 + approvedLoadingCharges);
 }
 
 export interface ReceivableStatusInput {

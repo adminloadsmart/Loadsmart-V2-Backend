@@ -23,7 +23,6 @@ import { LoadsmartRepository } from './loadsmart.repository';
 import {
   INVOICE_SETTLED_STATUSES,
   InvoiceSendChannel,
-  LOADING_SIDE_HEADS,
   LOADSMART_SEQUENCE_SCOPE,
   PaymentModeIn,
   ReceiptChannel,
@@ -41,6 +40,7 @@ import {
   reconcile,
 } from './billing-rules';
 import { tripAmount } from './loadsmart-rules';
+import { shipperAdvanceCharges, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { attachPaymentProof } from './ls-payment-proof';
 import {
   GstTreatment,
@@ -648,7 +648,7 @@ export class LsReceivablesService extends LsServiceBase {
         head: charge.chargeType,
         amount: Number(charge.amount),
         status: charge.status,
-        paidWith: LOADING_SIDE_HEADS.includes(charge.chargeType) ? 'advance' : 'balance',
+        paidWith: shipperPaidWith(charge, load),
         includedInInvoice: charge.status === 'approved',
       })),
       receipts: [
@@ -897,11 +897,8 @@ export class LsReceivablesService extends LsServiceBase {
       const approvedCharges = round2(
         loadCharges.reduce((sum, charge) => sum + Number(charge.amount), 0),
       );
-      const approvedLoadingCharges = round2(
-        loadCharges
-          .filter((charge) => LOADING_SIDE_HEADS.includes(charge.chargeType))
-          .reduce((sum, charge) => sum + Number(charge.amount), 0),
-      );
+      // Only the loading-side charges approved while the advance was still open travel with it.
+      const approvedLoadingCharges = shipperAdvanceCharges(loadCharges, load);
       const freight = load.freightValue
         ? tripAmount(
             Number(load.freightValue),

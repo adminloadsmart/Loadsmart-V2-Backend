@@ -15,6 +15,7 @@ import {
 } from 'typeorm';
 import { LoadStageHistoryEntity } from '../entities/load-stage-history.entity';
 import { LoadEntity } from '../entities/load.entity';
+import { LoadChargeEntity } from '../money/load-charge.entity';
 import { LoadCargoItemEntity } from '../entities/load-cargo-item.entity';
 import { LoadingPointEntity } from '../../masters/loading-point/entities/loading-point.entity';
 import { DriverDocumentEntity } from '../../driver/entities/driver-document.entity';
@@ -330,6 +331,13 @@ export class LoadRepository {
   ): Promise<LoadEntity[]> {
     const repo = manager?.getRepository(LoadEntity) ?? this.loads;
     return repo.find({ where: { tenantId, requisitionId, vehicleId: In(vehicleIds) } });
+  }
+
+  /** The load's approved charges — what its Loadsmart advance carries (money/charge-paid-with.ts). */
+  listApprovedCharges(tenantId: string, loadId: string): Promise<LoadChargeEntity[]> {
+    return this.loads.manager
+      .getRepository(LoadChargeEntity)
+      .findBy({ tenantId, loadId, status: 'approved' });
   }
 
   /** C-02 — the vehicle is on a live trip elsewhere in the tenant (any requisition). */

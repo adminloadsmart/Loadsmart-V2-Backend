@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { expectedAdvance, receivableStatus, type ReceivableStatusInput } from './receivables-rules';
 
 describe('expected shipper advance', () => {
-  it('is the percent of freight plus approved loading charges', () => {
-    // The design's LD-260409: 50% of (₹92,000 + ₹1,600).
-    expect(expectedAdvance(50, 92_000, 1_600)).toBe(46_800);
+  it('is the percent of freight plus the approved loading charges in full', () => {
+    // LD-260409: 50% of ₹92,000 + the ₹1,600 loading charge.
+    expect(expectedAdvance(50, 92_000, 1_600)).toBe(47_600);
+    expect(expectedAdvance(80, 10_000, 500)).toBe(8_500);
   });
 
   it('is nothing when no advance is agreed', () => {

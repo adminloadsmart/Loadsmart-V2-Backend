@@ -13,7 +13,8 @@ import { LoadChargeEntity } from '../loads/money/load-charge.entity';
 import { assertConfirmedUpload } from '../loads/documents/upload-check';
 import { LoadClaimEntity } from './entities/load-claim.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
-import { ChargeType, LOADING_SIDE_HEADS } from './loadsmart.types';
+import { ChargeType } from './loadsmart.types';
+import { shipperPaidWith } from '../loads/money/charge-paid-with';
 import { LsServiceBase } from './ls-base';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { chargeNeedsAdmin } from './ls-tracking.service';
@@ -152,10 +153,11 @@ export class LsShipperService extends LsServiceBase {
     return load;
   }
 
-  /** The load's charges, each with what it is paid with (loading-side charges with the advance,
-   *  the rest with the balance) and a link to its proof. */
+  /** The load's charges, each with what it is paid with (loading-side charges with the advance
+   *  while it is still open, the rest with the balance — charge-paid-with.ts) and a link to its
+   *  proof. */
   async listCharges(tenantId: string, loadId: string, role = 'org_admin') {
-    await this.assertLoad(tenantId, loadId);
+    const load = await this.assertLoad(tenantId, loadId);
     const charges = await this.repository.listCharges(tenantId, loadId);
     const urlOf = (key: string | null) =>
       key
@@ -167,9 +169,7 @@ export class LsShipperService extends LsServiceBase {
     return Promise.all(
       charges.map(async (charge) => ({
         ...charge,
-        paidWith: LOADING_SIDE_HEADS.includes(charge.chargeType)
-          ? ('advance' as const)
-          : ('balance' as const),
+        paidWith: shipperPaidWith(charge, load),
         proofUrl: await urlOf(charge.proofFileKey),
         queryAttachmentUrl: await urlOf(charge.queryFileKey),
         replyAttachmentUrl: await urlOf(charge.replyFileKey),

@@ -23,6 +23,7 @@ import {
 } from './console-rules';
 import { AGEING_BUCKETS, AgeingBucket, ageingBucket } from './billing-rules';
 import { tripAmount } from './loadsmart-rules';
+import { carrierPaidWith, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { LoadsmartRepository } from './loadsmart.repository';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -271,6 +272,9 @@ export class LsConsoleService {
         status: charge.status,
         raisedByParty: charge.raisedByParty,
         withAdvance: charge.partnerPaymentId !== null,
+        // What each side pays it with — one rule for every screen (charge-paid-with.ts).
+        paidWith: shipperPaidWith(charge, load),
+        carrierPaidWith: carrierPaidWith(charge, advance),
         note: charge.note,
         createdAt: charge.createdAt,
         proof: charge.proofFileKey
