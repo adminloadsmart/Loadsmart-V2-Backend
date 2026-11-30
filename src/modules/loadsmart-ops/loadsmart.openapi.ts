@@ -497,7 +497,7 @@ const ROWS: Row[] = [
     permissions: [LS_APPROVAL],
     schema: v.shipperAccountTerms,
     description:
-      "Edit a shipper's operations terms: advance, who pays the balance, credit days, POD type, physical LR, preapproved charges and billing rules. Margin and the trucker advance are kept.",
+      "Edit a shipper's operations terms: advance, who pays the balance, credit days, POD type, physical LR, preapproved charges, billing rules and GST treatment (reverse_charge / forward_charge, null: Settings' default — prefilled on the shipper's invoices). Margin and the trucker advance are kept.",
   },
   {
     method: 'get',
@@ -733,7 +733,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.load,
     description:
-      "One load's receivables page: the freight invoice (freight, approved loading charges, GST treatment, invoice total, advance received and remaining, balance remaining and due date, what still blocks Generate invoice), the shipper's agreement (advance payer, %, where the % comes from — terms, the load, or Settings — expected advance, credit days, balance trigger image/original, balance payer), the charges, the receipt history (advances and balance receipts with their payment advice), payments the shipper reported, and delivery / POD (image, review, the original at Loadsmart and on to the payer).",
+      "One load's receivables page: the freight invoice (freight, approved loading charges, GST treatment prefilled (the invoice's, else the shipper's terms, else Settings — with gstTreatmentSource), `gst` (CGST + SGST or IGST rows and the place of supply), invoice total, advance received and remaining, balance remaining and due date, what still blocks Generate invoice), the shipper's agreement (advance payer, %, where the % comes from — terms, the load, or Settings — expected advance, credit days, balance trigger image/original, balance payer), the charges, the receipt history (advances and balance receipts with their payment advice), payments the shipper reported, and delivery / POD (image, review, the original at Loadsmart and on to the payer).",
   },
   {
     method: 'post',
@@ -760,7 +760,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.invoicePreview,
     description:
-      "The invoice as it would be issued now — freight, approved charges with billing instructions applied, GST (reverse charge; CGST + SGST inside Loadsmart's state, IGST outside), advance received, balance due — and what still stops it.",
+      "The invoice as it would be issued now — freight, approved charges with billing instructions applied, GST (CGST + SGST inside Loadsmart's state, IGST outside, as ready-to-show `gst.rows` with the place of supply), the GST treatment (query gstTreatment, else the shipper's terms, else Settings — `gstTreatmentSource` says which), advance received, balance due — and what still stops it.",
   },
   {
     method: 'post',
@@ -769,7 +769,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.issueInvoice,
     description:
-      "gstTreatment (reverse_charge / forward_charge) overrides Settings for this invoice; the balance payer is taken from the shipper's terms. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting, and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
+      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting, and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
   },
   {
     method: 'patch',

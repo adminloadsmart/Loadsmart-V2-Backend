@@ -138,6 +138,8 @@ export const loadsmartValidators = {
         // load's own advance %, else Settings' default.
         shipperAdvancePercent: percent.nullable().optional(),
         balancePayer: z.enum(BALANCE_PAYERS).optional(),
+        // How this shipper's invoices carry GST; null: Settings' default.
+        gstTreatment: z.enum(GST_TREATMENTS).nullable().optional(),
       })
       .strict(),
   }),
@@ -528,6 +530,7 @@ export const loadsmartValidators = {
           )
           .max(20),
         billingNote: z.string().trim().max(1000).nullable(),
+        gstTreatment: z.enum(GST_TREATMENTS).nullable().optional(),
       })
       .strict(),
   }),

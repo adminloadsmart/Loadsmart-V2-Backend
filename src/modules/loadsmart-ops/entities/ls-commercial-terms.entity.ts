@@ -1,7 +1,7 @@
 import { Column, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 import type { BillingInstruction } from '../billing-rules';
 import { POD_TYPES, PodType } from '../loadsmart.types';
-import { BALANCE_PAYERS, BalancePayer } from '../receivables-rules';
+import { BALANCE_PAYERS, BalancePayer, GST_TREATMENTS, GstTreatment } from '../receivables-rules';
 
 export interface PreapprovedCharge {
   head: string;
@@ -52,6 +52,17 @@ export class LsCommercialTermsEntity {
     default: 'shipper',
   })
   balancePayer!: BalancePayer;
+
+  /** How Loadsmart's invoices to this shipper carry GST — reverse charge (the shipper pays it)
+   *  or forward charge (Loadsmart charges it). Null: Settings' default. */
+  @Column({
+    name: 'gst_treatment',
+    type: 'enum',
+    enum: [...GST_TREATMENTS],
+    enumName: 'ls_gst_treatment_enum',
+    nullable: true,
+  })
+  gstTreatment!: GstTreatment | null;
 
   /** Bill on the POD image, or wait for the physical original. */
   @Column({ name: 'pod_type', type: 'enum', enum: [...POD_TYPES], default: 'image' })

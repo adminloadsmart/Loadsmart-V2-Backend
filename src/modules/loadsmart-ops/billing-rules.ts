@@ -1,3 +1,4 @@
+import { GST_STATE_CODES } from '../../shared/constants/gst-state-codes';
 import { ClaimRecoveryMode, InvoiceStatus, ShortfallReason } from './loadsmart.types';
 
 /** Pure money rules for Phase 8 (delivery and money) — no DB/IO; unit-tested in billing.test.ts. */
@@ -25,6 +26,8 @@ export interface GstSplit {
   reverseCharge: boolean;
   /** Two-digit state code of the shipper's GSTIN — the place of supply. */
   placeOfSupply: string;
+  /** The state's name, e.g. "Maharashtra" (null for an unknown code). Older invoices lack it. */
+  placeOfSupplyName?: string | null;
   interState: boolean;
   cgst: number;
   sgst: number;
@@ -82,6 +85,7 @@ export function buildInvoiceDraft(input: InvoiceDraftInput): InvoiceDraft {
   const split: GstSplit = {
     reverseCharge: input.reverseCharge,
     placeOfSupply: input.shipperStateCode,
+    placeOfSupplyName: GST_STATE_CODES[input.shipperStateCode] ?? null,
     interState,
     cgst: interState ? 0 : half,
     sgst: interState ? 0 : round2(gst - half),
@@ -99,6 +103,28 @@ export function buildInvoiceDraft(input: InvoiceDraftInput): InvoiceDraft {
     advanceReceived: round2(input.advanceReceived),
     balanceDue: round2(total - input.advanceReceived),
   };
+}
+
+/** The invoice's tax rows: CGST + SGST (half the rate each) inside Loadsmart's state, IGST
+ *  outside it — never one lumped "GST" line. */
+export function gstRows(
+  split: GstSplit,
+  gstPercent: number,
+): { label: string; percent: number; amount: number }[] {
+  if (split.interState) {
+    return [{ label: `IGST ${gstPercent}%`, percent: gstPercent, amount: split.igst }];
+  }
+  const half = gstPercent / 2;
+  return [
+    { label: `CGST ${half}%`, percent: half, amount: split.cgst },
+    { label: `SGST ${half}%`, percent: half, amount: split.sgst },
+  ];
+}
+
+/** "27 – Maharashtra", or the bare code when the state is unknown. */
+export function placeOfSupplyLabel(split: GstSplit): string {
+  const name = split.placeOfSupplyName ?? GST_STATE_CODES[split.placeOfSupply] ?? null;
+  return name ? `${split.placeOfSupply} – ${name}` : split.placeOfSupply;
 }
 
 /** "Receipt date sets the due date (receipt + credit days)". Dates are IST calendar dates. */

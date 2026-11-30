@@ -380,6 +380,8 @@ export class LsShipperDirectoryService {
           preapprovedCharges: terms?.preapprovedCharges ?? [],
           billingInstructions: terms?.billingInstructions ?? [],
           billingNote: terms?.billingNote ?? null,
+          // Prefilled on this shipper's invoices; null: Settings' default.
+          gstTreatment: terms?.gstTreatment ?? null,
           updatedAt: terms?.updatedAt ?? null,
           updatedBy: termsEditor?.fullName ?? null,
           updatedByRole: termsEditor?.role?.name ?? null,

@@ -213,6 +213,11 @@ export class LsSourcingService extends LsServiceBase {
       shipperAdvanceDays: terms?.shipperAdvanceDays ?? null,
       physicalLr: terms?.physicalLr ?? false,
       physicalLrNote: terms?.physicalLrNote ?? null,
+      // Null: Settings' default (defaultGstTreatment).
+      gstTreatment: terms?.gstTreatment ?? null,
+      defaultGstTreatment: values.gstReverseCharge
+        ? ('reverse_charge' as const)
+        : ('forward_charge' as const),
       isDefault: !terms,
     };
   }
@@ -259,6 +264,7 @@ export class LsSourcingService extends LsServiceBase {
           : {}),
         ...(input.physicalLr !== undefined ? { physicalLr: input.physicalLr } : {}),
         ...(input.physicalLrNote !== undefined ? { physicalLrNote: input.physicalLrNote } : {}),
+        ...(input.gstTreatment !== undefined ? { gstTreatment: input.gstTreatment } : {}),
         updatedBy: actorId,
       });
       await this.auditService.log({

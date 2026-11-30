@@ -22,6 +22,24 @@ export type PayerPodStatus = (typeof PAYER_POD_STATUSES)[number];
 export const GST_TREATMENTS = ['reverse_charge', 'forward_charge'] as const;
 export type GstTreatment = (typeof GST_TREATMENTS)[number];
 
+/** Where an invoice's GST treatment came from: picked on the invoice, the shipper's terms, or
+ *  Settings' default. */
+export type GstTreatmentSource = 'invoice' | 'shipper' | 'settings';
+
+/** The invoice's own choice, else the shipper master's, else Settings' default. */
+export function resolveGstTreatment(
+  requested: GstTreatment | null | undefined,
+  shipper: GstTreatment | null | undefined,
+  settingsReverseCharge: boolean,
+): { treatment: GstTreatment; source: GstTreatmentSource } {
+  if (requested) return { treatment: requested, source: 'invoice' };
+  if (shipper) return { treatment: shipper, source: 'shipper' };
+  return {
+    treatment: settingsReverseCharge ? 'reverse_charge' : 'forward_charge',
+    source: 'settings',
+  };
+}
+
 /** The board's status chips, in the order a load moves through them. */
 export const RECEIVABLE_STATUSES = [
   'advance_due',
