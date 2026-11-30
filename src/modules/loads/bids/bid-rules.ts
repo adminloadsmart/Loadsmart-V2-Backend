@@ -16,6 +16,20 @@ export function bidWindowClosesAt(sentAt: Date, extraMinutes = 0): Date {
   return new Date(sentAt.getTime() + BID_WINDOW_MS + extraMinutes * 60 * 1000);
 }
 
+/** Loadsmart loads: brokers bid until 1 hour before reporting (load-flow spec §6b, G1; user,
+ *  27 Nov 2026). */
+export const BROKER_BIDDING_CLOSES_BEFORE_REPORTING_MS = 60 * 60 * 1000;
+
+/** When brokers' bidding closes on a Loadsmart load: 1 h before reporting plus whatever Placement
+ *  added ("Extend bid window"), never past the reporting time. Null when there is no reporting
+ *  time. */
+export function brokerBiddingClosesAt(pickupAt: Date | null, extraMinutes = 0): Date | null {
+  if (!pickupAt) return null;
+  const closesAt =
+    pickupAt.getTime() - BROKER_BIDDING_CLOSES_BEFORE_REPORTING_MS + extraMinutes * 60 * 1000;
+  return new Date(Math.min(closesAt, pickupAt.getTime()));
+}
+
 /** Why the shipper can't type in a phone rate right now, or null when they can. */
 export function manualRateError(sentAt: Date, now: Date, extraMinutes = 0): string | null {
   if (now >= bidWindowClosesAt(sentAt, extraMinutes)) {

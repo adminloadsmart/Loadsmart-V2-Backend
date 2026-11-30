@@ -499,11 +499,13 @@ export class LoadPostingService {
           );
         }
       }
-      if (input.mode === 'market_fleet' && !transporters.length) {
-        // No transporter got the load (none ticked, none on the lane): only Loadsmart did.
+      if (input.mode === 'market_fleet' || input.mode === 'indent') {
+        // LS_N_0066 — "Load posted" to the shipper account, once per load. Staff posting for a
+        // shipper (ls-approval) comes through here too. Own-fleet loads go straight to Truck
+        // assigned and are outside the spec's routes.
         for (const load of result.loads) {
           await this.onLoadEvent?.({
-            kind: 'no_transporter_on_lane',
+            kind: 'load_posted',
             tenantId,
             loadId: load.id,
             at: new Date(),

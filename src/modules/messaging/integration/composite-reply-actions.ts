@@ -2,6 +2,7 @@ import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import {
   MessageRecipientKind,
   OfferAction,
+  RateFormReply,
   RecipientLoadStage,
   ReplyValueKind,
 } from '../messaging.types';
@@ -56,6 +57,21 @@ export class CompositeReplyActions implements ReplyActions {
     inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome> {
     return this.for(context).applyRate(context, rate, truckNumber, inbound);
+  }
+
+  async applyRateForm(
+    context: RecipientLoadContext,
+    form: RateFormReply,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const actions = this.for(context);
+    if (!actions.applyRateForm) {
+      return {
+        resolution: 'needs_review',
+        note: `a rate form from a ${context.recipientKind} is not taken on WhatsApp`,
+      };
+    }
+    return actions.applyRateForm(context, form, inbound);
   }
 
   applyTruck(

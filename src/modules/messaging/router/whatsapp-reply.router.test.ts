@@ -135,6 +135,13 @@ class FakeActions implements ReplyActions {
     this.stages.set(this.key(context), 'awaiting_dispatch');
     return { resolution: 'bid_recorded', confirmationText: `₹${rate} ${context.loadRef}` };
   }
+  async applyRateForm(
+    context: RecipientLoadContext,
+    form: { rate: number | null; truckNumber: string | null },
+  ): Promise<ActionOutcome> {
+    this.calls.push(`form ${form.rate} ${form.truckNumber ?? '-'} ${this.key(context)}`);
+    return { resolution: 'bid_recorded', confirmationText: 'Thanks. Your rate is in.' };
+  }
   async applyTruck(context: RecipientLoadContext, truckNumber: string): Promise<ActionOutcome> {
     this.calls.push(`truck ${truckNumber} ${this.key(context)}`);
     this.stages.set(this.key(context), 'offered');

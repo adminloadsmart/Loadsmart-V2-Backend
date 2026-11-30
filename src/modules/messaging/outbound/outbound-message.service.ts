@@ -33,6 +33,7 @@ import {
   orderTemplateVariables,
   renderTemplateBody,
   urlButtonsOf,
+  flowButtonsOf,
 } from '../templates/template-registry';
 
 export interface OutboundRecipient {
@@ -66,6 +67,8 @@ export type OutboundContent =
       quickReplyPayloads?: string[];
       headerDocument?: { link: string; filename: string };
       urlButtons?: { position: number; value: string }[];
+      /** WhatsApp Flow buttons, by 1-based place in the template. */
+      flowButtons?: { position: number }[];
     };
 
 export interface TemplateSendRequest extends OutboundLoadRef {
@@ -186,6 +189,7 @@ export class OutboundMessageService {
           )
         : [];
     const urlButtons = urlButtonsOf(request.templateKey, request.variables);
+    const flowButtons = flowButtonsOf(request.templateKey);
     return this.queueMessage(
       baseRow,
       request,
@@ -198,6 +202,7 @@ export class OutboundMessageService {
         ...(quickReplyPayloads.length > 0 ? { quickReplyPayloads } : {}),
         ...(request.headerDocument ? { headerDocument: request.headerDocument } : {}),
         ...(urlButtons.length > 0 ? { urlButtons } : {}),
+        ...(flowButtons.length > 0 ? { flowButtons } : {}),
       },
       request.driverHasApp,
     );

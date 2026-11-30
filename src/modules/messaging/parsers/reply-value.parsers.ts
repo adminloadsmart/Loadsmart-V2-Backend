@@ -6,10 +6,11 @@ import {
   INDIAN_TRUCK_NUMBER_PATTERN,
   LIST_ROW_ID_PREFIX,
   LOAD_CODE_IN_TEXT_PATTERN,
+  RATE_FORM_FIELDS,
   RATE_SUFFIX_MULTIPLIER,
   TYPED_RATE_RANGE,
 } from '../messaging.constants';
-import { OFFER_ACTIONS, OfferAction, ReplyValueKind } from '../messaging.types';
+import { OFFER_ACTIONS, OfferAction, RateFormReply, ReplyValueKind } from '../messaging.types';
 
 const onlyDigits = (value: string): string => value.replace(/\D/g, '');
 
@@ -214,4 +215,22 @@ export function decodeLoadRowId(rowId: string | null): string | null {
   return rowId?.startsWith(LIST_ROW_ID_PREFIX)
     ? rowId.slice(LIST_ROW_ID_PREFIX.length) || null
     : null;
+}
+
+/** The Give rate form's answer (WhatsApp Flow response_json). The rate field is numbers-only in
+ *  the form, but is still checked here: a whole rupee amount inside TYPED_RATE_RANGE. The truck
+ *  number is optional and normalised like a typed one (PB10AB1234). */
+export function parseRateForm(response: Record<string, unknown> | null): RateFormReply {
+  const rawRate = response?.[RATE_FORM_FIELDS.rate];
+  const amount = Number(String(rawRate ?? '').replace(/[,\s₹]/g, ''));
+  const rate =
+    Number.isInteger(amount) && amount >= TYPED_RATE_RANGE.min && amount <= TYPED_RATE_RANGE.max
+      ? amount
+      : null;
+  const rawTruck = response?.[RATE_FORM_FIELDS.truckNumber];
+  const truckNumber =
+    typeof rawTruck === 'string' && rawTruck.trim()
+      ? (findTruckNumber(rawTruck)?.truckNumber ?? null)
+      : null;
+  return { rate, truckNumber };
 }

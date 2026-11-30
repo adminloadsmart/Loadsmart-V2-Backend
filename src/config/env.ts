@@ -316,7 +316,9 @@ export const env = {
   // WhatsApp to brokers/transporters/shippers about loads (modules/messaging), through MSG91 (the
   // MSG91_AUTH_KEY / MSG91_WHATSAPP_INTEGRATED_NUMBER / MSG91_WHATSAPP_NAMESPACE above; webhook
   // token MSG91_WEBHOOK_TOKEN). Approved MSG91 template name per load-flow notification id, e.g.
-  // MSG91_WHATSAPP_TEMPLATE_LS_N_0105=ls_new_load_rate → { LS_N_0105: 'ls_new_load_rate' }.
+  // MSG91_WHATSAPP_TEMPLATE_LS_N_0105=ls_n_0105_rate_request_lane →
+  // { LS_N_0105: 'ls_n_0105_rate_request_lane' }. The target-price rate offer is
+  // MSG91_WHATSAPP_TEMPLATE_LS_N_0105_RATE_OFFER=ls_n_0105 (keys renamed 27 Nov 2026).
   // Unset = that template isn't approved yet (the send is logged as suppressed).
   msg91WhatsappLoadTemplateNames: Object.fromEntries(
     Object.entries(process.env)

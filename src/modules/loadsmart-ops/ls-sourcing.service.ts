@@ -9,6 +9,7 @@ import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadBidService } from '../loads/bids/load-bid.service';
+import { brokerBiddingClosesAt } from '../loads/bids/bid-rules';
 import { LoadMemoService } from '../loads/memo/load-memo.service';
 import { LoadService } from '../loads/core/load.service';
 import { LoadStageService } from '../loads/core/load-stage.service';
@@ -20,9 +21,11 @@ import { LsPartnerBidEntity } from './entities/ls-partner-bid.entity';
 import { LsPartnerEntity } from './entities/ls-partner.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
-import { DEFAULT_TDS_PERCENT, MIN_MARGIN_PERCENT, PARTNER_CALL_AFTER_MS } from './loadsmart.types';
+import { DEFAULT_TDS_PERCENT, MIN_MARGIN_PERCENT } from './loadsmart.types';
 import type { PartnerLoadStatus, WhatsappOnlyBrokerResponse } from './loadsmart.types';
 import type { BrokerResponseChannel } from './placement-board-rules';
+import { rankPartnerBids } from './placement-board-rules';
+import { REQUIREMENT_UNREAD_CALL_AFTER_MS } from './loadsmart.constants';
 import {
   effectiveMarginPercent,
   marginError,
@@ -389,8 +392,9 @@ export class LsSourcingService extends LsServiceBase {
     return updated;
   }
 
-  /** "Send requirement" (spec step 4): the WhatsApp offer — LS_N_0105 with the partner rate, or
-   *  LS_N_0106 asking for rates — to these partners, from Loadsmart's business number. Each send
+  /** "Send requirement" (spec step 4): the WhatsApp requirement — the LS_N_0105 rate request
+   *  (ask for quotes) or LS_N_0105_RATE_OFFER with the partner rate — to these partners, from
+   *  Loadsmart's business number. Each send
    *  is logged against the load and the partner, so their replies route back to this load. */
   async sendRequirementOffer(
     sourcing: LsSourcingEntity,
@@ -733,23 +737,13 @@ export class LsSourcingService extends LsServiceBase {
       if (!bidChannels.has(response.partnerId))
         bidChannels.set(response.partnerId, response.channel);
     }
-    const usable = (bid: LsPartnerBidEntity) => bid.truckVerified !== false;
-    const ranked = [...bids].sort(
-      (a, b) =>
-        Number(usable(b)) - Number(usable(a)) ||
-        Number(a.rate) - Number(b.rate) ||
-        a.createdAt.getTime() - b.createdAt.getTime(),
-    );
-    const callDue =
-      sourcing.postedAt &&
-      this.now().getTime() - sourcing.postedAt.getTime() >= PARTNER_CALL_AFTER_MS;
-    const callList = callDue
-      ? (await this.repository.partnersWithoutBid(sourcingId)).map((partner) => ({
-          id: partner.id,
-          name: partner.name,
-          phone: partner.phone,
-        }))
-      : [];
+    const ranked = rankPartnerBids(bids);
+    const callList = (
+      await this.repository.partnersToCall(
+        sourcingId,
+        new Date(this.now().getTime() - REQUIREMENT_UNREAD_CALL_AFTER_MS),
+      )
+    ).map((partner) => ({ id: partner.id, name: partner.name, phone: partner.phone }));
     return {
       sourcing,
       bids: ranked.map((bid) =>
@@ -1411,6 +1405,13 @@ function boardOfferOf(
     truckLabel: posting?.truckLengthFt ? `${posting.truckLengthFt} ft` : 'Truck',
     weightTonnes: posting?.weightTonnes ?? null,
     pickupAt: posting?.pickupAt ?? null,
+    pickupAddress: posting?.pickupAddress ?? null,
+    dropAddress: posting?.dropAddress ?? null,
+    truckPick: posting?.truckPick ?? null,
+    biddingClosesAt: brokerBiddingClosesAt(
+      posting?.pickupAt ?? null,
+      posting?.bidWindowExtraMinutes ?? 0,
+    ),
     partners: [],
   };
 }

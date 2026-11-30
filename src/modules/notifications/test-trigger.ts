@@ -206,6 +206,7 @@ const ALL_SHEET_IDS: Partial<Record<NotificationTypeKey, string>> = {
   'load.assignment_compliance_failed': 'LS_N_0017',
   'load.vehicle_loaded': 'LS_N_0024',
   'load.stage_changed': 'Stage changed',
+  'load.load_posted': 'LS_N_0066',
   'call.reminder': 'Call reminder',
   'load.vehicle_in_transit': 'LS_N_0026',
   'load.vehicle_halted': 'LS_N_0027',
@@ -371,6 +372,13 @@ export function allSampleContexts(
       loadCode: sampleLoad.loadCode,
       notes: 'Driver says the truck reaches the plant by 4 pm',
       parties: ['driver'],
+    },
+    'load.load_posted': {
+      ...sampleLoad,
+      postedAt: new Date().toISOString(),
+      origin: 'Ludhiana',
+      destination: 'Bhiwandi',
+      reportingAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     },
     'load.stage_changed': {
       ...sampleLoad,

@@ -4,6 +4,7 @@ import {
   InboundResolution,
   MessageRecipientKind,
   OfferAction,
+  RateFormReply,
   RecipientLoadStage,
   ReplyPrompt,
   ReplyValueKind,
@@ -73,6 +74,13 @@ export interface ReplyActions {
     context: RecipientLoadContext,
     rate: number,
     truckNumber: string | null,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome>;
+  /** A submitted Give rate form on the LS_N_0105 rate request (WhatsApp Flow ls_rate_form).
+   *  Only recipients that take a rate request implement it. */
+  applyRateForm?(
+    context: RecipientLoadContext,
+    form: RateFormReply,
     inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
   /** The truck number on its own, after Accept or a rate ("Send the truck number if you have it"). */

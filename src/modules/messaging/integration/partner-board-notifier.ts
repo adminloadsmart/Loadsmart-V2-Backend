@@ -4,14 +4,26 @@ import {
   RequirementSendResult,
 } from '../../loadsmart-ops/loadsmart.interface';
 import { OutboundMessageService } from '../outbound/outbound-message.service';
-import { formatReportingTime, formatRupees, formatTonnes } from './offer-formatting';
+import {
+  formatFullAddress,
+  formatReportingTime,
+  formatRupees,
+  formatTonnes,
+  formatTruckType,
+} from './offer-formatting';
 import { MESSAGING_ACTORS } from '../messaging.constants';
+import { renderTemplateBody } from '../templates/template-registry';
+import type { RequirementMessage } from './partner-board.interface';
 
 /**
  * Sends a Loadsmart load's requirement on WhatsApp to the partners Placement picked
- * (`offer.partners`, "Send requirement") — catalog
- * LS_N_0105 with the partner rate (margin already out) and Accept / Negotiate / Reject, or
- * LS_N_0106 with Give rate / Reject when the shipper asked for quotes. Never throws.
+ * (`offer.partners`, "Send requirement"):
+ * - the shipper asked for quotes: LS_N_0105, the rate request (load-flow spec §13) — full From
+ *   and To addresses, truck type, reporting time and when bidding closes, with a Give rate form
+ *   and Reject. No rate is sent.
+ * - the shipper set a target price: LS_N_0105_RATE_OFFER with the partner rate (margin already
+ *   out) and Accept / Negotiate / Reject — kept by user decision 27 Nov 2026.
+ * Never throws.
  */
 export class PartnerBoardNotifier implements LoadBoardNotifier {
   constructor(private readonly outbound: Pick<OutboundMessageService, 'sendOffer'>) {}
@@ -25,20 +37,10 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
     const partners = offer.partners;
     if (!partners.length) return [];
     const reportingTime = formatReportingTime(offer.pickupAt);
-    // Catalog LS_N_0105 (rate given) / LS_N_0106 (asking for rates): area, pincode, city only —
-    // never the shipper's name, full address or price (Loadsmart's margin is already out).
-    const variables: Record<string, string> = {
-      from_area: offer.pickupLabel,
-      to_area: offer.dropLabel,
-      // LS_N_0106 takes the route as one value.
-      route: `${offer.pickupLabel} to ${offer.dropLabel}`,
-      truck_type: offer.truckLabel,
-      weight: formatTonnes(offer.weightTonnes),
-      reporting_time: reportingTime,
-    };
-    const templateKey = offer.partnerRate ? 'LS_N_0105' : 'LS_N_0106';
-    if (offer.partnerRate) variables.rate = formatRupees(offer.partnerRate);
-    const rateText = offer.partnerRate ? `. Rate ₹${variables.rate}` : '';
+    // Never the shipper's name or price (Loadsmart's margin is already out of the partner rate).
+    const { templateKey, variables, sessionBodyText } = offer.partnerRate
+      ? rateOfferOf(offer, reportingTime)
+      : rateRequestOf(offer, reportingTime);
     const results: RequirementSendResult[] = [];
     for (const partner of partners) {
       try {
@@ -55,7 +57,7 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
           templateKey,
           variables,
           actor: MESSAGING_ACTORS.loadBoard,
-          sessionBodyText: `New load from Loadsmart: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, ${variables.weight} t, reporting ${reportingTime}${rateText}`,
+          sessionBodyText,
         });
         results.push({
           partnerId: partner.id,
@@ -78,4 +80,37 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
     }
     return results;
   }
+}
+
+/** LS_N_0105 — the rate request for an ask-for-quotes load. */
+function rateRequestOf(offer: LoadBoardOffer, reportingTime: string): RequirementMessage {
+  const variables = {
+    from_address: formatFullAddress(offer.pickupAddress),
+    to_address: formatFullAddress(offer.dropAddress),
+    truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+    reporting_time: reportingTime,
+    close_time: formatReportingTime(offer.biddingClosesAt),
+  };
+  return {
+    templateKey: 'LS_N_0105',
+    variables,
+    sessionBodyText: renderTemplateBody('LS_N_0105', variables),
+  };
+}
+
+/** LS_N_0105_RATE_OFFER — the partner rate on a load with a target price. */
+function rateOfferOf(offer: LoadBoardOffer, reportingTime: string): RequirementMessage {
+  const variables = {
+    from_area: offer.pickupLabel,
+    to_area: offer.dropLabel,
+    truck_type: offer.truckLabel,
+    weight: formatTonnes(offer.weightTonnes),
+    reporting_time: reportingTime,
+    rate: formatRupees(offer.partnerRate),
+  };
+  return {
+    templateKey: 'LS_N_0105_RATE_OFFER',
+    variables,
+    sessionBodyText: `New load from Loadsmart: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, ${variables.weight} t, reporting ${reportingTime}. Rate ₹${variables.rate}`,
+  };
 }

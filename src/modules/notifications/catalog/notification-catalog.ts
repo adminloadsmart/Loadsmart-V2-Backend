@@ -8,14 +8,18 @@ import {
   CUSTOMERS_APPROVE,
   DISPATCH_PLANNING_MANAGE,
   LOADS_DOCUMENTS_MANAGE,
-  LOADS_POST,
   MAINTENANCE_MANAGE,
   MASTERS_APPROVE,
   MASTERS_WRITE,
   PAYMENTS_MANAGE,
   TRIP_TRACK,
 } from '../../../shared/constants/permissions';
-import { ORG_ADMIN_ROLE, DISPATCH_ROLE, DOCUMENTS_OPS_ROLE } from '../../../shared/constants/roles';
+import {
+  ORG_ADMIN_ROLE,
+  DISPATCH_ROLE,
+  DOCUMENTS_OPS_ROLE,
+  ORG_ASSIGNABLE_ROLES,
+} from '../../../shared/constants/roles';
 import { env } from '../../../config/env';
 import { toInternationalIndianNumber } from '../../../shared/utils/phone-number';
 import { NotificationTemplates, NotificationTypeDefinition } from './notification-catalog.types';
@@ -453,10 +457,15 @@ export interface CallReminderContext {
   parties?: string[];
 }
 
-/** load.no_transporter_on_lane — a market load none of the shipper's transporters runs. */
-export interface NoTransporterOnLaneContext extends LoadSummary {
+/** LS_N_0066 — a market-fleet or indent load was posted. */
+export interface LoadPostedContext extends LoadSummary {
   /** When the load was posted (ISO). */
   postedAt: string;
+  // Filled in by the resolver:
+  origin?: string | null;
+  destination?: string | null;
+  /** When the truck must report at the loading point (ISO); null when the load has none. */
+  reportingAt?: string | null;
 }
 
 /** load.stage_changed — a stage without a notification of its own (STAGE_CHANGED_CARD_LABELS). */
@@ -2240,26 +2249,35 @@ export const NOTIFICATION_CATALOG = {
       };
     },
   },
-  // Lane matching: a market load goes only to the shipper's transporters whose lane covers it.
-  // With none, only Loadsmart got it — the shipper is told, in-app, to people who post loads.
-  'load.no_transporter_on_lane': {
-    label: 'No transporter on this lane',
+  // LS_N_0066 — confirms the post went through (load-flow spec §13). In app only, once per load,
+  // to every user on the shipper account: every one of them can see the load (user, 27 Nov).
+  // It replaced load.no_transporter_on_lane, which is not in the spec (user, 27 Nov).
+  'load.load_posted': {
+    label: 'Load posted',
     category: 'trip_execution',
-    intent: 'action',
-    description: "None of your transporters runs a posted load's lane, so only Loadsmart got it.",
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: LOADS_POST }),
+    intent: 'update',
+    description: "Your load is posted and we're finding a truck. Bids show on the load.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
     channels: [],
     defaultChannels: [],
     severity: 'p3_info',
-    dedupeKey: (context: NoTransporterOnLaneContext) => context.loadId,
-    buildContent: (context: NoTransporterOnLaneContext) => {
+    dedupeKey: (context: LoadPostedContext) => context.loadId,
+    buildContent: (context: LoadPostedContext) => {
       const loadName = context.loadCode ?? 'Your load';
+      const lane =
+        context.origin && context.destination
+          ? `${context.origin} to ${context.destination}`
+          : (context.route ?? loadName);
+      const forWhen = context.reportingAt ? ` for ${formatIndiaDateTime(context.reportingAt)}` : '';
       return {
-        title: `${loadName}: no transporter on this lane`,
-        body: `None of your transporters runs ${context.route ?? "this load's lane"}, so ${loadName} went only to Loadsmart. Add the lane to a transporter in Masters to send them future loads.`,
+        title: `Load posted: ${lane}`,
+        body: `We're finding a truck${forWhen}. Bids will show here.`,
         highlights: [loadName],
-        metadata: { ...loadMetadataOf(context), cta_path: `/loads/${context.loadId}` },
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
       };
     },
   },

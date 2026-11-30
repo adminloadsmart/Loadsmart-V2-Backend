@@ -23,13 +23,16 @@ import {
  *  the tapped message and this title); one without is shown but not handled yet; `url` buttons
  *  open a link. A URL button with `urlVariable` has a dynamic link: the template's URL ends in
  *  {{1}} and the send fills it with that variable's value (load_uuid → the load's id). One
- *  without `urlVariable` has a static link and is sent with no button parameter.
+ *  without `urlVariable` has a static link and is sent with no button parameter. A `flow` button
+ *  opens a WhatsApp Flow form (published in WhatsApp Manager); its submit comes back as a
+ *  flow_reply on the tapped message, routed by `action`.
  */
 export interface TemplateButton {
   title: string;
   action?: OfferAction;
   url?: boolean;
   urlVariable?: string;
+  flow?: boolean;
 }
 
 export interface TemplateDefinition {
@@ -61,33 +64,46 @@ const OFFER_REPLIES = [
   { title: 'Negotiate', action: 'negotiate' },
   { title: 'Reject', action: 'reject' },
 ] as const satisfies readonly TemplateButton[];
-const QUOTE_REPLIES = [
-  { title: 'Give rate', action: 'give_rate' },
+// LS_N_0105 (load-flow spec §13): Give rate opens ls_rate_form; Reject stays a quick reply.
+const RATE_REQUEST_BUTTONS = [
+  { title: 'Give rate', action: 'give_rate', flow: true },
   { title: 'Reject', action: 'reject' },
 ] as const satisfies readonly TemplateButton[];
 
 export const TEMPLATE_REGISTRY = {
   // ---- Task 7: requirement, quotes, indent, memo
+  // LS_N_0105 — rate request for an ask-for-quotes load (load-flow spec §13; MSG91
+  // ls_n_0105_rate_request_lane, named parameters). It replaced LS_N_0106. No rate, no shipper
+  // name and no load id in the text; the reply is matched by the tapped message.
   LS_N_0105: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['from_area', 'to_area', 'truck_type', 'weight', 'reporting_time', 'rate'],
-    // Approved in MSG91 as ls_n_0105 with {{from_area}}… rather than {{var1}}….
+    variables: ['from_address', 'to_address', 'truck_type', 'reporting_time', 'close_time'],
     catalogParameterNames: true,
-    body: 'New load from Loadsmart: {{from_area}} to {{to_area}}, {{truck_type}}, {{weight}} t, reporting {{reporting_time}}. Rate ₹{{rate}}. Are you interested?',
-    buttons: OFFER_REPLIES,
+    body:
+      '📋 *Rate request for your lane*\n\n' +
+      'As per your lane preferences with Loadsmart, here are the load details:\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'Tap Give rate to send your rate.',
+    buttons: RATE_REQUEST_BUTTONS,
   },
-  LS_N_0106: {
+  // The rate offer for a load with a target price (Accept / Negotiate / Reject) — kept by user
+  // decision 27 Nov 2026 (load-flow spec C20); MSG91 ls_n_0105, named parameters.
+  LS_N_0105_RATE_OFFER: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    // As approved in MSG91 (ls_n_0106, 4 variables): the route is one value, "from_area to to_area".
-    variables: ['route', 'truck_type', 'weight', 'reporting_time'],
-    body: 'New load from Loadsmart: {{route}}. Truck type: {{truck_type}}, weight: {{weight}} tons, reporting time: {{reporting_time}}. Send us your best rate. We have a new load opportunity available and look forward to receiving your quotation. Please share your best competitive price to proceed with the booking.',
-    buttons: QUOTE_REPLIES,
+    variables: ['from_area', 'to_area', 'truck_type', 'weight', 'reporting_time', 'rate'],
+    catalogParameterNames: true,
+    body: 'New load from Loadsmart: {{from_area}} to {{to_area}}, {{truck_type}}, {{weight}} t, reporting {{reporting_time}}. Rate ₹{{rate}}. Are you interested?',
+    buttons: OFFER_REPLIES,
   },
   LS_N_0119: {
     audience: TRANSPORTER,
@@ -352,6 +368,13 @@ export function urlButtonsOf(
   );
 }
 
+/** The 1-based places of a template's WhatsApp Flow buttons (sent as button_<n> subtype flow). */
+export function flowButtonsOf(templateKey: TemplateKey): { position: number }[] {
+  return (getTemplateDefinition(templateKey).buttons ?? []).flatMap(
+    (button: TemplateButton, index) => (button.flow ? [{ position: index + 1 }] : []),
+  );
+}
+
 /** The action of a tapped quick-reply button, from its text (MSG91 returns the button text). */
 export function actionOfButtonTitle(
   templateKey: TemplateKey,
@@ -359,9 +382,16 @@ export function actionOfButtonTitle(
 ): OfferAction | null {
   if (!title) return null;
   const wanted = title.trim().toLowerCase();
-  const button = (getTemplateDefinition(templateKey).buttons ?? []).find(
-    (candidate) => candidate.title.toLowerCase() === wanted,
-  );
+  const buttonsOf = (key: TemplateKey) => getTemplateDefinition(key).buttons ?? [];
+  const button =
+    buttonsOf(templateKey).find((candidate) => candidate.title.toLowerCase() === wanted) ??
+    // A rate offer sent before 27 Nov is logged as LS_N_0105 (the key was renamed then): its
+    // Accept / Negotiate taps still resolve.
+    (templateKey === 'LS_N_0105'
+      ? buttonsOf('LS_N_0105_RATE_OFFER').find(
+          (candidate) => candidate.title.toLowerCase() === wanted,
+        )
+      : undefined);
   return button?.action ?? null;
 }
 

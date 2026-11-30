@@ -7,6 +7,7 @@ import {
   InboundResolution,
   OfferAction,
   PartnerDriverChecks,
+  RateFormReply,
   RecipientLoadStage,
   ReplyValueKind,
 } from '../messaging.types';
@@ -72,7 +73,7 @@ export interface OfferAnswerStore {
   latestOfferAnswer(loadId: string, recipientRefId: string): Promise<InboundResolution | null>;
 }
 
-/** A broker on a board load (catalog LS_N_0105 / 0106): offered → (Negotiate / Give rate)
+/** A broker on a board load (LS_N_0105 rate request / LS_N_0105_RATE_OFFER): offered → (Negotiate)
  *  awaiting_rate → (rate) a live bid → awaiting_truck until its truck number is in, then offered
  *  (a new rate revises the bid). Closed after Reject. */
 export function partnerStage(
@@ -93,6 +94,7 @@ export class PartnerReplyActions implements ReplyActions {
   constructor(
     private readonly board: PartnerBoardGateway,
     private readonly answers: OfferAnswerStore,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   async findOpenLoadsForSender(sender: SenderIdentity): Promise<OpenRecipientLoad[]> {
@@ -164,7 +166,11 @@ export class PartnerReplyActions implements ReplyActions {
       await this.recordTap(boardLoad, context, 'declined');
       return {
         resolution: 'rejected',
-        confirmationText: REPLY_TEXTS.brokerRejected(boardLoad.loadCode),
+        // No partner rate: the LS_N_0105 rate request (load-flow spec wording); a rate offer
+        // keeps the CTA sheet's.
+        confirmationText: boardLoad.partnerRate
+          ? REPLY_TEXTS.brokerRejected(boardLoad.loadCode)
+          : REPLY_TEXTS.rateRequestRejected,
       };
     }
     if (action === 'negotiate' || action === 'give_rate') {
@@ -213,6 +219,49 @@ export class PartnerReplyActions implements ReplyActions {
         resolution: 'bid_recorded',
         note: truckNumber ? `rate ${rate}, truck ${truckNumber}` : `rate ${rate}, truck to come`,
         confirmationText: REPLY_TEXTS.rateRecorded(boardLoad.loadCode, rate),
+      };
+    });
+  }
+
+  /** The Give rate form on LS_N_0105: rate required, truck number optional. Saved as the broker's
+   *  bid (VAHAN runs on a truck number when the bid is saved); a bid with a truck number ranks
+   *  above one at the same rate without (Placement's table). Not taken once bidding has closed
+   *  (1 h before reporting) or after the broker rejected the load. */
+  async applyRateForm(
+    context: RecipientLoadContext,
+    form: RateFormReply,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const boardLoad = await this.boardLoadFor(context);
+    if (!boardLoad || (await this.stageFor(boardLoad, context.recipientRefId)) === 'closed')
+      return this.closedOutcomeFor(context);
+    if (boardLoad.biddingClosesAt && this.now() >= boardLoad.biddingClosesAt) {
+      return {
+        resolution: 'late',
+        note: `rate form after bidding closed at ${boardLoad.biddingClosesAt.toISOString()}`,
+        confirmationText: REPLY_TEXTS.biddingClosed,
+      };
+    }
+    const rate = form.rate;
+    if (rate === null) {
+      return {
+        resolution: 'validation_failed',
+        note: 'rate form without a usable rate',
+        confirmationText: REPLY_TEXTS.rateFormNotReadable,
+      };
+    }
+    return this.write(boardLoad, async () => {
+      await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+        partnerId: context.recipientRefId,
+        rate,
+        ...(form.truckNumber ? { vehicleNumber: form.truckNumber } : {}),
+      });
+      return {
+        resolution: 'bid_recorded',
+        note: form.truckNumber
+          ? `rate form ${rate}, truck ${form.truckNumber}`
+          : `rate form ${rate}, no truck`,
+        confirmationText: REPLY_TEXTS.rateIn,
       };
     });
   }

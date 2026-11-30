@@ -89,6 +89,7 @@ export class Msg91WhatsappProvider implements WhatsappProvider {
           ...(message.bodyParameterNames ? { bodyParameterNames: message.bodyParameterNames } : {}),
           ...(message.headerDocument ? { headerDocument: message.headerDocument } : {}),
           ...(message.urlButtons?.length ? { urlButtons: message.urlButtons } : {}),
+          ...(message.flowButtons?.length ? { flowButtons: message.flowButtons } : {}),
         },
       ),
     );

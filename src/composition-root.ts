@@ -492,8 +492,8 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.stage_changed': loadAlertResolvers.stageChanged,
       // LS_N_0068 — the shipper accepted Loadsmart's bid; truck, driver and memo follow.
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
-      // Lane matching: a market load none of the shipper's transporters runs.
-      'load.no_transporter_on_lane': loadAlertResolvers.noTransporterOnLane,
+      // LS_N_0066 — a market-fleet or indent load was posted.
+      'load.load_posted': loadAlertResolvers.loadPosted,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
       'call.reminder': async (_tenantId: string, context: CallReminderContext) => {

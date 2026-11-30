@@ -26,6 +26,9 @@ const RETIRED_NOTIFICATION_TYPES = [
   // The generic "reached the delivery point" card — replaced by LS_N_0031
   // ('load.vehicle_reached_drop').
   'load.stage_handoff',
+  // "No transporter on this lane" — not in the load-flow spec; replaced by LS_N_0066
+  // ('load.load_posted'), user decision 27 Nov 2026.
+  'load.no_transporter_on_lane',
 ];
 
 export async function seedNotificationTypes(dataSource: DataSource): Promise<void> {

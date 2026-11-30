@@ -66,6 +66,14 @@ export const REPLY_TEXTS = {
   // CTA sheet: Reject → broker "Okay. We'll send you the next load."; own transporter
   // "Okay, noted."; indent "Noted. The load goes to the open market."
   brokerRejected: (loadRef: string) => `${loadRef}: Okay. We'll send you the next load.`,
+  // LS_N_0105 (load-flow spec §13): the Give rate form's confirmation, and Reject on a rate
+  // request. No load code: brokers know a load by its route and truck.
+  rateIn: 'Thanks. Your rate is in.',
+  rateRequestRejected: 'Noted. Thanks for letting us know.',
+  biddingClosed: 'Bidding on this load has closed, so this rate was not recorded.',
+  // The form came without a usable rate or truck number.
+  rateFormNotReadable:
+    "Sorry, we couldn't read that rate. Tap Give rate again and enter it in ₹, for example 42000.",
   transporterRejected: (loadRef: string) => `${loadRef}: Okay, noted.`,
   indentRejected: (loadRef: string) => `${loadRef}: Noted. The load goes to the open market.`,
   // CTA sheet, Loadsmart's bid to the shipper (LS_N_0067): Accept → "Done. Truck details will

@@ -34,7 +34,7 @@ import {
   VehicleInTransitContext,
   StageChangedContext,
   LoadsmartBidAcceptedContext,
-  NoTransporterOnLaneContext,
+  LoadPostedContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -114,8 +114,8 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             acceptedAt: event.at.toISOString(),
           });
           return;
-        case 'no_transporter_on_lane':
-          await triggers.enqueue('load.no_transporter_on_lane', tenantId, {
+        case 'load_posted':
+          await triggers.enqueue('load.load_posted', tenantId, {
             loadId,
             postedAt: event.at.toISOString(),
           });
@@ -380,14 +380,25 @@ export function createLoadAlertResolvers(
       return { ...context, ...summaryOf(context.loadId, snapshot) };
     },
 
-    /** load.no_transporter_on_lane — the load's code and route; null once it is gone. */
-    noTransporterOnLane: async (
+    /** LS_N_0066 — the lane and reporting time; null once the load is gone or cancelled, and for
+     *  own-fleet loads (outside the spec's routes). A bid arriving first doesn't stop it: the
+     *  card confirms the post went through. */
+    loadPosted: async (
       tenantId: string,
-      context: NoTransporterOnLaneContext,
-    ): Promise<NoTransporterOnLaneContext | null> => {
+      context: LoadPostedContext,
+    ): Promise<LoadPostedContext | null> => {
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
-      if (!snapshot) return null;
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
+      if (!snapshot || snapshot.status === 'cancelled' || snapshot.postingType === 'own_fleet') {
+        return null;
+      }
+      const reportingAt = reportingAtOf(snapshot.pickupAt, snapshot.pickupDate);
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        origin: snapshot.originCity,
+        destination: snapshot.destinationCity,
+        reportingAt: reportingAt ? reportingAt.toISOString() : null,
+      };
     },
 
     /** LS_N_0024 — the load's documents and cargo, and who confirmed loading. */

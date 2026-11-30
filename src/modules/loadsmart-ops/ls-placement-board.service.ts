@@ -7,7 +7,8 @@ import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadRecipientEntity } from '../loads/load-posting/entities/load-recipient.entity';
 import { PostAddress } from '../loads/load-posting/utils/load-posting.types';
-import { BID_WINDOW_MS, bidWindowClosesAt } from '../loads/bids/bid-rules';
+import { bidWindowClosesAt, brokerBiddingClosesAt } from '../loads/bids/bid-rules';
+import { MS_PER_HOUR } from './loadsmart.constants';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { SettingsReader } from '../settings/settings.types';
 import { ConsoleRepository } from './console.repository';
@@ -718,13 +719,21 @@ export class LsPlacementBoardService extends LsServiceBase {
       const postings = this.dataSource.getRepository(LoadPostingEntity);
       const posting = await postings.findOneBy({ id: load.postingId });
       if (!posting) throw new NotFoundError('Posting not found');
-      const before = bidWindowClosesAt(posting.createdAt, posting.bidWindowExtraMinutes);
-      // A window that already closed reopens from now, not from its old end.
+      const before = this.bidWindowClosesAt(posting);
+      // Brokers bid until 1 h before reporting; an extension can move that, never past the
+      // reporting time (load-flow spec PLC-03; user, 27 Nov 2026).
       const now = this.now();
-      const extraFromNow = before < now ? Math.ceil((now.getTime() - before.getTime()) / 60000) : 0;
-      const extraMinutes = posting.bidWindowExtraMinutes + extraFromNow + hours * 60;
+      const reportingAt = posting.pickupAt;
+      if (reportingAt && Math.max(before.getTime(), now.getTime()) >= reportingAt.getTime()) {
+        throw new ConflictError("Bidding can't run past the reporting time");
+      }
+      // A window that already closed reopens from now, not from its old end.
+      const wanted = Math.max(before.getTime(), now.getTime()) + hours * 60 * 60 * 1000;
+      const closesAtMs = reportingAt ? Math.min(wanted, reportingAt.getTime()) : wanted;
+      const extraMinutes =
+        posting.bidWindowExtraMinutes + Math.ceil((closesAtMs - before.getTime()) / 60000);
       await postings.update({ id: posting.id }, { bidWindowExtraMinutes: extraMinutes });
-      const closesAt = bidWindowClosesAt(posting.createdAt, extraMinutes);
+      const closesAt = this.bidWindowClosesAt({ ...posting, bidWindowExtraMinutes: extraMinutes });
       await this.step(sourcing, actorId, 'bid_window_extended', 'LS_BID_WINDOW_EXTENDED', {
         hours,
         reason: reason ?? null,
@@ -737,8 +746,9 @@ export class LsPlacementBoardService extends LsServiceBase {
     }
   }
 
-  /** "Send Requirement" (spec step 4): Placement sends the load's WhatsApp offer — LS_N_0105 with
-   *  the partner rate, LS_N_0106 asking for rates — from Loadsmart's business number to the
+  /** "Send Requirement" (spec step 4): Placement sends the load's WhatsApp requirement — the
+   *  LS_N_0105 rate request (ask for quotes) or LS_N_0105_RATE_OFFER with the partner rate —
+   *  from Loadsmart's business number to the
    *  brokers it picked (without `partnerIds`, the matched brokers and any added by hand). A broker
    *  not on WhatsApp gets nothing and is saved `not_on_whatsapp` for Placement to call. A broker
    *  already sent to is skipped, so sending again only reaches the new ones; a failed send is
@@ -868,17 +878,30 @@ export class LsPlacementBoardService extends LsServiceBase {
   // --- Helpers -------------------------------------------------------------------------------
 
   private bidWindow(
-    posting: Pick<LoadPostingEntity, 'createdAt' | 'bidWindowExtraMinutes'> | null,
+    posting: Pick<LoadPostingEntity, 'createdAt' | 'pickupAt' | 'bidWindowExtraMinutes'> | null,
   ) {
     if (!posting) return null;
-    const closesAt = bidWindowClosesAt(posting.createdAt, posting.bidWindowExtraMinutes);
+    const closesAt = this.bidWindowClosesAt(posting);
     return {
-      hours: Math.round(((BID_WINDOW_MS / 60000 + posting.bidWindowExtraMinutes) / 60) * 10) / 10,
+      hours:
+        Math.round(((closesAt.getTime() - posting.createdAt.getTime()) / MS_PER_HOUR) * 10) / 10,
       extendedByMinutes: posting.bidWindowExtraMinutes,
       opensAt: posting.createdAt,
       closesAt,
       closed: this.now() >= closesAt,
     };
+  }
+
+  /** Brokers' bidding on a Loadsmart load closes 1 h before reporting plus Placement's
+   *  extensions, capped at reporting (bid-rules.ts). A posting with no reporting time keeps the
+   *  old window from posting. */
+  private bidWindowClosesAt(
+    posting: Pick<LoadPostingEntity, 'createdAt' | 'pickupAt' | 'bidWindowExtraMinutes'>,
+  ): Date {
+    return (
+      brokerBiddingClosesAt(posting.pickupAt, posting.bidWindowExtraMinutes) ??
+      bidWindowClosesAt(posting.createdAt, posting.bidWindowExtraMinutes)
+    );
   }
 
   /** Brokers on the load's lane (lane-matching), plus any added by hand. */

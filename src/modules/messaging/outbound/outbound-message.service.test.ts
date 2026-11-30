@@ -82,7 +82,7 @@ function service(
     providerRequestId: null,
   }),
   templateNames: Record<string, string> = {
-    LS_N_0105: 'ls_new_load_rate_v1',
+    LS_N_0105_RATE_OFFER: 'ls_new_load_rate_v1',
     LS_N_0107: 'ls_rate_accepted_v1',
   },
   consent = optedIn,
@@ -120,7 +120,9 @@ beforeEach(() => {
 describe('template registry', () => {
   it('orders variables and refuses a missing one', () => {
     expect(orderTemplateVariables('LS_N_0117', { load_id: 'LS-1' })).toEqual(['LS-1']);
-    expect(() => orderTemplateVariables('LS_N_0105', { from_area: 'Delhi' })).toThrow(/to_area/);
+    expect(() => orderTemplateVariables('LS_N_0105_RATE_OFFER', { from_area: 'Delhi' })).toThrow(
+      /to_area/,
+    );
   });
 });
 
@@ -129,13 +131,13 @@ describe('OutboundMessageService', () => {
     const result = await service().sendTemplate({
       ...loadFields,
       recipient,
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       variables: requirementVars,
     });
     expect(result).toEqual({ messageLogId: 'log-1', status: 'queued' });
     expect(store.logs[0]).toMatchObject({
       kind: 'offer',
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       loadRef: 'LS-2001',
       recipientRefId: 'partner_A',
       address: '919000000001',
@@ -198,7 +200,7 @@ describe('OutboundMessageService', () => {
     const result = await service(undefined, {}).sendTemplate({
       ...loadFields,
       recipient,
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       variables: requirementVars,
     });
     expect(result).toMatchObject({
@@ -214,7 +216,7 @@ describe('OutboundMessageService', () => {
     }).sendTemplate({
       ...loadFields,
       recipient,
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       variables: requirementVars,
     });
     expect(result).toMatchObject({ status: 'suppressed', suppressedReason: 'no_opt_in' });
@@ -271,7 +273,7 @@ describe('OutboundMessageService', () => {
     await service(undefined, {}).sendOffer({
       ...loadFields,
       recipient,
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       variables: requirementVars,
       sessionBodyText: 'Delhi → Jaipur ₹45,000',
     });
@@ -295,7 +297,7 @@ describe('OutboundMessageService.deliver', () => {
     await outbound.sendTemplate({
       ...loadFields,
       recipient,
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       variables: requirementVars,
     });
     return { outbound, payload: queue.jobs[0].payload };
@@ -396,7 +398,7 @@ describe('OutboundMessageService — channel rules', () => {
     const outbound = new OutboundMessageService(store, queue, optedIn, {
       provider: fakeProvider({ ok: true, providerMessageId: 'wamid.OUT', providerRequestId: null }),
       providerName: 'msg91',
-      templateNames: { LS_N_0069: 'ls_memo_v1', LS_N_0105: 'ls_new_load_rate_v1' },
+      templateNames: { LS_N_0069: 'ls_memo_v1', LS_N_0105_RATE_OFFER: 'ls_new_load_rate_v1' },
       templateLanguage: 'en',
       now: () => NOW,
       loadFacts: { forLoad: async () => ({ hasMemoStep: true, memoSent: false }) },
@@ -420,7 +422,7 @@ describe('OutboundMessageService — channel rules', () => {
       ...loadFields,
       tenantId: 'tenant-1',
       recipient,
-      templateKey: 'LS_N_0105',
+      templateKey: 'LS_N_0105_RATE_OFFER',
       variables: requirementVars,
     });
     expect(transporter.status).toBe('queued');

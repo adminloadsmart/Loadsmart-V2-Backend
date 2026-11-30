@@ -3,6 +3,7 @@ import {
   TEMPLATE_REGISTRY,
   TemplateKey,
   actionOfButtonTitle,
+  flowButtonsOf,
   msg91BodyOf,
   offerActionsOf,
   renderTemplateBody,
@@ -35,22 +36,34 @@ describe('load-flow WhatsApp templates (catalog LS_N_…)', () => {
   });
 
   it('renders the sent text for the log, and maps a tapped button title to its action', () => {
-    expect(
-      renderTemplateBody('LS_N_0106', {
-        route: 'Gurugram 122001 to Ludhiana',
-        truck_type: '24 ft',
-        weight: '18',
-        reporting_time: '15 Nov, 10:00 am',
-      }),
-    ).toBe(
-      'New load from Loadsmart: Gurugram 122001 to Ludhiana. Truck type: 24 ft, weight: 18 tons, reporting time: 15 Nov, 10:00 am. Send us your best rate. We have a new load opportunity available and look forward to receiving your quotation. Please share your best competitive price to proceed with the booking.',
+    const rateRequest = {
+      from_address: 'Plot 12, Sector 34, Gurugram, Haryana 122004',
+      to_address: 'Focal Point, Ludhiana, Punjab 141010',
+      truck_type: '24 ft open body, 10 wheel, 18 t',
+      reporting_time: '15 Nov, 10:00 am',
+      close_time: '15 Nov, 9:00 am',
+    };
+    expect(renderTemplateBody('LS_N_0105', rateRequest)).toBe(
+      '📋 *Rate request for your lane*\n\n' +
+        'As per your lane preferences with Loadsmart, here are the load details:\n\n' +
+        '📍 From: Plot 12, Sector 34, Gurugram, Haryana 122004\n' +
+        '🟢 To: Focal Point, Ludhiana, Punjab 141010\n' +
+        '🚛 Truck: 24 ft open body, 10 wheel, 18 t\n' +
+        '🗓️ Reporting: 15 Nov, 10:00 am\n' +
+        '⏳ Bidding closes: *15 Nov, 9:00 am*\n\n' +
+        'Tap Give rate to send your rate.',
     );
-    // The approved ls_n_0106 has 4 variables (Meta rejected 5: "localizable_params (5) does not
-    // match the expected number of params (4)").
-    expect(msg91BodyOf('LS_N_0106')).toBe(
-      'New load from Loadsmart: {{var1}}. Truck type: {{var2}}, weight: {{var3}} tons, reporting time: {{var4}}. Send us your best rate. We have a new load opportunity available and look forward to receiving your quotation. Please share your best competitive price to proceed with the booking.',
-    );
-    expect(offerActionsOf('LS_N_0105')).toEqual(['accept', 'negotiate', 'reject']);
+    // ls_n_0105_rate_request_lane is created with named parameters, as in MSG91's sample.
+    expect(msg91BodyOf('LS_N_0105')).toContain('{{from_address}}');
+    expect(msg91BodyOf('LS_N_0105')).toContain('*{{close_time}}*');
+    // Give rate is the template's Flow button (button_1); Reject a quick reply.
+    expect(flowButtonsOf('LS_N_0105')).toEqual([{ position: 1 }]);
+    expect(offerActionsOf('LS_N_0105')).toEqual(['give_rate', 'reject']);
+    expect(actionOfButtonTitle('LS_N_0105', 'Reject')).toBe('reject');
+    // The target-price rate offer is unchanged under its new key.
+    expect(offerActionsOf('LS_N_0105_RATE_OFFER')).toEqual(['accept', 'negotiate', 'reject']);
+    expect(flowButtonsOf('LS_N_0105_RATE_OFFER')).toEqual([]);
+    // A rate offer logged as LS_N_0105 before the rename still resolves its taps.
     expect(actionOfButtonTitle('LS_N_0105', 'negotiate')).toBe('negotiate');
     expect(actionOfButtonTitle('LS_N_0069', 'Accept memo')).toBe('accept');
     expect(actionOfButtonTitle('LS_N_0069', 'View memo')).toBeNull();

@@ -15,7 +15,8 @@ interface Msg91WhatsappResponse {
 }
 
 /** A WhatsApp template's `components`, keyed by MSG91's slot name (`body_var_1`, `button_1`...). */
-type Msg91WhatsappComponents = Record<string, Record<string, string>>;
+/** A component slot's value: text, or `{}` for a WhatsApp Flow button (MSG91's sample shape). */
+type Msg91WhatsappComponents = Record<string, Record<string, string | Record<string, never>>>;
 
 /** MSG91's raw answer to a WhatsApp send, for callers that classify failures themselves
  *  (modules/messaging's MSG91 adapter) instead of getting an exception. */
@@ -63,6 +64,8 @@ export interface Msg91TemplateExtras {
   headerDocument?: { link: string; filename: string };
   /** The dynamic part of URL buttons: `position` is the button's 1-based place in the template. */
   urlButtons?: { position: number; value: string }[];
+  /** WhatsApp Flow buttons (a form opened from the message), by 1-based place in the template. */
+  flowButtons?: { position: number }[];
 }
 
 /**
@@ -87,6 +90,14 @@ export function templateExtraComponents(extras: Msg91TemplateExtras): Msg91Whats
       (extras.urlButtons ?? []).map((button) => [
         `button_${button.position}`,
         { subtype: 'url', type: 'text', value: button.value },
+      ]),
+    ),
+    // MSG91's sample for a template with a Flow button (ls_n_0105_rate_request_lane): the form is
+    // fixed in the approved template, so the slot carries no value.
+    ...Object.fromEntries(
+      (extras.flowButtons ?? []).map((button) => [
+        `button_${button.position}`,
+        { subtype: 'flow', type: 'action', value: {} },
       ]),
     ),
   };

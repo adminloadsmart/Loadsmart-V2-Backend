@@ -42,6 +42,11 @@ export const BARE_LOAD_CODE_PATTERN = /^\s*(LOAD-\d+)\s*$/i;
 export const TYPED_RATE_RANGE = { min: 1_000, max: 1_000_000 } as const;
 export const RATE_SUFFIX_MULTIPLIER = 1_000; // "45k", "45 hazar"
 
+/** The template whose Give rate form (WhatsApp Flow ls_rate_form) is taken on WhatsApp, and the
+ *  fields the form returns on submit (load-flow spec §5). */
+export const RATE_REQUEST_TEMPLATE_KEY = 'LS_N_0105';
+export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
+
 export const INDIAN_TRUCK_NUMBER_PATTERN = /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/;
 export const INDIAN_MOBILE_PATTERN = /^[6-9]\d{9}$/;
 export const INDIAN_MOBILE_DIGITS = 10;

@@ -150,3 +150,10 @@ export interface PartnerDriverChecks {
   truckManualAllowed: boolean;
   driverManualAllowed: boolean;
 }
+
+/** A submitted Give rate form (ls_rate_form): the rate in whole rupees, and the truck number when
+ *  given. `rate` is null when the form held no usable rate. */
+export interface RateFormReply {
+  rate: number | null;
+  truckNumber: string | null;
+}
