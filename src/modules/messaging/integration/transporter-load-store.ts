@@ -4,7 +4,6 @@ import { LoadActivityEntity } from '../../loads/entities/load-activity.entity';
 import { LoadRecipientEntity } from '../../loads/load-posting/entities/load-recipient.entity';
 import { LoadPostingEntity } from '../../loads/load-posting/entities/load-posting.entity';
 import { PostAddress, RecipientReply } from '../../loads/load-posting/utils/load-posting.types';
-import { BID_WINDOW_MS } from '../../loads/bids/bid-rules';
 import { sortByLoadCode } from '../../loads/utils/code.util';
 import {
   INDENT_OFFER_LOOKBACK_MS,
@@ -56,6 +55,8 @@ function toOffer(
     loadStatus: load.status,
     loadTransporterId: load.transporterId,
     postedAt: recipient.posting.createdAt,
+    reportingAt: recipient.posting.pickupAt,
+    bidWindowExtraMinutes: recipient.posting.bidWindowExtraMinutes ?? 0,
     priceMode: recipient.posting.priceMode,
     postedRate: recipient.posting.rate,
     laneLabel: laneLabelOf(recipient.posting),
@@ -78,7 +79,6 @@ export class TypeormTransporterOfferStore implements TransporterOfferStore {
 
   async findOpenOffersForPhone(senderPhone: string, now: Date): Promise<TransporterOffer[]> {
     const phones = phoneVariantsOf(senderPhone);
-    const marketSince = new Date(now.getTime() - BID_WINDOW_MS);
     const indentSince = new Date(now.getTime() - INDENT_OFFER_LOOKBACK_MS);
     const recipients = await this.dataSource
       .getRepository(LoadRecipientEntity)
@@ -90,9 +90,8 @@ export class TypeormTransporterOfferStore implements TransporterOfferStore {
       .andWhere(
         new Brackets((window) =>
           window
-            .where("posting.mode = 'market_fleet' AND posting.createdAt >= :marketSince", {
-              marketSince,
-            })
+            // Bidding never runs past the reporting time; transporterStage checks the exact close.
+            .where("posting.mode = 'market_fleet' AND posting.pickupAt > :now", { now })
             // An awarded market load still takes the driver details after the bid window
             // (LS_N_0121), until the memo is accepted — transporterStage decides.
             .orWhere(

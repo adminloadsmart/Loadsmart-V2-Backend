@@ -11,10 +11,15 @@ import { LoadBidRepository } from './load-bid.repository';
 import type { LoadRecipientEntity } from '../load-posting/entities/load-recipient.entity';
 import {
   acceptBlocker,
+  BIDDING_CLOSED_MESSAGE,
+  BidWindow,
   bidWindowClosesAt,
   effectiveBidStatus,
+  extendBlocker,
+  extraMinutesToReporting,
   manualRateError,
   rankBids,
+  reportingAtOfPickupDate,
 } from './bid-rules';
 import {
   LoadVerificationService,
@@ -97,7 +102,7 @@ export class LoadBidService {
   /** Loadsmart's placement team sends a bid: a partner's truck at Loadsmart's price, shown to the
    *  shipper as Loadsmart's. Several can be with the shipper at once (one per partner bid);
    *  sending the same partner bid again replaces its earlier one. Market loads only, inside the
-   *  same 4-hour window. */
+   *  same bid window (closes 1 hour before reporting). */
   async recordLoadsmartBid(
     tenantId: string,
     actorId: string,
@@ -113,8 +118,8 @@ export class LoadBidService {
       }
       const now = this.now();
       const window = await this.windowOf(load);
-      const closesAt = bidWindowClosesAt(window.sentAt, window.extraMinutes);
-      if (now >= closesAt) throw new ConflictError('Bidding on this load has closed');
+      const closesAt = bidWindowClosesAt(window);
+      if (now >= closesAt) throw new ConflictError(BIDDING_CLOSED_MESSAGE);
       if (input.vehicleNumber) await this.assertTruckFree(load, input.vehicleNumber);
 
       // Only this partner bid's earlier price is replaced — Loadsmart's other bids stay live.
@@ -170,15 +175,28 @@ export class LoadBidService {
     return load;
   }
 
-  /** When the load went out to transporters — the posting time, or the load's own creation for
-   *  a load planned from a requisition. */
-  /** When the load went out for bids, and any hours Placement added to its window. */
-  private async windowOf(load: LoadEntity): Promise<{ sentAt: Date; extraMinutes: number }> {
-    if (!load.postingId) return { sentAt: load.createdAt, extraMinutes: 0 };
-    const posting = await this.bidRepository.findPosting(load.tenantId, load.postingId);
+  /** The load's bid window: when it went out (the posting, or the load's own creation for a load
+   *  planned from a requisition), the truck's reporting time (the posting's, or midnight IST of
+   *  the requisition's pickup date) and any minutes added by Extend. */
+  private async windowOf(load: LoadEntity): Promise<Required<BidWindow>> {
+    const posting = load.postingId
+      ? await this.bidRepository.findPosting(load.tenantId, load.postingId)
+      : null;
+    if (posting) {
+      return {
+        sentAt: posting.createdAt,
+        reportingAt: posting.pickupAt,
+        extraMinutes: posting.bidWindowExtraMinutes ?? 0,
+      };
+    }
+    const pickupDate = load.requisitionId
+      ? await this.bidRepository.findRequisitionPickupDate(load.tenantId, load.requisitionId)
+      : null;
     return {
-      sentAt: posting?.createdAt ?? load.createdAt,
-      extraMinutes: posting?.bidWindowExtraMinutes ?? 0,
+      sentAt: load.createdAt,
+      // Neither a posting nor a requisition: nothing to bid against — the window is closed.
+      reportingAt: pickupDate ? reportingAtOfPickupDate(pickupDate) : load.createdAt,
+      extraMinutes: 0,
     };
   }
 
@@ -459,9 +477,7 @@ export class LoadBidService {
       const bids = await this.bidRepository.listByLoad(tenantId, loadId);
       const closesAt =
         load.postingType === 'market_fleet'
-          ? await this.windowOf(load).then((window) =>
-              bidWindowClosesAt(window.sentAt, window.extraMinutes),
-            )
+          ? await this.windowOf(load).then((window) => bidWindowClosesAt(window))
           : null;
       if (closesAt) await this.carryBidsToWindow(tenantId, bids, closesAt, now);
       await this.expireStale(tenantId, bids, now);
@@ -483,9 +499,10 @@ export class LoadBidService {
     }
   }
 
-  /** The shipper's "Extend" on a market load still taking bids: the bid window restarts, closing
-   *  4 hours from now (BID_WINDOW_MS) whatever was left of it — a closed window reopens. A window
-   *  Placement already pushed further out is kept. Phone and WhatsApp rates follow the new end. */
+  /** The shipper's "Extend" on a market load still taking bids: bidding then runs until the
+   *  truck's reporting time (the latest it can ever go) — a window that closed 1 hour before
+   *  reporting reopens until then. Refused once it already runs to reporting, or reporting has
+   *  passed. Phone and WhatsApp rates follow the new end. */
   async extendBidWindow(tenantId: string, actorId: string, loadId: string): Promise<LoadBidsView> {
     try {
       const load = await this.assertLoad(tenantId, loadId);
@@ -500,12 +517,17 @@ export class LoadBidService {
       if (!posting) throw new NotFoundError('Posting not found');
 
       const now = this.now();
-      const before = bidWindowClosesAt(posting.createdAt, posting.bidWindowExtraMinutes);
-      // createdAt + 4 h + extra = now + 4 h  →  extra = the minutes since the load was sent.
-      const sinceSent = Math.ceil((now.getTime() - posting.createdAt.getTime()) / 60_000);
-      const extraMinutes = Math.max(posting.bidWindowExtraMinutes, sinceSent);
+      const window: Required<BidWindow> = {
+        sentAt: posting.createdAt,
+        reportingAt: posting.pickupAt,
+        extraMinutes: posting.bidWindowExtraMinutes,
+      };
+      const blocker = extendBlocker(window, now);
+      if (blocker) throw new ConflictError(blocker);
+      const before = bidWindowClosesAt(window);
+      const extraMinutes = extraMinutesToReporting(window);
       await this.bidRepository.setBidWindowExtraMinutes(tenantId, posting.id, extraMinutes);
-      const closesAt = bidWindowClosesAt(posting.createdAt, extraMinutes);
+      const closesAt = bidWindowClosesAt({ ...window, extraMinutes });
 
       await this.auditService.log({
         tenantId,
@@ -526,7 +548,7 @@ export class LoadBidService {
   }
 
   /** The shipper types in a rate one of their transporters gave by phone — allowed until bidding
-   *  closes at 4 hours, with a reason. A transporter quoting again revises its live bid. */
+   *  closes (1 hour before reporting), with a reason. A transporter quoting again revises its live bid. */
   async recordBid(
     tenantId: string,
     actorId: string,
@@ -548,8 +570,8 @@ export class LoadBidService {
       }
 
       const now = this.now();
-      const { sentAt, extraMinutes } = await this.windowOf(load);
-      const timingError = manualRateError(sentAt, now, extraMinutes);
+      const window = await this.windowOf(load);
+      const timingError = manualRateError(window, now);
       if (timingError) throw new ConflictError(timingError);
 
       await this.transporterService.getTransporter(tenantId, input.transporterId);
@@ -597,7 +619,7 @@ export class LoadBidService {
             rate,
             vehicleNumber,
             channel: 'web',
-            expiresAt: bidWindowClosesAt(sentAt, extraMinutes),
+            expiresAt: bidWindowClosesAt(window),
             enteredBy: actorId,
             entryReason: input.reason ?? null,
             rateHistory: [step],
@@ -613,8 +635,8 @@ export class LoadBidService {
 
   /** The transporter's own WhatsApp reply (Accept at the target rate, or a typed rate). Same bid
    *  as a web quote, with channel `whatsapp` and no entering user. Unlike a phone rate the shipper
-   *  types in there is no 30-minute wait — the transporter is quoting directly — but the 4-hour
-   *  window still applies. A transporter quoting again revises its live bid; the truck number is
+   *  types in there is no 30-minute wait — the transporter is quoting directly — but the bid
+   *  window (closes 1 hour before reporting) still applies. A transporter quoting again revises its live bid; the truck number is
    *  still asked for and entered as today (setBidTruck). */
   async recordWhatsappBid(
     tenantId: string,
@@ -630,8 +652,8 @@ export class LoadBidService {
       }
       const now = this.now();
       const window = await this.windowOf(load);
-      const closesAt = bidWindowClosesAt(window.sentAt, window.extraMinutes);
-      if (now >= closesAt) throw new ConflictError('Bidding on this load has closed');
+      const closesAt = bidWindowClosesAt(window);
+      if (now >= closesAt) throw new ConflictError(BIDDING_CLOSED_MESSAGE);
 
       let recipientId: string | null = null;
       if (load.postingId) {

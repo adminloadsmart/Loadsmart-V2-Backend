@@ -363,7 +363,7 @@ const ROWS: Row[] = [
     permissions: [LS_PLACEMENT],
     schema: v.extendBidWindow,
     description:
-      'Extend bid window: 1–24 more hours (with a reason) on a market load still taking bids. It applies to every bidder; a window that already closed reopens from now.',
+      'Extend bid window: 1–24 more hours (with a reason) on a market load still taking bids. It applies to every bidder. Bidding normally closes 1 hour before the truck reporting time, and an extension never takes it past reporting: 409 once it already runs to reporting, or reporting has passed.',
   },
   {
     method: 'post',

@@ -30,8 +30,9 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
       "The load's bids — live bids ranked best first (a bid that can be accepted, then the " +
         'lowest rate, then the earliest), followed by accepted/rejected/expired ones. A bid with ' +
         'no truck number, or whose truck failed its check, is listed with `canAccept: false` and ' +
-        'the reason in `acceptBlocker`. Bids expire 4 hours after the load was sent ' +
-        '(`biddingClosesAt`); expiry is applied on read.',
+        'the reason in `acceptBlocker`. Bidding closes 1 hour before the truck reporting time ' +
+        '(`biddingClosesAt`; at reporting itself when the load was posted with less than an hour ' +
+        'to go, or after an Extend); expiry is applied on read.',
     ),
     request: { params: v.listBids.shape.params },
     responses: { 200: { description: '{ loadId, loadStatus, biddingClosesAt, bids[] }' } },
@@ -44,7 +45,7 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
     operationId: 'loads.recordBid',
     ...manageDispatch(
       'Record a rate one of the shipper’s own transporters gave by phone, on a market load. ' +
-        'Allowed until bidding closes 4 hours after the load was sent; ' +
+        'Allowed until bidding closes (1 hour before the truck reporting time); ' +
         '`reason` is optional; the shipper’s name is logged. The transporter must be ' +
         'one the posting went to. Quoting again revises the transporter’s live bid. The ' +
         'first bid moves the load to Bids received.',
@@ -353,9 +354,9 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
     operationId: 'loads.extendBidWindow',
     ...manageDispatch(
       '"Extend" on a market load still taking bids (Created or Bids received, nothing accepted): ' +
-        'the bid window restarts and closes 4 hours from now — a closed window reopens. A window ' +
-        'Loadsmart Placement already pushed later is kept. Returns the bid list with the new ' +
-        '`biddingClosesAt`.',
+        'bidding then runs until the truck reporting time, the latest it can go — a window that ' +
+        'closed 1 hour before reporting reopens. 409 once it already runs to reporting, or ' +
+        'reporting has passed. Returns the bid list with the new `biddingClosesAt`.',
     ),
     request: { params: v.extendBidWindow.shape.params },
     responses: {

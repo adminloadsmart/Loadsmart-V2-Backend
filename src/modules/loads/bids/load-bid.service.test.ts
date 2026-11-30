@@ -237,11 +237,21 @@ describe('LoadBidService.recordWhatsappBid', () => {
     code: 'LOAD-0042',
   } as unknown as LoadEntity;
 
-  function whatsappSetup(options: { postedAt: Date; live?: LoadBidEntity | null }) {
+  function whatsappSetup(options: {
+    postedAt: Date;
+    reportingAt?: Date;
+    live?: LoadBidEntity | null;
+  }) {
+    // Reporting 5 h from now unless a test says otherwise: bidding closes 4 h from now.
+    const reportingAt = options.reportingAt ?? new Date(NOW.getTime() + 5 * 60 * 60 * 1000);
     const created: unknown[] = [];
     const updated: unknown[] = [];
     const bidRepository = {
-      findPosting: vi.fn(async () => ({ createdAt: options.postedAt })),
+      findPosting: vi.fn(async () => ({
+        createdAt: options.postedAt,
+        pickupAt: reportingAt,
+        bidWindowExtraMinutes: 0,
+      })),
       findTransporterRecipient: vi.fn(async () => ({ id: 'recipient-1' })),
       findLive: vi.fn(async () => options.live ?? null),
       create: vi.fn(async (data: Record<string, unknown>) => {
@@ -295,8 +305,12 @@ describe('LoadBidService.recordWhatsappBid', () => {
     expect(view.channel).toBe('whatsapp');
   });
 
-  it('refuses once the 4-hour window has closed', async () => {
-    const { service } = whatsappSetup({ postedAt: new Date(NOW.getTime() - 5 * 60 * 60 * 1000) });
+  it('refuses once bidding has closed, 1 hour before reporting', async () => {
+    // Reporting in 30 min: bidding closed 30 min ago.
+    const { service } = whatsappSetup({
+      postedAt: new Date(NOW.getTime() - 5 * 60 * 60 * 1000),
+      reportingAt: new Date(NOW.getTime() + 30 * 60 * 1000),
+    });
     await expect(
       service.recordWhatsappBid('tenant-1', 'load-1', {
         transporterId: 'transporter-1',
@@ -325,8 +339,14 @@ describe('LoadBidService.recordWhatsappBid', () => {
 
 describe('Extending the bid window', () => {
   const SENT = new Date('2026-10-27T07:00:00Z'); // 3 h before NOW
+  const REPORTING = new Date('2026-10-27T14:00:00Z'); // bidding closes 13:00
 
-  function extendSetup(current: Partial<LoadEntity> = {}, extraMinutes = 0, sent = SENT) {
+  function extendSetup(
+    current: Partial<LoadEntity> = {},
+    extraMinutes = 0,
+    reportingAt = REPORTING,
+    sent = SENT,
+  ) {
     const marketLoad = {
       ...load,
       status: 'created',
@@ -336,6 +356,7 @@ describe('Extending the bid window', () => {
     const posting = {
       id: 'posting-1',
       createdAt: sent,
+      pickupAt: reportingAt,
       bidWindowExtraMinutes: extraMinutes,
     };
     const bidRepository = {
@@ -364,38 +385,37 @@ describe('Extending the bid window', () => {
     return { service, bidRepository, audit };
   }
 
-  it('restarts the window at 4 hours from now and logs it', async () => {
+  it('moves the close from 1 h before reporting to reporting itself, and logs it', async () => {
     const { service, bidRepository, audit } = extendSetup();
     const view = await service.extendBidWindow('tenant-1', 'user-1', 'load-1');
 
     expect(bidRepository.setBidWindowExtraMinutes).toHaveBeenCalledWith(
       'tenant-1',
       'posting-1',
-      180,
+      60,
     );
     expect(view.biddingClosesAt).toBe('2026-10-27T14:00:00.000Z');
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'LOAD_BID_WINDOW_EXTENDED',
         newData: expect.objectContaining({
-          closedAt: '2026-10-27T11:00:00.000Z',
+          closedAt: '2026-10-27T13:00:00.000Z',
           closesAt: '2026-10-27T14:00:00.000Z',
         }),
       }),
     );
   });
 
-  it('reopens a window that already closed', async () => {
-    // Sent 6 h ago: its 4 h window closed 2 h ago.
-    const { service } = extendSetup({}, 0, new Date('2026-10-27T04:00:00Z'));
+  it('reopens a window that already closed, until reporting', async () => {
+    // Reporting at 10:30: bidding closed at 09:30, half an hour ago.
+    const { service } = extendSetup({}, 0, new Date('2026-10-27T10:30:00Z'));
     const view = await service.extendBidWindow('tenant-1', 'user-1', 'load-1');
-    expect(new Date(view.biddingClosesAt!).getTime()).toBe(NOW.getTime() + 4 * 60 * 60 * 1000);
+    expect(view.biddingClosesAt).toBe('2026-10-27T10:30:00.000Z');
   });
 
   it('brings back the bids that lapsed with the old window', async () => {
-    // Sent 6 h ago: the window — and the bids on it — ran out 2 h ago.
-    const { service, bidRepository } = extendSetup({}, 0, new Date('2026-10-27T04:00:00Z'));
-    const lapsed = new Date('2026-10-27T08:00:00Z');
+    const { service, bidRepository } = extendSetup({}, 0, new Date('2026-10-27T10:30:00Z'));
+    const lapsed = new Date('2026-10-27T09:30:00Z');
     const bids = [
       {
         ...bid,
@@ -425,10 +445,13 @@ describe('Extending the bid window', () => {
 
     const view = await service.extendBidWindow('tenant-1', 'user-1', 'load-1');
 
-    const closesAt = new Date(NOW.getTime() + 4 * 60 * 60 * 1000);
     // Loadsmart's bid is live again; the transporter's older bid stays lapsed behind its newer,
     // rejected one.
-    expect(bidRepository.reopen).toHaveBeenCalledWith('tenant-1', ['ls-1'], closesAt);
+    expect(bidRepository.reopen).toHaveBeenCalledWith(
+      'tenant-1',
+      ['ls-1'],
+      new Date('2026-10-27T10:30:00Z'),
+    );
     expect(view.bids.map((item) => [item.id, item.status])).toEqual([
       ['ls-1', 'received'],
       ['t-old', 'expired'],
@@ -436,15 +459,19 @@ describe('Extending the bid window', () => {
     ]);
   });
 
-  it('keeps a window Placement already pushed later', async () => {
+  it('refuses once bidding already runs to reporting', async () => {
     const { service, bidRepository } = extendSetup({}, 600);
-    const view = await service.extendBidWindow('tenant-1', 'user-1', 'load-1');
-    expect(bidRepository.setBidWindowExtraMinutes).toHaveBeenCalledWith(
-      'tenant-1',
-      'posting-1',
-      600,
+    await expect(service.extendBidWindow('tenant-1', 'user-1', 'load-1')).rejects.toThrow(
+      /already runs until/,
     );
-    expect(view.biddingClosesAt).toBe('2026-10-27T21:00:00.000Z');
+    expect(bidRepository.setBidWindowExtraMinutes).not.toHaveBeenCalled();
+  });
+
+  it('refuses once the reporting time has passed', async () => {
+    const { service } = extendSetup({}, 0, new Date('2026-10-27T09:00:00Z'));
+    await expect(service.extendBidWindow('tenant-1', 'user-1', 'load-1')).rejects.toThrow(
+      /reporting time has passed/,
+    );
   });
 
   it('refuses an indent, and a load whose bid is accepted', async () => {

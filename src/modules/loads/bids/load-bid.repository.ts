@@ -7,6 +7,7 @@ import { LoadPostingEntity } from '../load-posting/entities/load-posting.entity'
 import { LoadRecipientEntity } from '../load-posting/entities/load-recipient.entity';
 import { UserEntity } from '../../auth/entities/user.entity';
 import { LoadBidEntity } from './load-bid.entity';
+import { RequisitionEntity } from '../entities/requisition.entity';
 import { CreateLoadBidData } from '../utils/load-bid.interface';
 
 export class LoadBidRepository {
@@ -14,12 +15,14 @@ export class LoadBidRepository {
   private readonly postings: Repository<LoadPostingEntity>;
   private readonly recipients: Repository<LoadRecipientEntity>;
   private readonly users: Repository<UserEntity>;
+  private readonly requisitions: Repository<RequisitionEntity>;
 
   constructor(dataSource: DataSource) {
     this.bids = dataSource.getRepository(LoadBidEntity);
     this.postings = dataSource.getRepository(LoadPostingEntity);
     this.recipients = dataSource.getRepository(LoadRecipientEntity);
     this.users = dataSource.getRepository(UserEntity);
+    this.requisitions = dataSource.getRepository(RequisitionEntity);
   }
 
   /** Full names of the users who entered bids — a shipper user or Loadsmart staff alike, so the
@@ -192,7 +195,16 @@ export class LoadBidRepository {
     });
   }
 
-  /** Minutes added to the posting's 4-hour bid window ("Extend"). */
+  /** The pickup date (YYYY-MM-DD) of the requisition a load was planned from, or null. */
+  async findRequisitionPickupDate(tenantId: string, requisitionId: string): Promise<string | null> {
+    const requisition = await this.requisitions.findOne({
+      where: { tenantId, id: requisitionId },
+      select: { id: true, pickupDate: true },
+    });
+    return requisition?.pickupDate ?? null;
+  }
+
+  /** Minutes added to the posting's bid window ("Extend"); the close never passes reporting. */
   async setBidWindowExtraMinutes(tenantId: string, postingId: string, minutes: number) {
     await this.postings.update({ tenantId, id: postingId }, { bidWindowExtraMinutes: minutes });
   }

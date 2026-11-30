@@ -30,6 +30,10 @@ export interface TransporterOffer {
   /** The load's transporter: the indent's contracted one (null on market loads until assigned). */
   loadTransporterId: string | null;
   postedAt: Date;
+  /** The truck's reporting time — bidding closes 1 hour before it. */
+  reportingAt: Date;
+  /** Minutes added to the bid window by Extend (Placement or the shipper). */
+  bidWindowExtraMinutes: number;
   priceMode: PriceMode | null;
   /** Target rate (market, set_target) or contract rate (indent). */
   postedRate: string | null;
@@ -139,7 +143,15 @@ export function transporterStage(
   }
   if (offer.postingType !== 'market_fleet') return 'closed';
   if (offer.loadStatus !== 'created' && offer.loadStatus !== 'bids_received') return 'closed';
-  if (now >= bidWindowClosesAt(offer.postedAt)) return 'closed';
+  if (
+    now >=
+    bidWindowClosesAt({
+      sentAt: offer.postedAt,
+      reportingAt: offer.reportingAt,
+      extraMinutes: offer.bidWindowExtraMinutes,
+    })
+  )
+    return 'closed';
   if (liveBid) return liveBid.vehicleNumber ? 'offered' : 'awaiting_truck';
   if (lastAnswer === 'rejected') return 'closed';
   return lastAnswer === 'negotiating' ? 'awaiting_rate' : 'offered';

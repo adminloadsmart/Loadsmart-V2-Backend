@@ -147,7 +147,8 @@ export interface CounterAnswerInput {
 export interface LoadBidsView {
   loadId: string;
   loadStatus: LoadStatus;
-  /** When bidding closes — 4 hours after the load was sent; null for indent. */
+  /** When bidding closes — 1 hour before the truck reporting time (see bidWindowClosesAt); null
+   *  for indent. */
   biddingClosesAt: string | null;
   bids: BidView[];
 }

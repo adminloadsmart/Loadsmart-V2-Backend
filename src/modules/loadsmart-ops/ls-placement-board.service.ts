@@ -7,7 +7,7 @@ import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadRecipientEntity } from '../loads/load-posting/entities/load-recipient.entity';
 import { PostAddress } from '../loads/load-posting/utils/load-posting.types';
-import { BID_WINDOW_MS, bidWindowClosesAt } from '../loads/bids/bid-rules';
+import { bidWindowClosesAt, extendBlocker } from '../loads/bids/bid-rules';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { SettingsReader } from '../settings/settings.types';
 import { ConsoleRepository } from './console.repository';
@@ -698,7 +698,9 @@ export class LsPlacementBoardService extends LsServiceBase {
 
   // --- Bid window and requirement ------------------------------------------------------------
 
-  /** "Extend bid window": adds hours to the load's bid window (it applies to every bidder). */
+  /** "Extend bid window": adds hours to the load's bid window (it applies to every bidder). The
+   *  close never passes the truck's reporting time, so this is refused once it runs to reporting,
+   *  or reporting has passed. */
   async extendBidWindow(actorId: string, sourcingId: string, hours: number, reason?: string) {
     try {
       if (hours < 1 || hours > MAX_BID_WINDOW_EXTENSION_HOURS) {
@@ -718,13 +720,18 @@ export class LsPlacementBoardService extends LsServiceBase {
       const postings = this.dataSource.getRepository(LoadPostingEntity);
       const posting = await postings.findOneBy({ id: load.postingId });
       if (!posting) throw new NotFoundError('Posting not found');
-      const before = bidWindowClosesAt(posting.createdAt, posting.bidWindowExtraMinutes);
-      // A window that already closed reopens from now, not from its old end.
-      const now = this.now();
-      const extraFromNow = before < now ? Math.ceil((now.getTime() - before.getTime()) / 60000) : 0;
-      const extraMinutes = posting.bidWindowExtraMinutes + extraFromNow + hours * 60;
+      const window = {
+        sentAt: posting.createdAt,
+        reportingAt: posting.pickupAt,
+        extraMinutes: posting.bidWindowExtraMinutes,
+      };
+      const blocker = extendBlocker(window, this.now());
+      if (blocker) throw new ConflictError(blocker);
+      const before = bidWindowClosesAt(window);
+      // bidWindowClosesAt caps the close at reporting, however many hours are added.
+      const extraMinutes = posting.bidWindowExtraMinutes + hours * 60;
       await postings.update({ id: posting.id }, { bidWindowExtraMinutes: extraMinutes });
-      const closesAt = bidWindowClosesAt(posting.createdAt, extraMinutes);
+      const closesAt = bidWindowClosesAt({ ...window, extraMinutes });
       await this.step(sourcing, actorId, 'bid_window_extended', 'LS_BID_WINDOW_EXTENDED', {
         hours,
         reason: reason ?? null,
@@ -867,13 +874,19 @@ export class LsPlacementBoardService extends LsServiceBase {
 
   // --- Helpers -------------------------------------------------------------------------------
 
+  /** Bidding closes 1 hour before the truck's reporting time (later if extended, never past
+   *  reporting). `hours` is the window's full length, posting to close. */
   private bidWindow(
-    posting: Pick<LoadPostingEntity, 'createdAt' | 'bidWindowExtraMinutes'> | null,
+    posting: Pick<LoadPostingEntity, 'createdAt' | 'pickupAt' | 'bidWindowExtraMinutes'> | null,
   ) {
     if (!posting) return null;
-    const closesAt = bidWindowClosesAt(posting.createdAt, posting.bidWindowExtraMinutes);
+    const closesAt = bidWindowClosesAt({
+      sentAt: posting.createdAt,
+      reportingAt: posting.pickupAt,
+      extraMinutes: posting.bidWindowExtraMinutes,
+    });
     return {
-      hours: Math.round(((BID_WINDOW_MS / 60000 + posting.bidWindowExtraMinutes) / 60) * 10) / 10,
+      hours: Math.round(((closesAt.getTime() - posting.createdAt.getTime()) / 3_600_000) * 10) / 10,
       extendedByMinutes: posting.bidWindowExtraMinutes,
       opensAt: posting.createdAt,
       closesAt,
