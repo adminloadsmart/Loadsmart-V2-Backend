@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { QueryFailedError } from 'typeorm';
 import { ConflictError } from '../../../shared/errors';
 import type { AuditService } from '../../audit/audit.service';
 import type { CodeSequenceRepository } from '../../loads/code-sequence/code-sequence.repository';
@@ -176,5 +177,34 @@ describe('transporter import GSTIN checks', () => {
     );
     expect(result.valid).toHaveLength(0);
     expect(result.errors[0]).toMatchObject({ row: 2, field: 'GSTIN' });
+  });
+});
+
+describe('two saves of one GSTIN at the same time', () => {
+  it('turns the unique-index violation into a 409', async () => {
+    const violation = new QueryFailedError('INSERT', [], {
+      code: '23505',
+      constraint: 'transporters_tenant_gstin_active_unique',
+    } as unknown as Error);
+    const svc = new TransporterService(
+      {
+        findByPhone: vi.fn().mockResolvedValue(null),
+        findByGstin: vi.fn().mockResolvedValue(null),
+        transaction: vi.fn().mockRejectedValue(violation),
+      } as unknown as TransporterRepository,
+      { log: vi.fn() } as unknown as AuditService,
+      {} as CodeSequenceRepository,
+      { resolveVerified: vi.fn().mockResolvedValue(null) } as unknown as GstVerificationService,
+      {} as MasterUsageRepository,
+      {} as IdfyClient,
+    );
+
+    const save = svc.create(TENANT, 'actor', viewer, {
+      name: 'B',
+      phone: '9876543210',
+      gstin: GSTIN,
+    });
+    await expect(save).rejects.toThrow(ConflictError);
+    await expect(save).rejects.toThrow(`A transporter with GSTIN "${GSTIN}" already exists`);
   });
 });

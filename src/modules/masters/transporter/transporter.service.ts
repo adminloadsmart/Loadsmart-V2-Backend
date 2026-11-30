@@ -9,6 +9,7 @@ import { CodeSequenceRepository } from '../../loads/code-sequence/code-sequence.
 import { formatTransporterCode } from '../../loads/utils/code.util';
 import { GstVerificationService, gstNameMatches } from '../gst/gst.service';
 import { MasterUsageRepository } from '../masters.usage';
+import { isUniqueViolation } from '../../maintenance/utils/unique-violation';
 import { GstinOwnerLookup, gstinUsedByCustomer } from '../gstin-owner';
 import { PAYMENTS_MANAGE } from '../../../shared/constants/permissions';
 import {
@@ -217,6 +218,12 @@ export function nameMismatchTransporterGstColumns(
   };
 }
 
+/** Lost the race on transporters_tenant_gstin_active_unique (two saves of one GSTIN at once). */
+const isGstinTaken = (error: unknown) =>
+  isUniqueViolation(error) &&
+  (error as { driverError?: { constraint?: string } }).driverError?.constraint ===
+    'transporters_tenant_gstin_active_unique';
+
 export class TransporterService {
   constructor(
     private readonly repository: TransporterRepository,
@@ -323,6 +330,8 @@ export class TransporterService {
       });
       return toTransporterView(transporter, undefined, viewer);
     } catch (error) {
+      if (isGstinTaken(error))
+        throw new ConflictError(`A transporter with GSTIN "${input.gstin}" already exists`);
       rethrow(error, 'Failed to create transporter');
     }
   }
@@ -568,6 +577,8 @@ export class TransporterService {
       });
       return toTransporterView(updated, await this.repository.statsFor(tenantId, id), viewer);
     } catch (error) {
+      if (isGstinTaken(error))
+        throw new ConflictError(`A transporter with GSTIN "${input.gstin}" already exists`);
       rethrow(error, 'Failed to update transporter');
     }
   }
