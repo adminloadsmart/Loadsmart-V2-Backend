@@ -537,6 +537,15 @@ export class LoadsmartOpsController {
       201,
     );
 
+  lookupDriver = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { licenceNumber, mobile } = req.query as { licenceNumber?: string; mobile?: string };
+    this.out(
+      req,
+      res,
+      await this.sourcing.lookupDriver(req.params.loadId, { licenceNumber, mobile }),
+    );
+  };
+
   nameDriver = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.sourcing.nameDriver(req.user!.id, req.params.loadId, req.body));
 
@@ -832,4 +841,14 @@ export class LoadsmartShipperController {
       res,
       await this.service.documentsBundle(requireTenantId(req), req.user!.role, req.params.loadId),
     );
+  documentsZip = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { fileName, buffer } = await this.service.documentsZip(
+      requireTenantId(req),
+      req.user!.role,
+      req.params.loadId,
+    );
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  };
 }

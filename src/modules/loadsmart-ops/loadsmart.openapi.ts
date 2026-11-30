@@ -165,6 +165,15 @@ const ROWS: Row[] = [
       "Send several broker bids to the shipper at once, each as its own Loadsmart bid (same rules as send-bid). One that can't go — margin, failed truck — is listed in `failed` with the reason and does not stop the others. Returns { sent: [{ partnerBidId, bidId }], failed: [{ partnerBidId, reason }] }.",
   },
   {
+    method: 'get',
+    path: `${OPS}/loads/{loadId}/driver/lookup`,
+    op: 'loadsmart.lookupDriver',
+    permissions: [LS_PLACEMENT],
+    schema: v.lookupDriver,
+    description:
+      "The driver already on file for a licence number and/or mobile (drivers are one row per person, across tenants), so Verify truck & driver can fill the form. Returns { driver: { id, fullName, mobile, licenceNumber, dateOfBirth } | null, conflict: string | null } — `conflict` when the licence and mobile belong to two different drivers, or the mobile's driver has another licence on file; naming the driver is refused with the same message.",
+  },
+  {
     method: 'post',
     path: `${OPS}/loads/{loadId}/driver`,
     op: 'loadsmart.nameDriver',
@@ -1059,7 +1068,16 @@ const ROWS: Row[] = [
     path: `${LOADS}/loads/{loadId}/documents-bundle`,
     op: 'loads.documentsBundle',
     schema: v.load,
-    description: 'Every document on the load with download URLs, the load memo and the payments.',
+    description:
+      "Every document on the load with download URLs (one gone from storage has downloadUrl null), the load memo and the payments. Includes the register's papers with no load column: load memo PDF, loading and damage photos, stamped invoice, payment and charge proofs, driver papers.",
+  },
+  {
+    method: 'get',
+    path: `${LOADS}/loads/{loadId}/documents-bundle/zip`,
+    op: 'loads.documentsZip',
+    schema: v.load,
+    description:
+      'Download all: every file in the documents bundle as one zip (`LOAD-XXXX-documents.zip`, application/zip). A file that could not be fetched is listed in missing.txt inside the zip.',
   },
   {
     method: 'post',

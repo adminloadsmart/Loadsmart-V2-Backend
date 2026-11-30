@@ -12,7 +12,7 @@ import type {
   CounterBidInput,
   IndentAcceptanceInput,
 } from '../utils/load-bid.interface';
-import { AcceptMemoInput, NameDriverInput } from '../utils/load-memo.interface';
+import { AcceptMemoInput, NameDriverInput, RejectMemoInput } from '../utils/load-memo.interface';
 import type {
   ManualDriverCheckInput,
   ManualTruckCheckInput,
@@ -250,6 +250,8 @@ export class LoadSourcingController {
       requireTenantId(req),
       req.user!.id,
       req.params.loadId,
+      'shipper',
+      (req.body ?? {}) as RejectMemoInput,
     );
     respond(res, memo);
   };

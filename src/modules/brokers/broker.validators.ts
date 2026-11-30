@@ -15,6 +15,13 @@ const mobile = z
   .trim()
   .regex(/^\d{10}$/, 'Must be a 10-digit mobile number');
 const place = z.string().trim().min(1).max(100);
+
+/** Drops a destination repeated in the list (any case) — "Maharashtra ⇢ Maharashtra, Maharashtra". */
+const uniquePlaces = (places: string[]) =>
+  places.filter(
+    (place, index) =>
+      places.findIndex((other) => other.toLowerCase() === place.toLowerCase()) === index,
+  );
 const optionalText = (max: number) =>
   z
     .string()
@@ -103,7 +110,10 @@ export const brokerValidators = {
         phone: mobile.optional(),
         isOnWhatsapp: z.boolean().optional(),
         claimedLane: z
-          .object({ origin: place, destinations: z.array(place).min(1).max(20) })
+          .object({
+            origin: place,
+            destinations: z.array(place).min(1).max(20).transform(uniquePlaces),
+          })
           .strict()
           .optional(),
         truckerSalesName: z.string().trim().max(150).nullable().optional(),

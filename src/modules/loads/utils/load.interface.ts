@@ -115,6 +115,9 @@ export interface TransporterInvoiceInput {
   fileKey: string;
   invoiceNumber?: string;
   amount?: number;
+  /** Save an amount that differs from what is owed; the reason is then required. */
+  confirmMismatch?: boolean;
+  mismatchReason?: string;
 }
 
 export interface ReviewPodInput {

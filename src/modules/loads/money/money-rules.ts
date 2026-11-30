@@ -45,7 +45,14 @@ export const LOAD_WITHDRAWABLE_STAGES: readonly LoadStatus[] = ['created', 'bids
 /** The reason code a withdrawal is recorded under when none is picked. */
 export const WITHDRAW_DEFAULT_REASON = 'shipper_cancelled';
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
+export const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/** Rupee rounding allowed between two money amounts that should match (invoice vs owed, balance
+ *  paid vs due). */
+export const MONEY_TOLERANCE = 1;
+
+/** The transporter's invoice differs from what is owed — re-send with confirmMismatch. */
+export const INVOICE_AMOUNT_MISMATCH = 'INVOICE_AMOUNT_MISMATCH';
 
 export interface MoneyLoad {
   freightType: 'per_ton' | 'flat' | null;

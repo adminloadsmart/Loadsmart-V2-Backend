@@ -235,6 +235,15 @@ export class LoadBidRepository {
     return requisition?.pickupDate ?? null;
   }
 
+  /** The loading point of the requisition a load was planned from, or null. */
+  async findRequisitionLoadingPoint(tenantId: string, requisitionId: string) {
+    const requisition = await this.requisitions.findOne({
+      where: { tenantId, id: requisitionId },
+      relations: { loadingPoint: true },
+    });
+    return requisition?.loadingPoint ?? null;
+  }
+
   /** Minutes added to the posting's bid window ("Extend"); the close never passes reporting. */
   async setBidWindowExtraMinutes(tenantId: string, postingId: string, minutes: number) {
     await this.postings.update({ tenantId, id: postingId }, { bidWindowExtraMinutes: minutes });

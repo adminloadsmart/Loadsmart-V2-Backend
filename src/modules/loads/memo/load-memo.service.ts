@@ -6,6 +6,7 @@ import { LoadEntity } from '../entities/load.entity';
 import { LoadBidRepository } from '../bids/load-bid.repository';
 import { SettingsReader } from '../../settings/settings.types';
 import { MemoStatus } from '../utils/loads.types';
+import { humanizeStatus } from '../../../shared/utils/humanize';
 import { LoadMemoEntity } from './load-memo.entity';
 import { LoadMemoRepository } from './load-memo.repository';
 import { LoadVerificationService } from '../verification/load-verification.service';
@@ -18,6 +19,7 @@ import {
   NameDriverOptions,
   NameDriverRefusalDetails,
   NameDriverResult,
+  RejectMemoInput,
 } from '../utils/load-memo.interface';
 import { NAME_DRIVER_REFUSALS } from './load-memo.constants';
 import {
@@ -32,7 +34,11 @@ import { LoadDocumentService } from '../documents/load-document.service';
 import { buildMemoPdfContent, renderMemoPdf } from './memo-pdf';
 import { FailedCheck, LoadPartyNotifier } from '../utils/load-party-notifier.interface';
 import type { LoadEventNotifier } from '../../notifications/notifications.interface';
-import type { DriverLicenceLookup } from '../core/tracking-source.hook';
+import type {
+  DriverAccountMatcher,
+  DriverLicenceLookup,
+  DriverOnRecord,
+} from '../core/tracking-source.hook';
 
 /** A sent memo past its hour is expired, whatever the row still says. */
 export function effectiveMemoStatus(memo: LoadMemoEntity, now: Date): MemoStatus {
@@ -68,18 +74,54 @@ export class LoadMemoService {
 
   /** The driver account behind a mobile number, so a named market / indent driver who has the app
    *  is tracked by it (tracking-source.hook.ts createDriverAccountMatcher). */
-  private matchDriverAccount?: (driverNumber: string | null) => Promise<string | null>;
+  private matchDriverAccount?: DriverAccountMatcher;
 
-  setDriverAccountMatcher(matcher: (driverNumber: string | null) => Promise<string | null>): void {
+  setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
     this.matchDriverAccount = matcher;
   }
 
-  /** The driver already on file with a licence number (tracking-source.hook.ts
-   *  createDriverLicenceLookup) — naming that licence uses the record's name, mobile and DOB. */
-  private findDriverByLicence?: DriverLicenceLookup;
+  /** The driver already on file by licence or mobile (tracking-source.hook.ts
+   *  createDriverLicenceLookup) — naming that driver uses the record's name, mobile and DOB. */
+  private findDriver?: DriverLicenceLookup;
 
   setDriverLicenceLookup(lookup: DriverLicenceLookup): void {
-    this.findDriverByLicence = lookup;
+    this.findDriver = lookup;
+  }
+
+  /**
+   * The driver on file for this licence or mobile — one person per driver, so the memo never
+   * names a second "driver" for someone we already know. Licence first; else the mobile's owner,
+   * unless a different licence is on file for them. A licence and a mobile that belong to two
+   * different drivers, or a mobile whose owner has another licence, is a conflict to fix.
+   */
+  async resolveDriverOnRecord(
+    licenceNumber: string | null | undefined,
+    mobile: string | null | undefined,
+  ): Promise<{ driver: DriverOnRecord | null; conflict: string | null }> {
+    const licence = licenceNumber?.replace(/[\s-]+/g, '').toUpperCase() || null;
+    const [byLicence, byMobile] = await Promise.all([
+      licence ? (this.findDriver?.byLicence(licence) ?? null) : null,
+      mobile ? (this.findDriver?.byMobile(mobile) ?? null) : null,
+    ]);
+    if (byLicence && byMobile && byLicence.id !== byMobile.id) {
+      return {
+        driver: null,
+        conflict:
+          `Licence ${licence} belongs to ${byLicence.fullName}` +
+          `${byLicence.mobile ? ` (${byLicence.mobile})` : ''}, but mobile ${mobile} belongs to ` +
+          `${byMobile.fullName}. Check which driver is on this truck.`,
+      };
+    }
+    if (byLicence) return { driver: byLicence, conflict: null };
+    if (byMobile && licence && byMobile.licenceNumber && byMobile.licenceNumber !== licence) {
+      return {
+        driver: null,
+        conflict:
+          `Mobile ${mobile} belongs to ${byMobile.fullName}, whose licence on file is ` +
+          `${byMobile.licenceNumber}. Enter that licence, or a different mobile for this driver.`,
+      };
+    }
+    return { driver: byMobile, conflict: null };
   }
 
   /** Told after every memo version is sent (the shipper gets it on WhatsApp — modules/messaging). */
@@ -138,6 +180,103 @@ export class LoadMemoService {
     return { ...rest, status: effectiveMemoStatus(memo, now) };
   }
 
+  /**
+   * A truck or driver already on a live trip (Assignment → Reached unloading) can't be named on
+   * this load — checked in EVERY tenant, since a market truck and its driver work for many
+   * shippers, and every time (also for a truck that came with the bid). The other load's code is
+   * only named when it is in the same tenant: codes repeat across tenants, and another shipper's
+   * load is not ours to show.
+   */
+  private async assertTruckAndDriverFree(
+    load: LoadEntity,
+    vehicleNumber: string,
+    driver: { licenceNumber: string; mobile: string; name: string },
+  ): Promise<void> {
+    const [truckClash, driverClash] = await Promise.all([
+      this.loadRepository.findOnRoadByVehicleNumberAnyTenant(vehicleNumber, load.id),
+      this.loadRepository.findOnRoadByDriverAnyTenant(driver, load.id),
+    ]);
+    const where = (clash: LoadEntity) => {
+      const stage = humanizeStatus(clash.status);
+      return {
+        text:
+          clash.tenantId === load.tenantId
+            ? `on load ${clash.code} (${stage})`
+            : `on another active trip (${stage})`,
+        details: {
+          clashStatus: stage,
+          ...(clash.tenantId === load.tenantId ? { clashLoadCode: clash.code } : {}),
+        },
+      };
+    };
+    if (truckClash) {
+      const { text, details } = where(truckClash);
+      throw new ConflictError(
+        `Truck ${vehicleNumber} is already ${text}. Name a different truck — the same truck can't be on two trips at once.`,
+        {
+          reason: NAME_DRIVER_REFUSALS.vehicleInUse,
+          vehicleNumber,
+          ...details,
+        } satisfies NameDriverRefusalDetails,
+      );
+    }
+    if (driverClash) {
+      const { text, details } = where(driverClash);
+      throw new ConflictError(
+        `Driver ${driver.name} (${driver.mobile}) is already ${text}. Name a different driver — the same driver can't be on two trips at once.`,
+        {
+          reason: NAME_DRIVER_REFUSALS.driverInUse,
+          driverName: driver.name,
+          ...details,
+        } satisfies NameDriverRefusalDetails,
+      );
+    }
+  }
+
+  /**
+   * Everything that can refuse a "name the driver" before anything is saved: the driver on file
+   * (licence / mobile conflicts), the truck number, and a truck or driver busy on another live
+   * trip. Returns the details to save — the record's, where the driver is on file.
+   */
+  private async prepareDriver(load: LoadEntity, input: NameDriverInput) {
+    const licenceNumber = input.licenceNumber.replace(/\s+/g, '').toUpperCase();
+    // A driver already on file (by licence, else mobile) is that driver: the record's name,
+    // mobile and date of birth are used (and checked on Sarathi), whatever was typed — so the
+    // load never shows a second name for the same person. A field missing on the record keeps
+    // the typed value.
+    const { driver: onRecord, conflict } = await this.resolveDriverOnRecord(
+      licenceNumber,
+      input.driverMobile,
+    );
+    if (conflict) throw new ConflictError(conflict);
+    const driverName = onRecord?.fullName || input.driverName;
+    const driverMobile = onRecord?.mobile ?? input.driverMobile;
+    const dateOfBirth = onRecord?.dateOfBirth ?? input.dateOfBirth;
+    const vehicleNumber = input.vehicleNumber
+      ? input.vehicleNumber.replace(/\s+/g, '').toUpperCase()
+      : load.vehicleNumber;
+    if (!vehicleNumber) {
+      const details: NameDriverRefusalDetails = { reason: NAME_DRIVER_REFUSALS.vehicleMissing };
+      throw new ValidationError('Add the truck number with the driver', details);
+    }
+    await this.assertTruckAndDriverFree(load, vehicleNumber, {
+      licenceNumber,
+      mobile: driverMobile,
+      name: driverName,
+    });
+    return { licenceNumber, onRecord, driverName, driverMobile, dateOfBirth, vehicleNumber };
+  }
+
+  /** Runs prepareDriver's refusals without saving anything — Placement calls it before it stores
+   *  the licence and RC photos, so a refused driver leaves nothing behind. */
+  async precheckDriver(tenantId: string, loadId: string, input: NameDriverInput): Promise<void> {
+    try {
+      await this.prepareDriver(await this.assertMemoLoad(tenantId, loadId), input);
+    } catch (error) {
+      rethrow(error, 'Failed to check the driver');
+    }
+  }
+
   /** The transporter names the driver — and the truck, when the load has none yet (not sent with
    *  the bid, or the truck was cancelled). The truck is checked on VAHAN and the licence on
    *  Sarathi; "the memo goes only when every detail is in and every check passes" — otherwise
@@ -156,40 +295,11 @@ export class LoadMemoService {
       if (isLoadsmartLoad(load) && !asLoadsmart) {
         throw new ConflictError("On a Loadsmart load, Loadsmart's placement team names the driver");
       }
-      const licenceNumber = input.licenceNumber.replace(/\s+/g, '').toUpperCase();
-      // A licence already on file names that driver: the record's name, mobile and date of birth
-      // are used (and checked on Sarathi), whatever was typed. A field missing on the record
-      // keeps the typed value.
-      const onRecord = (await this.findDriverByLicence?.(licenceNumber)) ?? null;
-      const driverName = onRecord?.fullName || input.driverName;
-      const driverMobile = onRecord?.mobile ?? input.driverMobile;
-      const dateOfBirth = onRecord?.dateOfBirth ?? input.dateOfBirth;
-      const vehicleNumber = input.vehicleNumber
-        ? input.vehicleNumber.replace(/\s+/g, '').toUpperCase()
-        : load.vehicleNumber;
-      if (!vehicleNumber) {
-        const details: NameDriverRefusalDetails = { reason: NAME_DRIVER_REFUSALS.vehicleMissing };
-        throw new ValidationError('Add the truck number with the driver', details);
-      }
-      if (vehicleNumber !== load.vehicleNumber) {
-        const clash = await this.loadRepository.findActiveByVehicleNumber(
-          tenantId,
-          vehicleNumber,
-          loadId,
-        );
-        if (clash) {
-          const details: NameDriverRefusalDetails = {
-            reason: NAME_DRIVER_REFUSALS.vehicleInUse,
-            vehicleNumber,
-          };
-          throw new ConflictError(
-            `Vehicle ${vehicleNumber} is already on an active load elsewhere (load ${clash.code})`,
-            details,
-          );
-        }
-      }
+      const { licenceNumber, onRecord, driverName, driverMobile, dateOfBirth, vehicleNumber } =
+        await this.prepareDriver(load, input);
       // Re-matched every time: a different mobile number unlinks the previous driver's account.
-      const driverId = (await this.matchDriverAccount?.(driverMobile)) ?? null;
+      // The driver on file is linked directly; otherwise the account behind the mobile, if any.
+      const driverId = onRecord?.id ?? (await this.matchDriverAccount?.(driverMobile))?.id ?? null;
       const updated = await this.loadRepository.update(tenantId, loadId, {
         vehicleNumber,
         driverId,
@@ -306,6 +416,75 @@ export class LoadMemoService {
     }
   }
 
+  /** The loading point master's contact: the load's own point, else the requisition's it was
+   *  planned from, else the posting's pickup point. */
+  private async pointContact(
+    load: LoadEntity,
+  ): Promise<{ name: string | null; phone: string | null }> {
+    let point = load.loadingPoint ?? null;
+    if (!point && load.requisitionId) {
+      point = await this.bidRepository.findRequisitionLoadingPoint(
+        load.tenantId,
+        load.requisitionId,
+      );
+    }
+    if (!point && load.postingId) {
+      point =
+        (await this.bidRepository.findPosting(load.tenantId, load.postingId))?.pickupLoadingPoint ??
+        null;
+    }
+    return { name: point?.contactPersonName ?? null, phone: point?.contactPersonNumber ?? null };
+  }
+
+  /** Renders the memo PDF (with the driver's papers) and stores it — at send, and again at accept
+   *  when the shipper sets the loading contact, so the accepted memo prints it. */
+  private async renderMemoFile(
+    load: LoadEntity,
+    uploader: string,
+    memo: {
+      reference: string;
+      sentAt: Date;
+      expiresAt: Date;
+      loadingContactName: string | null;
+      loadingContactPhone: string | null;
+    },
+  ) {
+    const { vehicleNumber, driverName, driverNumber } = load;
+    if (!vehicleNumber || !driverName || !driverNumber) {
+      throw new ConflictError('Name the truck and driver before the load memo');
+    }
+    const attachments = await this.driverAttachments(load);
+    const pdf = await renderMemoPdf({
+      ...buildMemoPdfContent({
+        ...memo,
+        loadCode: load.code,
+        transporterName:
+          (await this.loadRepository.findDetailById(load.tenantId, load.id))?.transporter?.name ??
+          null,
+        vehicleNumber,
+        driverName,
+        driverMobile: driverNumber,
+        driverLicenceNumber: load.driverLicenceNumber,
+        freightType: load.freightType,
+        freightValue: load.freightValue,
+        advancePercentage: load.advancePercentage,
+        balancePercentage: load.balancePercentage,
+      }),
+      attachments,
+    });
+    return this.storageService.uploadTenantFile(
+      load.tenantId,
+      uploader,
+      {
+        purpose: 'loads/memo',
+        fileName: `${memo.reference}.pdf`,
+        mimeType: 'application/pdf',
+        sizeBytes: pdf.length,
+      },
+      pdf,
+    );
+  }
+
   private async send(
     load: LoadEntity,
     actorId: string | null,
@@ -315,58 +494,26 @@ export class LoadMemoService {
     if (!load.driverName || !load.driverNumber) {
       throw new ConflictError('Name the driver before sending the load memo');
     }
-    const posting = load.postingId
-      ? await this.bidRepository.findPosting(load.tenantId, load.postingId)
-      : null;
     const sentAt = this.now();
     const { values } = await this.settings.forLoad(load);
     const expiresAt = new Date(sentAt.getTime() + values.memoExpiryMinutes * 60_000);
     const version = await this.memoRepository.nextVersion(load.tenantId, load.id);
     const reference = `LM-${load.code}-v${version}`;
-    const point = load.loadingPoint ?? posting?.pickupLoadingPoint ?? null;
-    const loadingContactName =
-      loadingContact?.name ?? load.loadingContactName ?? point?.contactPersonName ?? null;
+    const pointContact = await this.pointContact(load);
+    const loadingContactName = loadingContact?.name ?? load.loadingContactName ?? pointContact.name;
     const loadingContactPhone =
-      loadingContact?.phone ?? load.loadingContactPhone ?? point?.contactPersonNumber ?? null;
-
-    const attachments = await this.driverAttachments(load);
-    const pdf = await renderMemoPdf({
-      ...buildMemoPdfContent({
-        reference,
-        loadCode: load.code,
-        sentAt,
-        expiresAt,
-        transporterName:
-          (await this.loadRepository.findDetailById(load.tenantId, load.id))?.transporter?.name ??
-          null,
-        vehicleNumber: load.vehicleNumber,
-        driverName: load.driverName,
-        driverMobile: load.driverNumber,
-        driverLicenceNumber: load.driverLicenceNumber,
-        freightType: load.freightType,
-        freightValue: load.freightValue,
-        advancePercentage: load.advancePercentage,
-        balancePercentage: load.balancePercentage,
-        loadingContactName,
-        loadingContactPhone,
-      }),
-      attachments,
-    });
+      loadingContact?.phone ?? load.loadingContactPhone ?? pointContact.phone;
     // A memo sent from the transporter's WhatsApp reply has no entering user: it is filed under
     // the shipper user who posted the load.
     const uploader = actorId ?? load.createdBy;
     if (!uploader) throw new ConflictError('The load has no user to file the memo under');
-    const file = await this.storageService.uploadTenantFile(
-      load.tenantId,
-      uploader,
-      {
-        purpose: 'loads/memo',
-        fileName: `${reference}.pdf`,
-        mimeType: 'application/pdf',
-        sizeBytes: pdf.length,
-      },
-      pdf,
-    );
+    const file = await this.renderMemoFile(load, uploader, {
+      reference,
+      sentAt,
+      expiresAt,
+      loadingContactName,
+      loadingContactPhone,
+    });
 
     await this.memoRepository.supersedeOpen(load.tenantId, load.id);
     const memo = await this.memoRepository.create({
@@ -702,23 +849,20 @@ export class LoadMemoService {
     }
   }
 
-  /** The shipper accepts the memo within its expiry, optionally changing the loading contact or
-   *  point — the trigger into Truck assigned (`memo_accepted`). On a Loadsmart award this is when
-   *  the load becomes a Loadsmart load. Loadsmart staff record an acceptance given on a call
-   *  (`actorType` 'ls_team', Loadsmart loads only), recorded as accepted on a call. The accepted
-   *  version's PDF goes into the load's documents register. */
   /**
    * LS_N_0069 Reject memo (app or WhatsApp): the open memo is rejected — first answer wins, as
    * with accept. The broker or transporter whose truck was on it is told (MEMO-02) while the load
    * still names them; then the award, truck and driver come off (a market load waits in Bids
    * received for another pick, an indent opens to the market — user, 30 Nov 2026). `actorId` is
-   * null for a tap from a WhatsApp number with no user.
+   * null for a tap from a WhatsApp number with no user. The portal may give a reason; it is kept
+   * on the memo with who rejected it and when.
    */
   async reject(
     tenantId: string,
     actorId: string | null,
     loadId: string,
     actorType: 'shipper' | 'ls_team' = 'shipper',
+    input: RejectMemoInput = {},
   ): Promise<MemoView> {
     try {
       const load = await this.assertMemoLoad(tenantId, loadId);
@@ -734,7 +878,9 @@ export class LoadMemoService {
         throw new ConflictError('The load memo has expired — send a fresh one');
       }
       if (status !== 'sent') throw new ConflictError(`The load memo is already ${status}`);
-      if (!(await this.memoRepository.markRejected(memo))) {
+      const reason = input.reason?.trim() || null;
+      const rejection = { rejectedAt: now, rejectedBy: actorId, rejectionReason: reason };
+      if (!(await this.memoRepository.markRejected(memo, rejection))) {
         throw new ConflictError('The load memo changed — reload and try again');
       }
       await this.loadActivityService.record(
@@ -747,6 +893,7 @@ export class LoadMemoService {
         {
           reference: memo.reference,
           vehicleNumber: memo.vehicleNumber,
+          reason,
         },
       );
       await this.auditService.log({
@@ -754,17 +901,22 @@ export class LoadMemoService {
         userId: actorId,
         action: 'LOAD_MEMO_REJECTED',
         resourceType: 'load_memo',
-        newData: { id: memo.id, loadId, reference: memo.reference },
+        newData: { id: memo.id, loadId, reference: memo.reference, reason },
       });
       // MEMO-02 first: it is addressed from the award that is about to come off.
       await this.notifyParties?.({ kind: 'memo_rejected', tenantId, loadId, memoId: memo.id });
       await this.releaseAward?.(tenantId, actorId, loadId, actorType);
-      return this.toView({ ...memo, status: 'rejected' }, now);
+      return this.toView({ ...memo, ...rejection, status: 'rejected' }, now);
     } catch (error) {
       rethrow(error, 'Failed to reject the load memo');
     }
   }
 
+  /** The shipper accepts the memo within its expiry, optionally changing the loading contact or
+   *  point — the trigger into Truck assigned (`memo_accepted`). On a Loadsmart award this is when
+   *  the load becomes a Loadsmart load. Loadsmart staff record an acceptance given on a call
+   *  (`actorType` 'ls_team', Loadsmart loads only), recorded as accepted on a call. The accepted
+   *  version's PDF goes into the load's documents register. */
   async accept(
     tenantId: string,
     actorId: string,
@@ -788,22 +940,46 @@ export class LoadMemoService {
       }
       if (status !== 'sent') throw new ConflictError(`The load memo is already ${status}`);
 
+      // The loading contact: what the shipper gave, else the memo's, else the loading point
+      // master's. It is kept on the load (Truck assigned shows it) and printed on the memo.
+      const pointContact = await this.pointContact(load);
+      const loadingContactName =
+        input.loadingContactName?.trim() || memo.loadingContactName || pointContact.name;
+      const loadingContactPhone =
+        input.loadingContactPhone?.trim() || memo.loadingContactPhone || pointContact.phone;
+      const contactChanged =
+        loadingContactName !== memo.loadingContactName ||
+        loadingContactPhone !== memo.loadingContactPhone;
+      const pdfFileKey = contactChanged
+        ? (
+            await this.renderMemoFile(load, actorId, {
+              reference: memo.reference,
+              sentAt: memo.sentAt,
+              expiresAt: memo.expiresAt,
+              loadingContactName,
+              loadingContactPhone,
+            })
+          ).key
+        : memo.pdfFileKey;
+
       const acceptedVia = actorType === 'ls_team' ? 'call' : 'app';
       const accepted = await this.memoRepository.accept(memo, {
         acceptedAt: now,
         acceptedBy: actorId,
         acceptedVia,
-        ...(input.loadingContactName !== undefined
-          ? { loadingContactName: input.loadingContactName }
-          : {}),
-        ...(input.loadingContactPhone !== undefined
-          ? { loadingContactPhone: input.loadingContactPhone }
-          : {}),
+        loadingContactName,
+        loadingContactPhone,
+        pdfFileKey,
         ...(input.loadingPointNote !== undefined
           ? { loadingPointNote: input.loadingPointNote }
           : {}),
       });
       if (!accepted) throw new ConflictError('The load memo changed — reload and try again');
+      // Only an override is stored on the load; the point master's own contact stays null there.
+      const loadContact =
+        loadingContactName === pointContact.name && loadingContactPhone === pointContact.phone
+          ? {}
+          : { loadingContactName, loadingContactPhone };
 
       await this.stageService.transition({
         tenantId,
@@ -813,17 +989,17 @@ export class LoadMemoService {
         actorId,
         load,
         auditAction: 'LOAD_MEMO_ACCEPTED',
-        fields: { memoAcceptedAt: now },
+        fields: { memoAcceptedAt: now, ...loadContact },
         metadata: { memoId: memo.id, reference: memo.reference, acceptedVia },
         channel: acceptedVia === 'call' ? 'call' : 'web',
       });
-      if (memo.pdfFileKey) {
+      if (pdfFileKey) {
         await this.documents.save(
           tenantId,
           load,
           { updatedBy: actorId },
           { userId: actorId, source: actorType === 'ls_team' ? 'console' : 'web' },
-          [{ docType: 'load_memo', fileKey: memo.pdfFileKey }],
+          [{ docType: 'load_memo', fileKey: pdfFileKey }],
         );
       }
       await this.loadActivityService.record(

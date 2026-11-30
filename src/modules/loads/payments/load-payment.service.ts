@@ -3,7 +3,15 @@ import { StorageService } from '../../storage/storage.service';
 import { LoadDocumentService } from '../documents/load-document.service';
 import { assertConfirmedUpload } from '../documents/upload-check';
 import { LoadChargeService } from '../money/load-charge.service';
-import { moneySummary, PaymentHeads, paymentProofError, sumHeads } from '../money/money-rules';
+import {
+  freightTotalOf,
+  MONEY_TOLERANCE,
+  moneySummary,
+  PaymentHeads,
+  paymentProofError,
+  round2,
+  sumHeads,
+} from '../money/money-rules';
 import { AuditService } from '../../audit/audit.service';
 import { TransporterService } from '../../masters/transporter/transporter.service';
 import { toDateString } from '../../../shared/utils/date';
@@ -107,6 +115,14 @@ export class LoadPaymentService {
                 shipperAdvanceCharges(await this.charges.listForLoad(tenantId, loadId), load)
               ).toFixed(2)
             : share;
+      if (load.route !== 'loadsmart') {
+        const freightTotal = freightTotalOf(load);
+        if (freightTotal !== null && Number(amount) > freightTotal + MONEY_TOLERANCE) {
+          throw new ConflictError(
+            `The advance can't be more than the agreed freight of ₹${freightTotal.toFixed(2)}`,
+          );
+        }
+      }
       const payment = await this.repository.create({
         tenantId,
         loadId,
@@ -203,11 +219,25 @@ export class LoadPaymentService {
 
       const summary = await this.summaryOf(load);
       const heads: PaymentHeads = input.heads ?? summary.balanceHeads;
-      const deduction = summary.deduction;
-      const amount = sumHeads(heads) - deduction;
+      const amount = round2(sumHeads(heads) - summary.deduction);
       if (amount < 0) {
         throw new ValidationError('The deduction is more than the amount under the heads');
       }
+      // "Closed: all money lines settled" — the balance pays what is owed, or the gap is a
+      // deduction with its reason (the load closes right after).
+      if (amount > summary.balanceDue + MONEY_TOLERANCE) {
+        throw new ConflictError(
+          `₹${amount.toFixed(2)} is more than the ₹${summary.balanceDue.toFixed(2)} still owed`,
+        );
+      }
+      const shortfall = round2(summary.balanceDue - amount);
+      const shortfallReason = input.shortfallReason?.trim() || null;
+      if (shortfall > MONEY_TOLERANCE && !shortfallReason) {
+        throw new ValidationError(
+          `₹${shortfall.toFixed(2)} less than the ₹${summary.balanceDue.toFixed(2)} owed — say why, and it is recorded as a deduction`,
+        );
+      }
+      const deduction = round2(summary.deduction + (shortfall > MONEY_TOLERANCE ? shortfall : 0));
 
       const transporter = load.transporterId
         ? await this.transporterService.getTransporterForHistory(tenantId, load.transporterId)
@@ -253,7 +283,7 @@ export class LoadPaymentService {
         'PAYMENT_RECORDED',
         null,
         'balance',
-        { amount: payment.amount, heads, deduction, dueDate },
+        { amount: payment.amount, heads, deduction, shortfall, shortfallReason, dueDate },
       );
       await this.auditService.log({
         tenantId,
@@ -265,6 +295,8 @@ export class LoadPaymentService {
           loadId,
           paymentType: 'balance',
           amount: payment.amount,
+          deduction,
+          shortfallReason,
           dueDate,
         },
       });
@@ -383,6 +415,14 @@ export class LoadPaymentService {
       rethrow(error, 'Failed to read the load money');
     }
   }
+
+  /** What the transporter is owed in all: agreed freight + approved charges − the deduction.
+   *  Null until a rate is agreed. The transporter's invoice is checked against it. */
+  expectedTotal = async (load: LoadEntity): Promise<number | null> => {
+    const summary = await this.summaryOf(load);
+    if (summary.freightTotal === null) return null;
+    return round2(summary.freightTotal + summary.chargesTotal - summary.deduction);
+  };
 
   private async summaryOf(load: LoadEntity) {
     const [payments, charges] = await Promise.all([

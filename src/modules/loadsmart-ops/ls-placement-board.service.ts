@@ -442,6 +442,7 @@ export class LsPlacementBoardService extends LsServiceBase {
           driverName: load.driverName,
           driverPhone: load.driverNumber,
           drivingLicence: load.driverLicenceNumber,
+          driverDateOfBirth: load.driverDateOfBirth,
         },
         teamContacts: {
           placementOwner: contact(sourcing.placementOwnerId),

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { humanName } from '../../../shared/validators/name';
 import { paginationQuery } from '../../../shared/validators/pagination';
 import {
   PRODUCT_APPROVAL_STATUSES,
@@ -12,7 +13,7 @@ import { archivedQuery } from '../../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
 const fields = {
-  productDetails: z.string().trim().min(1).max(255),
+  productDetails: humanName(255, "Enter the product's name, not a record id"),
   hsnCode: z
     .string()
     .trim()

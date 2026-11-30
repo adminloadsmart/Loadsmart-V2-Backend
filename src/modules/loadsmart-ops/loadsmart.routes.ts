@@ -387,6 +387,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.answerShipperCounter),
     asyncHandler(c.answerShipperCounter),
   );
+  // Verify truck & driver: the driver already on file for a licence / mobile, to fill the form.
+  router.get(
+    '/loads/:loadId/driver/lookup',
+    team(LS_PLACEMENT),
+    validate(v.lookupDriver),
+    asyncHandler(c.lookupDriver),
+  );
   router.post(
     '/loads/:loadId/driver',
     team(LS_PLACEMENT),
@@ -793,5 +800,6 @@ export function createLoadsmartShipperRoutes(c: LoadsmartShipperController): Rou
     asyncHandler(c.generateOwnInvoice),
   );
   router.get('/loads/:loadId/documents-bundle', validate(v.load), asyncHandler(c.documentsBundle));
+  router.get('/loads/:loadId/documents-bundle/zip', validate(v.load), asyncHandler(c.documentsZip));
   return router;
 }

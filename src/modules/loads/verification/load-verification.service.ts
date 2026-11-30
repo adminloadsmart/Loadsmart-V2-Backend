@@ -1,4 +1,4 @@
-import { ConflictError, rethrow } from '../../../shared/errors';
+import { ConflictError, rethrow, ValidationError } from '../../../shared/errors';
 import { UlipError } from '../../../adapters/ulip.client';
 import { DlVerificationClient } from '../../../adapters/sarathi.client';
 import { VerificationStatus } from '../utils/loads.types';
@@ -53,6 +53,8 @@ export function truckManualAllowedFor(
 
 /** A conclusive check of the same truck/licence this recent is reused instead of a new lookup. */
 const REUSE_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** The note on a truck check copied from a recent one (one per check, the latest). */
+const REUSED_CHECK_NOTE = 'Reused the check';
 
 export const toCheckView = (check: LoadVerificationEntity): CheckView => ({
   id: check.id,
@@ -116,7 +118,11 @@ export class LoadVerificationService {
           ...base,
           status: reuse.status,
           failures: reuse.failures,
-          notes: [...reuse.notes, `Reused the check from ${reuse.checkedAt.toISOString()}`],
+          // A reused check may itself be a reuse: keep one "Reused the check" note, the latest.
+          notes: [
+            ...reuse.notes.filter((note) => !note.startsWith(REUSED_CHECK_NOTE)),
+            `${REUSED_CHECK_NOTE} from ${reuse.checkedAt.toISOString()}`,
+          ],
           grossVehicleWeightKg: reuse.grossVehicleWeightKg,
           details: reuse.details,
           checkedAt: now,
@@ -321,8 +327,10 @@ export class LoadVerificationService {
       }
       const now = this.now();
       const failures: string[] = [];
+      // An expired licence is refused, not saved: a failed manual check would hold the memo and
+      // lock the hand-verify button until the driver is named again.
       const expiry = licenceExpiryFailure(input.validUntil, istDateOf(now));
-      if (expiry) failures.push(expiry);
+      if (expiry) throw new ValidationError(expiry);
       const notes = [
         latest.status === 'unavailable'
           ? 'Verified manually: Sarathi was unavailable, the licence was checked by hand'

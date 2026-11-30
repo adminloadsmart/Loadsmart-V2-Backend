@@ -120,6 +120,16 @@ export class LoadMemoEntity {
   @Column({ name: 'accepted_via', type: 'enum', enum: [...MEMO_ACCEPT_CHANNELS], nullable: true })
   acceptedVia!: MemoAcceptChannel | null;
 
+  /** The shipper rejected the memo (status `rejected`) — when, who and why. */
+  @Column({ name: 'rejected_at', type: 'timestamptz', nullable: true })
+  rejectedAt!: Date | null;
+
+  @Column({ name: 'rejected_by', type: 'uuid', nullable: true })
+  rejectedBy!: string | null;
+
+  @Column({ name: 'rejection_reason', type: 'varchar', length: 500, nullable: true })
+  rejectionReason!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

@@ -5,7 +5,8 @@ import { REPLY_TEXTS } from '../router/reply-texts';
 
 /**
  * The reply for a truck / driver the load refused for a reason the sender can fix (the error's
- * `details.reason`, NAME_DRIVER_REFUSALS): the truck is on another active trip, or no truck came.
+ * `details.reason`, NAME_DRIVER_REFUSALS): the truck or driver is on another active trip, or no
+ * truck came.
  * null for any other error — those keep the general "Our team will call you".
  */
 export function nameDriverRefusalText(error: AppError, loadRef: string): string | null {
@@ -13,6 +14,9 @@ export function nameDriverRefusalText(error: AppError, loadRef: string): string 
   if (!details || typeof details !== 'object') return null;
   if (details.reason === NAME_DRIVER_REFUSALS.vehicleInUse) {
     return REPLY_TEXTS.truckInUse(loadRef, details.vehicleNumber ?? 'this truck');
+  }
+  if (details.reason === NAME_DRIVER_REFUSALS.driverInUse) {
+    return REPLY_TEXTS.driverInUse(loadRef, details.driverName ?? 'This driver');
   }
   if (details.reason === NAME_DRIVER_REFUSALS.vehicleMissing) {
     return REPLY_TEXTS.truckMissing(loadRef);

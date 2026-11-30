@@ -161,6 +161,10 @@ export function withoutOverviewMoney(
   };
 }
 
+/** Freight Spend catch-all rows, so By Customer and By Lane each add up to the headline spend. */
+const NO_CUSTOMER = { id: 'no-customer', name: 'No Customer', city: null };
+const NO_LANE = { key: 'no-lane', label: 'Lane Not Recorded' };
+
 export class ShipperAnalyticsService {
   constructor(private readonly repository: ShipperAnalyticsRepository) {}
 
@@ -530,10 +534,15 @@ export class ShipperAnalyticsService {
           return { loads: rows.length, spend: spendOf(rows), perTonneKm: null };
         }),
         products: productMovement(current.dispatched),
-        customers: [...groupBy(current.dispatched, (fact) => fact.customer?.id ?? null).values()]
+        // Loads posted without a customer get their own row, so the column adds up to the total.
+        customers: [
+          ...groupBy(current.dispatched, (fact) => fact.customer?.id ?? NO_CUSTOMER.id).values(),
+        ]
           .map((facts) => {
-            const customer = facts[0].customer!;
-            const delivered = current.delivered.filter((fact) => fact.customer?.id === customer.id);
+            const customer = facts[0].customer ?? NO_CUSTOMER;
+            const delivered = current.delivered.filter(
+              (fact) => (fact.customer?.id ?? NO_CUSTOMER.id) === customer.id,
+            );
             const onTime = onTimeStats(delivered).pct;
             return {
               id: customer.id,
@@ -550,10 +559,11 @@ export class ShipperAnalyticsService {
             };
           })
           .sort((a, b) => b.spend - a.spend),
-        lanes: [...groupBy(current.dispatched, (fact) => fact.lane?.key ?? null).values()]
+        // Same for loads with no loading or destination city.
+        lanes: [...groupBy(current.dispatched, (fact) => fact.lane?.key ?? NO_LANE.key).values()]
           .map((facts) => ({
-            laneKey: facts[0].lane!.key,
-            lane: facts[0].lane!.label,
+            laneKey: (facts[0].lane ?? NO_LANE).key,
+            lane: (facts[0].lane ?? NO_LANE).label,
             loads: facts.length,
             spend: spendOf(facts),
           }))
