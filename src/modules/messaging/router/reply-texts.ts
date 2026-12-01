@@ -113,6 +113,8 @@ export const REPLY_TEXTS = {
   truckPlacedAgain: (vehicleNumber: string, shipperName: string) =>
     `Done. We've placed truck ${vehicleNumber} with ${shipperName} again. We'll tell you once they confirm.`,
   truckUnavailableNoted: 'Noted. Thanks for letting us know.',
+  // LS_N_0108 Send new truck submitted (load-flow spec wording).
+  newTruckChecking: "Thanks. We're checking the new truck.",
   truckCheckClosed: (loadRef: string) => `${loadRef}: This request is no longer open.`,
   loadClosed: (loadRef: string) => `${loadRef} is no longer open, so this reply was not recorded.`,
   // Why a reply couldn't be taken, when we know — instead of the general wrongStage / notRecorded.

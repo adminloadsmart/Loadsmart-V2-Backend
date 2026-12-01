@@ -196,6 +196,8 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   });
   // LS_N_0070 "I still want the truck" on a Loadsmart load: Placement's console task, beside the
   // MEMO-01 the partner gets.
+  // LS_N_0108 Send new truck on a Loadsmart load: the won bid row shows the new truck.
+  deps.loadMemoService.setTruckReplacedHook(sourcing.onTruckReplaced);
   deps.loadMemoService.setResendRequestedHook(async (load, memo) => {
     const found = await repository.findSourcingByLoad(load.id);
     const notice = {
