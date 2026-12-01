@@ -1,6 +1,8 @@
 import { DataSource, In, IsNull, MoreThanOrEqual, Not } from 'typeorm';
 import { UserEntity } from '../../auth/entities/user.entity';
 import { DriverEntity } from '../../driver/entities/driver.entity';
+import { DriverDocumentEntity } from '../../driver/entities/driver-document.entity';
+import { LoadDocumentEntity } from '../../loads/documents/load-document.entity';
 import { DriverSessionEntity } from '../../driver/entities/driver-session.entity';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import { LoadEntity } from '../../loads/entities/load.entity';
@@ -19,6 +21,7 @@ import { MessageLogEntity } from '../entities/message-log.entity';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import {
   LIVE_BID_STATUS,
+  DISPATCH_ITEM_LABELS,
   LOADSMART_WON_SOURCING_STATUS,
   ORIGINAL_POD_CHASED_STATUSES,
   TRUCK_LABEL_FALLBACK,
@@ -231,6 +234,62 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
     });
     const rates = bids.map((bid) => Number(bid.rate)).filter((rate) => Number.isFinite(rate));
     return { count: bids.length, bestRate: rates.length ? String(Math.min(...rates)) : null };
+  }
+
+  async lastSentAt(
+    loadId: string,
+    templateKey: TemplateKey,
+    recipientRefId: string,
+  ): Promise<Date | null> {
+    const row = await this.dataSource.getRepository(MessageLogEntity).findOne({
+      where: {
+        loadId,
+        templateKey,
+        recipientRefId,
+        channel: 'whatsapp',
+        status: Not('suppressed'),
+      },
+      order: { createdAt: 'DESC' },
+      select: { id: true, createdAt: true },
+    });
+    return row?.createdAt ?? null;
+  }
+
+  async missingDispatchItems(tenantId: string, load: LoadEntity): Promise<string[]> {
+    // DL photos filed on the load, else on the named driver's app account (LoadService does the same).
+    const [filed, onAccount] = await Promise.all([
+      this.dataSource.getRepository(LoadDocumentEntity).find({
+        where: {
+          tenantId,
+          loadId: load.id,
+          docType: In(['driver_licence_front', 'driver_licence_back']),
+          supersededAt: IsNull(),
+        },
+        select: { id: true, docType: true },
+      }),
+      load.driverId
+        ? this.dataSource.getRepository(DriverDocumentEntity).find({
+            where: {
+              driverId: load.driverId,
+              documentType: In(['driving_license_front', 'driving_license_back']),
+              deletedAt: IsNull(),
+            },
+            select: { id: true, documentType: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const has = (loadType: string, driverType: string) =>
+      filed.some((doc) => doc.docType === loadType) ||
+      onAccount.some((doc) => doc.documentType === driverType);
+    return [
+      !load.vehicleNumber && DISPATCH_ITEM_LABELS.truck,
+      !load.driverName && DISPATCH_ITEM_LABELS.driverName,
+      !load.driverNumber && DISPATCH_ITEM_LABELS.driverMobile,
+      !has('driver_licence_front', 'driving_license_front') && DISPATCH_ITEM_LABELS.dlFront,
+      !has('driver_licence_back', 'driving_license_back') && DISPATCH_ITEM_LABELS.dlBack,
+    ].filter((item): item is (typeof DISPATCH_ITEM_LABELS)[keyof typeof DISPATCH_ITEM_LABELS] =>
+      Boolean(item),
+    );
   }
 
   async sentVariables(

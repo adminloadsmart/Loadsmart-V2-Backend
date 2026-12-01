@@ -136,6 +136,7 @@ export const UNREADABLE_REPLIED_TYPES = [
 export const VALUE_ASKED_BY_TEMPLATE = {
   LS_N_0107: 'dispatch',
   LS_N_0121: 'dispatch',
+  BID_T9: 'dispatch',
 } as const;
 
 /** Key in message_log.variables marking a load info text that also asks for a value
@@ -325,6 +326,28 @@ export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
 /** The delayed memo reminder on the whatsapp-schedules queue, one per memo version. */
 export const MEMO_REMINDER_JOB = 'memo-expiry-reminder';
 export const MEMO_REMINDER_JOB_ID_PREFIX = 'memo-reminder-';
+
+/** BID-T9: the details reminder 30 minutes after LS_N_0121, and the shipper's Remind no more
+ *  often than every 10 minutes. */
+export const DETAILS_REMINDER_AFTER_MS = 30 * 60 * 1000;
+export const DETAILS_REMIND_MIN_GAP_MS = 10 * 60 * 1000;
+export const DETAILS_REMINDER_JOB = 'details-reminder';
+export const DETAILS_REMINDER_JOB_ID_PREFIX = 'details-reminder-';
+/** {{vehicle_no}} before the transporter has named a truck (LS_N_0121, BID-T9). */
+export const VEHICLE_TO_BE_ADDED = 'to be added';
+/** BID-T9's {{missing_items}}, in the order the memo needs them. */
+export const DISPATCH_ITEM_LABELS = {
+  truck: 'truck number',
+  driverName: 'driver name',
+  driverMobile: 'driver mobile',
+  dlFront: 'DL front photo',
+  dlBack: 'DL back photo',
+} as const;
+
+/** LS_N_0108 / 0108B: the failed truck or driver, stored with the message (not in the template). */
+export const FAILED_ITEM_VARIABLE = 'failed_item';
+/** LS_N_0108: Send new truck opens ls_truck_form; its submit replaces the truck on the load. */
+export const TRUCK_REPLACEMENT_TEMPLATE_KEY = 'LS_N_0108';
 
 /** LS_N_0104: the rejecting transporter, stored with the message (not in the template). */
 export const TRANSPORTER_ID_VARIABLE = 'transporter_id';

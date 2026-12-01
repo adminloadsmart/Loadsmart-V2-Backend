@@ -136,5 +136,20 @@ export interface TruckAvailabilityResult {
   vehicleNumber: string | null;
 }
 
+/** Told when LS_N_0108's Send new truck replaced the truck on a Loadsmart load, with its VAHAN
+ *  result (null: the check couldn't run) — Placement's bid row shows the new truck. */
+export type TruckReplacedHook = (
+  load: LoadEntity,
+  vehicleNumber: string,
+  truckVerified: boolean | null,
+) => Promise<void>;
+
+/** BID-T9 on the shipper's Remind: sent, too soon after the last one (10 min), nothing missing,
+ *  or the load no longer waits for the transporter's details. */
+export type DetailsReminderResult = 'sent' | 'too_soon' | 'complete' | 'closed';
+
+/** Sends BID-T9 for a load (modules/messaging). */
+export type DetailsReminder = (tenantId: string, loadId: string) => Promise<DetailsReminderResult>;
+
 /** Told when the shipper asks for a new memo on a Loadsmart load (Placement's console task). */
 export type MemoResendRequestedHook = (load: LoadEntity, memo: LoadMemoEntity) => Promise<void>;

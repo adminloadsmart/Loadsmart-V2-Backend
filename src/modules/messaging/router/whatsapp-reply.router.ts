@@ -8,6 +8,7 @@ import {
   MEMO_ID_VARIABLE,
   RATE_REQUEST_TEMPLATE_KEY,
   TRUCK_CHECK_TEMPLATE_KEY,
+  TRUCK_REPLACEMENT_TEMPLATE_KEY,
   TRUCK_FORM_TEMPLATE_KEYS,
   STAGES_ACCEPTING_VALUE,
   TAPPED_MESSAGE_WAIT,
@@ -332,7 +333,8 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const templateKey = answeredMessage?.templateKey ?? null;
     const isRateForm = templateKey === RATE_REQUEST_TEMPLATE_KEY;
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
-    if (!answeredMessage || (!isRateForm && !isTruckForm)) {
+    const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
+    if (!answeredMessage || (!isRateForm && !isTruckForm && !isNewTruckForm)) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
     }
@@ -341,6 +343,19 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isNewTruckForm && context) {
+      // LS_N_0108 Send new truck: the truck on the load is replaced and VAHAN runs again.
+      const truckNumber = parseTruckForm(inbound.flowResponse);
+      const outcome: ActionOutcome =
+        truckNumber && this.actions.applyTruckReplacement
+          ? await this.actions.applyTruckReplacement(context, truckNumber)
+          : {
+              resolution: 'validation_failed',
+              note: 'new truck form without a truck number we can read',
+              confirmationText: REPLY_TEXTS.truckFormNotReadable,
+            };
+      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+    }
     if (isTruckForm && context) {
       // LS_N_0120: submitting the truck number is the acceptance (VAHAN checks the truck).
       const truckNumber = parseTruckForm(inbound.flowResponse);

@@ -73,6 +73,14 @@ export interface LoadNoticeStore {
   findUser(userId: string): Promise<(NoticeContact & { tenantId: string | null }) | null>;
   /** Every user on the shipper account with a phone number — LS_N_0069 goes to each of them. */
   listAccountUsersWithPhone(tenantId: string): Promise<NoticeContact[]>;
+  /** What the memo still needs from the transporter (BID-T9 {{missing_items}}), in order. */
+  missingDispatchItems(tenantId: string, load: LoadEntity): Promise<string[]>;
+  /** When this template last went to this recipient on the load, or null. */
+  lastSentAt(
+    loadId: string,
+    templateKey: TemplateKey,
+    recipientRefId: string,
+  ): Promise<Date | null>;
   /** The load's newest memo version, or null. */
   latestMemoId(tenantId: string, loadId: string): Promise<string | null>;
   shipperName(tenantId: string): Promise<string | null>;
@@ -214,6 +222,23 @@ export interface MemoGateway {
     memoId: string,
   ): Promise<MemoResendRequestResult>;
 }
+
+/** LS_N_0108 Send new truck (LoadMemoService.replaceTruckFromWhatsapp). */
+export interface TruckReplacementGateway {
+  replaceTruckFromWhatsapp(
+    tenantId: string,
+    loadId: string,
+    vehicleNumber: string,
+  ): Promise<unknown>;
+}
+
+/** BID-T9's automatic reminder after LS_N_0121 — one per load. */
+export interface DetailsReminderJob {
+  tenantId: string;
+  loadId: string;
+}
+
+export type DetailsReminderScheduler = (job: DetailsReminderJob, delayMs: number) => Promise<void>;
 
 /** MEMO-01 answers from the truck's broker / transporter (LoadMemoService). */
 export interface TruckAvailabilityGateway {

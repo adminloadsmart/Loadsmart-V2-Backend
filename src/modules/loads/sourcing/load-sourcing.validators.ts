@@ -183,6 +183,7 @@ export const loadSourcingValidators = {
       .strict(),
   }),
   // LS_N_0069 Reject memo — the portal may say why (kept on the memo).
+  remindDetails: z.object({ params }),
   rejectMemo: z.object({
     params,
     body: z

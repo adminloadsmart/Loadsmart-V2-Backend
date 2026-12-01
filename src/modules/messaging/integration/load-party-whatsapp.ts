@@ -14,9 +14,13 @@ import {
   BIDS_ROLLUP_INTERVAL_MS,
   LOADSMART_CUSTOMER_LABEL,
   TRANSPORTER_ID_VARIABLE,
+  FAILED_ITEM_VARIABLE,
   MEMO_ID_VARIABLE,
   MEMO_REMINDER_BEFORE_EXPIRY_MS,
   TRUCK_CHECK_REMINDER_AFTER_MS,
+  DETAILS_REMINDER_AFTER_MS,
+  DETAILS_REMIND_MIN_GAP_MS,
+  VEHICLE_TO_BE_ADDED,
   FOLLOW_UP_DEDUPE_WINDOW_MS,
   MESSAGING_ACTORS,
   ORIGINAL_POD_PENALTY_REPEAT_DAYS,
@@ -30,6 +34,7 @@ import { OutboundMessageService, OutboundRecipient } from '../outbound/outbound-
 import { NOTICE_TEXTS } from '../router/reply-texts';
 import { TemplateKey } from '../templates/template-registry';
 import type { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
+import type { DetailsReminderResult } from '../../loads/utils/load-memo.interface';
 import {
   BidsRollupJob,
   MemoReminderJob,
@@ -40,6 +45,8 @@ import {
   NoticeLoad,
   NoticeSendOptions,
   RollupScheduler,
+  DetailsReminderJob,
+  DetailsReminderScheduler,
 } from './load-notices.interface';
 import { formatDueDate, formatReportingTime, formatRupees } from './offer-formatting';
 
@@ -79,6 +86,8 @@ export class LoadPartyWhatsapp {
     private readonly scheduleMemoReminder?: MemoReminderScheduler,
     /** MEMO-01 again after 30 minutes without an answer — same job shape as the memo reminder. */
     private readonly scheduleTruckCheckReminder?: MemoReminderScheduler,
+    /** BID-T9 30 minutes after LS_N_0121. */
+    private readonly scheduleDetailsReminder?: DetailsReminderScheduler,
   ) {}
 
   /** Load events (LoadStageService / LoadService / LoadBidService) → the notices they trigger. */
@@ -232,22 +241,67 @@ export class LoadPartyWhatsapp {
     await this.rateAcceptedToTransporter(notice, notice.load.freightValue);
   }
 
+  /** LS_N_0121: the transporter's rate is accepted (or the indent) — Send details opens the
+   *  truck and driver form. Once; BID-T9 follows 30 minutes later if details are still missing. */
   private async rateAcceptedToTransporter(notice: NoticeLoad, rate: string | null): Promise<void> {
     const transporter = await this.transporterOf(notice);
     if (!transporter) return;
-    await this.send(
-      notice,
-      'LS_N_0121',
-      this.transporterRecipient(transporter),
-      {
-        rate: formatRupees(rate),
-        origin: notice.origin,
-        destination: notice.destination,
-        shipper_name: await this.shipperNameOf(notice),
-      },
-      { once: true },
+    const recipient = this.transporterRecipient(transporter);
+    if (await this.store.hasSent(notice.load.id, 'LS_N_0121', transporter.id)) return;
+    await this.send(notice, 'LS_N_0121', recipient, {
+      shipper_name: await this.shipperNameOf(notice),
+      origin: notice.origin,
+      destination: notice.destination,
+      vehicle_no: notice.load.vehicleNumber ?? VEHICLE_TO_BE_ADDED,
+      rate: formatRupees(rate),
+    });
+    await this.scheduleDetailsReminder?.(
+      { tenantId: notice.load.tenantId, loadId: notice.load.id },
+      DETAILS_REMINDER_AFTER_MS,
     );
   }
+
+  /** BID-T9's automatic reminder (whatsapp-schedules queue). Never throws. */
+  async runDetailsReminder(job: DetailsReminderJob): Promise<void> {
+    try {
+      await this.remindDetails(job.tenantId, job.loadId);
+    } catch (error) {
+      this.logger.error(`[messaging] details reminder for load ${job.loadId} failed`, error);
+    }
+  }
+
+  /**
+   * BID-T9 to the transporter on an own-transporter or indent load whose truck / driver details
+   * aren't all in: what is still needed, with the Send details form. At most every 10 minutes
+   * (the shipper's Remind); nothing once everything is in or the load has moved on.
+   */
+  readonly remindDetails = async (
+    tenantId: string,
+    loadId: string,
+  ): Promise<DetailsReminderResult> => {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const { load } = notice ?? {};
+    if (!notice || !load || load.status !== 'bids_received' || load.memoAcceptedAt) {
+      return 'closed';
+    }
+    if (isLoadsmartLoad(load) || load.postingType === 'own_fleet') return 'closed';
+    const transporter = await this.transporterOf(notice);
+    if (!transporter) return 'closed';
+    const missing = await this.store.missingDispatchItems(tenantId, load);
+    if (!missing.length) return 'complete';
+    const last = await this.store.lastSentAt(loadId, 'BID_T9', transporter.id);
+    if (last && this.now().getTime() - last.getTime() < DETAILS_REMIND_MIN_GAP_MS) {
+      return 'too_soon';
+    }
+    await this.send(notice, 'BID_T9', this.transporterRecipient(transporter), {
+      shipper_name: await this.shipperNameOf(notice),
+      origin: notice.origin,
+      destination: notice.destination,
+      vehicle_no: load.vehicleNumber ?? VEHICLE_TO_BE_ADDED,
+      missing_items: missing.join(', '),
+    });
+    return 'sent';
+  };
 
   /** LS_N_0110 (partner, Loadsmart load) / LS_N_0123 (own transporter, indent): memo accepted. */
   private async memoAccepted(tenantId: string, loadId: string): Promise<void> {
@@ -474,27 +528,25 @@ export class LoadPartyWhatsapp {
   ): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
     if (!notice || notice.load.postingType === 'own_fleet') return;
-    let recipient: OutboundRecipient | null = null;
-    if (isLoadsmartLoad(notice.load)) {
-      const partner = await this.store.findLoadPartner(loadId);
-      if (partner) recipient = this.partnerRecipient(partner.contact);
-    } else {
-      const transporter = await this.transporterOf(notice);
-      if (transporter) recipient = this.transporterRecipient(transporter);
-    }
+    const recipient = (await this.truckOwnerOf(notice))?.recipient;
     if (!recipient?.refId) return;
-    const earlier = await this.store.sentVariables(loadId, 'LS_N_0108', recipient.refId);
     for (const failure of failures) {
-      const variables = {
-        failed_item: failure.item,
-        load_id: notice.load.code,
+      // LS_N_0108 for the truck, LS_N_0108B for the driver: the button (form) differs.
+      const templateKey = failure.kind === 'truck' ? 'LS_N_0108' : 'LS_N_0108B';
+      const variables: Record<string, string> = {
+        from_area: notice.origin,
+        to_area: notice.destination,
+        vehicle_no: valueOr(failure.vehicleNumber),
+        ...(failure.kind === 'driver' ? { driver_name: valueOr(failure.driverName) } : {}),
         check_issue: failure.issue,
+        // Not in the template: what failed, for the once-per-failed-check rule.
+        [FAILED_ITEM_VARIABLE]: failure.item,
       };
+      const earlier = await this.store.sentVariables(loadId, templateKey, recipient.refId);
       const repeat = earlier.some(
-        (sent) =>
-          sent.failed_item === variables.failed_item && sent.check_issue === variables.check_issue,
+        (sent) => sent[FAILED_ITEM_VARIABLE] === failure.item && sent.check_issue === failure.issue,
       );
-      if (!repeat) await this.send(notice, 'LS_N_0108', recipient, variables);
+      if (!repeat) await this.send(notice, templateKey, recipient, variables);
     }
   }
 

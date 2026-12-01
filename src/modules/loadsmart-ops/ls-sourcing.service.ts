@@ -1228,6 +1228,21 @@ export class LsSourcingService extends LsServiceBase {
     return updated;
   };
 
+  /** LoadMemoService hook: LS_N_0108's Send new truck replaced the truck on a Loadsmart load —
+   *  the won partner bid shows the new truck and its VAHAN result in Placement's table. */
+  onTruckReplaced = async (
+    load: LoadEntity,
+    vehicleNumber: string,
+    truckVerified: boolean | null,
+  ): Promise<void> => {
+    const sourcing = await this.repository.findSourcingByLoad(load.id);
+    if (!sourcing?.partnerBidId) return;
+    await this.repository.partnerBids.update(
+      { id: sourcing.partnerBidId },
+      { vehicleNumber, truckVerified },
+    );
+  };
+
   /** Another bid won, or the shipper assigned a truck themselves — Loadsmart lost the load.
    *  A `won` sourcing counts too: after a truck cancellation that reopens the load, the shipper
    *  may give it to their own transporter, and a sourcing left `won` would show that load as

@@ -1029,6 +1029,15 @@ const ROWS: Row[] = [
       "Tracking adds a Loadsmart load's unloading details — the receiver or the appointment (ID, date, slot).",
   },
   {
+    method: 'patch',
+    path: `${OPS}/loads/{loadId}/tracking/status`,
+    op: 'loadsmart.updateLoadStatus',
+    permissions: [LS_TRACKING],
+    schema: v.updateLoadStatus,
+    description:
+      "Tracking marks a Loadsmart load's stage by hand (in transit to loading, reached loading, in transit to unloading, reached unloading) — the shipper's PATCH /loads/loads/{loadId}/status, from the ops console.",
+  },
+  {
     method: 'get',
     path: `${LOADS}/loads/{loadId}/claim`,
     op: 'loads.getClaim',

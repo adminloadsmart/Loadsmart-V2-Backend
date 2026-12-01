@@ -245,6 +245,12 @@ export class LoadSourcingController {
   };
 
   /** LS_N_0069 Reject memo from the shipper portal. */
+  /** BID-T9 Remind: the transporter is reminded of the truck / driver details still missing. */
+  remindDetails = async (req: Request<LoadParams>, res: Response) => {
+    await this.memoService.remindDetails(requireTenantId(req), req.user!.id, req.params.loadId);
+    respond(res, { sent: true });
+  };
+
   rejectMemo = async (req: Request<LoadParams>, res: Response) => {
     const memo = await this.memoService.reject(
       requireTenantId(req),

@@ -1,3 +1,4 @@
+import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
 import { LoadCallRepository } from './calls/load-call.repository';
 import { LoadCallService } from './calls/load-call.service';
@@ -264,7 +265,8 @@ export function createLoadsModule(
   const loadVerificationService = new LoadVerificationService(
     new LoadVerificationRepository(dataSource),
     deps.vehicleRegistry,
-    deps.dlVerificationClient,
+    // Like My Drivers: a licence already verified on our drivers is answered from the record.
+    new OnRecordFirstDlClient(dataSource, deps.dlVerificationClient),
   );
 
   // Filled in by the Loadsmart ops module (composition-root.ts), which is built after this one:
