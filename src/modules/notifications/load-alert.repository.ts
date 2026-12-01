@@ -1,3 +1,4 @@
+import { TransporterEntity } from '../masters/transporter/entities/transporter.entity';
 import {
   DataSource,
   In,
@@ -122,9 +123,11 @@ export class LoadAlertRepository {
   private readonly vehicles: Repository<VehicleEntity>;
   private readonly products: Repository<ProductEntity>;
   private readonly memos: Repository<LoadMemoEntity>;
+  private readonly transporters: Repository<TransporterEntity>;
 
   constructor(dataSource: DataSource) {
     this.memos = dataSource.getRepository(LoadMemoEntity);
+    this.transporters = dataSource.getRepository(TransporterEntity);
     this.organizations = dataSource.getRepository(OrganizationEntity);
     this.issueReports = dataSource.getRepository(LoadIssueReportEntity);
     this.loads = dataSource.getRepository(LoadEntity);
@@ -143,6 +146,12 @@ export class LoadAlertRepository {
   /** LS_N_0069 (in app) — one load memo version, or null. */
   findMemo(tenantId: string, memoId: string): Promise<LoadMemoEntity | null> {
     return this.memos.findOneBy({ id: memoId, tenantId });
+  }
+
+  /** A transporter's name — for cards about one who is no longer on the load (LS_N_0104). */
+  async findTransporterName(tenantId: string, transporterId: string): Promise<string | null> {
+    const transporter = await this.transporters.findOneBy({ id: transporterId, tenantId });
+    return transporter?.name ?? null;
   }
 
   /** Null when the load doesn't exist in this tenant. Route/consignee come from the requisition

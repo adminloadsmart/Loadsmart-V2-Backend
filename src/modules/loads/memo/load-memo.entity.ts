@@ -120,6 +120,13 @@ export class LoadMemoEntity {
   @Column({ name: 'accepted_via', type: 'enum', enum: [...MEMO_ACCEPT_CHANNELS], nullable: true })
   acceptedVia!: MemoAcceptChannel | null;
 
+  /** "I still want the truck" on LS_N_0070 — once per expired memo. */
+  @Column({ name: 'resend_requested_at', type: 'timestamptz', nullable: true })
+  resendRequestedAt!: Date | null;
+
+  @Column({ name: 'resend_requested_by', type: 'uuid', nullable: true })
+  resendRequestedBy!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

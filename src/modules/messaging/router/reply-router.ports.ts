@@ -83,6 +83,12 @@ export interface ReplyActions {
     form: RateFormReply,
     inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
+  /** MEMO-01 Yes, truck available / Not available, for the memo the message was sent for. */
+  applyTruckAvailability?(
+    context: RecipientLoadContext,
+    available: boolean,
+    memoId: string,
+  ): Promise<ActionOutcome>;
   /** The truck number on its own, after Accept or a rate ("Send the truck number if you have it"). */
   applyTruck(
     context: RecipientLoadContext,

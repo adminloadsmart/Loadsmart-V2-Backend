@@ -12,8 +12,11 @@ import { LoadEvent, LoadEventNotifier } from '../../notifications/notifications.
 import { SettingsReader } from '../../settings/settings.types';
 import {
   BIDS_ROLLUP_INTERVAL_MS,
+  LOADSMART_CUSTOMER_LABEL,
+  TRANSPORTER_ID_VARIABLE,
   MEMO_ID_VARIABLE,
   MEMO_REMINDER_BEFORE_EXPIRY_MS,
+  TRUCK_CHECK_REMINDER_AFTER_MS,
   FOLLOW_UP_DEDUPE_WINDOW_MS,
   MESSAGING_ACTORS,
   ORIGINAL_POD_PENALTY_REPEAT_DAYS,
@@ -74,6 +77,8 @@ export class LoadPartyWhatsapp {
     private readonly logger: Pick<Console, 'error' | 'warn'> = console,
     private readonly now: () => Date = () => new Date(),
     private readonly scheduleMemoReminder?: MemoReminderScheduler,
+    /** MEMO-01 again after 30 minutes without an answer — same job shape as the memo reminder. */
+    private readonly scheduleTruckCheckReminder?: MemoReminderScheduler,
   ) {}
 
   /** Load events (LoadStageService / LoadService / LoadBidService) → the notices they trigger. */
@@ -178,6 +183,8 @@ export class LoadPartyWhatsapp {
         if (event.to === 'loaded') return this.papersApproved(event.tenantId, event.loadId);
         if (event.to === 'cancelled') return this.loadCancelled(event.tenantId, event.loadId);
         return;
+      case 'indent_rejected':
+        return this.indentRejected(event.tenantId, event.loadId, event.transporterId);
       case 'bid_rejected':
         return this.bidRejected(event.tenantId, event.loadId, event.bidId);
       case 'assigned':
@@ -438,6 +445,10 @@ export class LoadPartyWhatsapp {
         return this.memoSent(notice.tenantId, notice.loadId, notice.memoId);
       case 'memo_rejected':
         return this.memoRejected(notice.tenantId, notice.loadId, notice.memoId);
+      case 'memo_expired':
+        return this.memoExpired(notice.tenantId, notice.loadId, notice.memoId);
+      case 'memo_resend_requested':
+        return this.truckCheck(notice.tenantId, notice.loadId, notice.memoId, true);
       case 'partner_paid':
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
@@ -623,14 +634,7 @@ export class LoadPartyWhatsapp {
     const notice = await this.store.findLoad(tenantId, loadId);
     const memo = await this.store.findMemo(tenantId, memoId);
     if (!notice || !memo || notice.load.postingType === 'own_fleet') return;
-    let recipient: OutboundRecipient | null = null;
-    if (isLoadsmartLoad(notice.load)) {
-      const partner = await this.store.findLoadPartner(loadId);
-      if (partner) recipient = this.partnerRecipient(partner.contact);
-    } else {
-      const transporter = await this.transporterOf(notice);
-      if (transporter) recipient = this.transporterRecipient(transporter);
-    }
+    const recipient = (await this.truckOwnerOf(notice))?.recipient;
     if (!recipient?.refId) return;
     const earlier = await this.store.sentVariables(loadId, 'MEMO_02', recipient.refId);
     if (earlier.some((sent) => sent[MEMO_ID_VARIABLE] === memo.id)) return;
@@ -640,6 +644,122 @@ export class LoadPartyWhatsapp {
       vehicle_no: valueOr(memo.vehicleNumber),
       [MEMO_ID_VARIABLE]: memo.id,
     });
+  }
+
+  /** LS_N_0104: the contracted transporter rejected the indent and the load opened to the market —
+   *  every shipper user with a phone, once per rejection. */
+  private async indentRejected(
+    tenantId: string,
+    loadId: string,
+    transporterId: string,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    if (!notice) return;
+    const transporter = await this.store.findTransporter(tenantId, transporterId);
+    const users = await this.store.listAccountUsersWithPhone(tenantId);
+    for (const user of users) {
+      const earlier = await this.store.sentVariables(loadId, 'LS_N_0104', user.id);
+      if (earlier.some((sent) => sent[TRANSPORTER_ID_VARIABLE] === transporterId)) continue;
+      await this.send(notice, 'LS_N_0104', this.shipperRecipient(user), {
+        origin: notice.origin,
+        destination: notice.destination,
+        transporter_name: valueOr(transporter?.name ?? null),
+        // Not in the template: which rejection this message is for.
+        [TRANSPORTER_ID_VARIABLE]: transporterId,
+      });
+    }
+  }
+
+  /** LS_N_0070: the memo expired unanswered — every shipper user with a phone is asked if they
+   *  still want the truck. Once per memo version (the expiry job can run again). */
+  private async memoExpired(tenantId: string, loadId: string, memoId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const memo = await this.store.findMemo(tenantId, memoId);
+    if (!notice || !memo || notice.load.memoAcceptedAt) return;
+    const users = await this.store.listAccountUsersWithPhone(tenantId);
+    for (const user of users) {
+      const earlier = await this.store.sentVariables(loadId, 'LS_N_0070', user.id);
+      if (earlier.some((sent) => sent[MEMO_ID_VARIABLE] === memo.id)) continue;
+      await this.send(notice, 'LS_N_0070', this.shipperRecipient(user), {
+        origin: notice.origin,
+        destination: notice.destination,
+        vehicle_no: valueOr(memo.vehicleNumber),
+        // Not in the template: the memo this message is for (I still want the truck).
+        [MEMO_ID_VARIABLE]: memo.id,
+      });
+    }
+  }
+
+  /**
+   * MEMO-01: the shipper still wants the truck on an expired memo — its broker (Loadsmart load,
+   * shown "The customer" and the broker's own rate) or transporter (the rate the shipper
+   * accepted) is asked if it is still free. Again after 30 minutes without an answer.
+   */
+  private async truckCheck(
+    tenantId: string,
+    loadId: string,
+    memoId: string,
+    first: boolean,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const memo = await this.store.findMemo(tenantId, memoId);
+    if (!notice || !memo || notice.load.memoAcceptedAt || !notice.load.vehicleNumber) return;
+    if ((await this.store.latestMemoId(tenantId, loadId)) !== memo.id) return;
+    const owner = await this.truckOwnerOf(notice);
+    if (!owner?.recipient.refId) return;
+    if (first) {
+      const earlier = await this.store.sentVariables(loadId, 'MEMO_01', owner.recipient.refId);
+      if (earlier.some((sent) => sent[MEMO_ID_VARIABLE] === memo.id)) return;
+    }
+    await this.send(notice, 'MEMO_01', owner.recipient, {
+      shipper_name: owner.isPartner ? LOADSMART_CUSTOMER_LABEL : await this.shipperNameOf(notice),
+      origin: notice.origin,
+      destination: notice.destination,
+      vehicle_no: valueOr(memo.vehicleNumber),
+      rate: formatRupees(owner.isPartner ? owner.partnerRate : memo.freightValue),
+      [MEMO_ID_VARIABLE]: memo.id,
+    });
+    if (first && this.scheduleTruckCheckReminder) {
+      await this.scheduleTruckCheckReminder(
+        { tenantId, loadId, memoId },
+        TRUCK_CHECK_REMINDER_AFTER_MS,
+      );
+    }
+  }
+
+  /** The delayed MEMO-01 reminder (whatsapp-schedules queue): sent only while the request is
+   *  still unanswered — no newer memo, the truck still on the load. Never throws. */
+  async runTruckCheckReminder(job: MemoReminderJob): Promise<void> {
+    try {
+      const memo = await this.store.findMemo(job.tenantId, job.memoId);
+      if (!memo || memo.status !== 'expired' || !memo.resendRequestedAt) return;
+      await this.truckCheck(job.tenantId, job.loadId, job.memoId, false);
+    } catch (error) {
+      this.logger.error(`[messaging] truck check reminder for load ${job.loadId} failed`, error);
+    }
+  }
+
+  /** The broker (Loadsmart load) or transporter (own transporter, indent) whose truck is on the
+   *  load — who MEMO-01 and MEMO-02 go to. */
+  private async truckOwnerOf(notice: NoticeLoad): Promise<{
+    recipient: OutboundRecipient;
+    isPartner: boolean;
+    partnerRate: string | null;
+  } | null> {
+    if (isLoadsmartLoad(notice.load)) {
+      const partner = await this.store.findLoadPartner(notice.load.id);
+      return partner
+        ? {
+            recipient: this.partnerRecipient(partner.contact),
+            isPartner: true,
+            partnerRate: partner.partnerRate,
+          }
+        : null;
+    }
+    const transporter = await this.transporterOf(notice);
+    return transporter
+      ? { recipient: this.transporterRecipient(transporter), isPartner: false, partnerRate: null }
+      : null;
   }
 
   /** LS_N_0112: Loadsmart paid its partner — the advance or the balance, with the proof. */

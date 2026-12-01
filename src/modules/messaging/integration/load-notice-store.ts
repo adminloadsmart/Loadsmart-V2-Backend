@@ -142,6 +142,15 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       .map((user) => ({ id: user.id, name: user.fullName, phone: user.phoneNumber }));
   }
 
+  async latestMemoId(tenantId: string, loadId: string): Promise<string | null> {
+    const memo = await this.dataSource.getRepository(LoadMemoEntity).findOne({
+      where: { tenantId, loadId },
+      order: { version: 'DESC' },
+      select: { id: true },
+    });
+    return memo?.id ?? null;
+  }
+
   shipperName(tenantId: string): Promise<string | null> {
     return this.shipperNames.nameOf(tenantId);
   }

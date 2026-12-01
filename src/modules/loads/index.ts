@@ -74,6 +74,7 @@ import {
   createDriverLicenceLookup,
 } from './core/tracking-source.hook';
 import { createLoadRemindersWorker } from './workers/load-reminders.worker';
+import { MEMO_EXPIRY_JOB, MEMO_EXPIRY_JOB_ID_PREFIX } from './memo/load-memo.constants';
 import { LoadVerificationRepository } from './verification/load-verification.repository';
 import { LoadVerificationService } from './verification/load-verification.service';
 import { DlVerificationClient } from '../../adapters/sarathi.client';
@@ -302,10 +303,17 @@ export function createLoadsModule(
   );
   // LS_N_0069 Reject memo: the award comes off through the bid service; every memo version is
   // also an in-app card (modules/notifications).
-  loadMemoService.setAwardRelease((tenantId, actorId, loadId, actorType) =>
-    loadBidService.releaseAwardAfterMemoRejected(tenantId, actorId, loadId, actorType),
+  loadMemoService.setAwardRelease((tenantId, actorId, loadId, actorType, cause) =>
+    loadBidService.releaseAwardAfterMemoRejected(tenantId, actorId, loadId, actorType, cause),
   );
   if (deps.onLoadEvent) loadMemoService.setLoadEventNotifier(deps.onLoadEvent);
+  // LS_N_0070: each memo version expires by a delayed job when its hour runs out.
+  loadMemoService.setExpiryScheduler((job, delayMs) =>
+    remindersQueue.enqueue(MEMO_EXPIRY_JOB, job, {
+      delay: delayMs,
+      jobId: `${MEMO_EXPIRY_JOB_ID_PREFIX}${job.memoId}`,
+    }),
+  );
   loadService.setAmountDueResolver(loadPaymentService.amountDueFor);
   const matchDriverAccount = createDriverAccountMatcher(dataSource);
   loadService.setDriverAccountMatcher(matchDriverAccount);
@@ -415,6 +423,8 @@ export function createLoadsModule(
     loadCancelService,
     loadDocumentService,
     protectedRouter,
-    loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier),
+    loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier, (job) =>
+      loadMemoService.expireIfDue(job),
+    ),
   };
 }

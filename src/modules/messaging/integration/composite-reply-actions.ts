@@ -15,6 +15,7 @@ import {
   ReplyActions,
   SenderIdentity,
 } from '../router/reply-router.ports';
+import { TruckAvailabilityActions } from './truck-availability-actions';
 
 /**
  * One ReplyActions over several recipient kinds (shipper's transporters, Loadsmart partners…): a
@@ -22,7 +23,22 @@ import {
  * other call goes to the actions for the context's recipient kind.
  */
 export class CompositeReplyActions implements ReplyActions {
-  constructor(private readonly byKind: Partial<Record<MessageRecipientKind, ReplyActions>>) {}
+  constructor(
+    private readonly byKind: Partial<Record<MessageRecipientKind, ReplyActions>>,
+    /** MEMO-01 answers — the same for brokers and transporters. */
+    private readonly truckAvailability?: TruckAvailabilityActions,
+  ) {}
+
+  async applyTruckAvailability(
+    context: RecipientLoadContext,
+    available: boolean,
+    memoId: string,
+  ): Promise<ActionOutcome> {
+    if (!this.truckAvailability) {
+      return { resolution: 'needs_review', note: 'MEMO-01 answers are not taken on WhatsApp' };
+    }
+    return this.truckAvailability.applyTruckAvailability(context, available, memoId);
+  }
 
   async findOpenLoadsForSender(sender: SenderIdentity): Promise<OpenRecipientLoad[]> {
     const lists = await Promise.all(

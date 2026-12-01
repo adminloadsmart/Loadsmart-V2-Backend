@@ -36,6 +36,8 @@ import {
   LoadsmartBidAcceptedContext,
   LoadPostedContext,
   MemoToAcceptContext,
+  MemoTimedOutContext,
+  IndentTransporterContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -130,6 +132,30 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             await triggers.enqueue('load.memo_expiring', tenantId, context, { delayMs });
           return;
         }
+        case 'indent_accepted':
+          await triggers.enqueue('load.indent_accepted', tenantId, {
+            loadId,
+            transporterId: event.transporterId,
+          });
+          return;
+        case 'indent_rejected':
+          await triggers.enqueue('load.indent_rejected', tenantId, {
+            loadId,
+            transporterId: event.transporterId,
+          });
+          return;
+        case 'memo_expired':
+          await triggers.enqueue('load.memo_timed_out', tenantId, {
+            loadId,
+            memoId: event.memoId,
+          });
+          return;
+        case 'memo_truck_unavailable':
+          await triggers.enqueue('load.memo_truck_unavailable', tenantId, {
+            loadId,
+            memoId: event.memoId,
+          });
+          return;
         case 'load_posted':
           await triggers.enqueue('load.load_posted', tenantId, {
             loadId,
@@ -416,6 +442,65 @@ export function createLoadAlertResolvers(
         dlNo: memo.driverLicenceNumber,
         price: memo.freightValue ? formatRupees(Number(memo.freightValue)) : null,
       };
+    },
+
+    /** LS_N_0104 — the rejecting transporter's name (it is off the load by now). */
+    indentRejected: async (
+      tenantId: string,
+      context: IndentTransporterContext,
+    ): Promise<IndentTransporterContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || !context.transporterId) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        transporterName: await loadAlertRepository.findTransporterName(
+          tenantId,
+          context.transporterId,
+        ),
+      };
+    },
+
+    /** IND-01 — only for an indent: the transporter, truck and agreed freight. */
+    indentAccepted: async (
+      tenantId: string,
+      context: IndentTransporterContext,
+    ): Promise<IndentTransporterContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.postingType !== 'indent') return null;
+      const summary = summaryOf(context.loadId, snapshot);
+      return {
+        ...context,
+        ...summary,
+        agreedFreight: snapshot.freightValue ? formatRupees(Number(snapshot.freightValue)) : null,
+      };
+    },
+
+    /** LS_N_0070 (in app) — the expired memo's truck; null once a newer memo went out or the
+     *  memo isn't expired (answered in time). */
+    memoTimedOut: async (
+      tenantId: string,
+      context: MemoTimedOutContext,
+    ): Promise<MemoTimedOutContext | null> => {
+      const [snapshot, memo] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findMemo(tenantId, context.memoId),
+      ]);
+      if (!snapshot || !memo || memo.status !== 'expired') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot), vehicleNo: memo.vehicleNumber };
+    },
+
+    /** MEMO-01 Not available — the truck from the memo (it is off the load by now). */
+    memoTruckUnavailable: async (
+      tenantId: string,
+      context: MemoTimedOutContext,
+    ): Promise<MemoTimedOutContext | null> => {
+      const [snapshot, memo] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findMemo(tenantId, context.memoId),
+      ]);
+      if (!snapshot || !memo) return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot), vehicleNo: memo.vehicleNumber };
     },
 
     /** LS_N_0066 — the lane and reporting time; null once the load is gone or cancelled, and for

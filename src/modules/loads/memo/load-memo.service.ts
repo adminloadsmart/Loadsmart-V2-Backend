@@ -13,13 +13,18 @@ import {
   AcceptMemoInput,
   LoadingContact,
   MemoAwardRelease,
+  MemoExpiryJob,
+  MemoExpiryScheduler,
+  MemoResendRequestedHook,
+  MemoResendRequestResult,
   MemoView,
   NameDriverInput,
   NameDriverOptions,
   NameDriverRefusalDetails,
   NameDriverResult,
+  TruckAvailabilityResult,
 } from '../utils/load-memo.interface';
-import { NAME_DRIVER_REFUSALS } from './load-memo.constants';
+import { MEMO_EXPIRY_JOB_GRACE_MS, NAME_DRIVER_REFUSALS } from './load-memo.constants';
 import {
   LoadChecksView,
   ManualDriverCheckInput,
@@ -96,6 +101,20 @@ export class LoadMemoService {
 
   /** Takes the award off the load after a rejected memo (LoadBidService). */
   private releaseAward?: MemoAwardRelease;
+
+  /** Queues the job that expires each memo version when its hour runs out (LS_N_0070). */
+  private scheduleExpiry?: MemoExpiryScheduler;
+
+  setExpiryScheduler(scheduler: MemoExpiryScheduler): void {
+    this.scheduleExpiry = scheduler;
+  }
+
+  /** Placement's console task when the shipper asks for a new memo on a Loadsmart load. */
+  private onResendRequested?: MemoResendRequestedHook;
+
+  setResendRequestedHook(hook: MemoResendRequestedHook): void {
+    this.onResendRequested = hook;
+  }
 
   setAwardRelease(release: MemoAwardRelease): void {
     this.releaseAward = release;
@@ -427,6 +446,14 @@ export class LoadMemoService {
       version: memo.version,
       expiresAt: memo.expiresAt,
     });
+    try {
+      await this.scheduleExpiry?.(
+        { tenantId: load.tenantId, loadId: load.id, memoId: memo.id },
+        Math.max(0, memo.expiresAt.getTime() - sentAt.getTime()) + MEMO_EXPIRY_JOB_GRACE_MS,
+      );
+    } catch (error) {
+      console.warn(`[loads] could not queue the expiry of memo ${memo.id}`, error);
+    }
     return this.toView(memo, sentAt);
   }
 
@@ -763,6 +790,132 @@ export class LoadMemoService {
     } catch (error) {
       rethrow(error, 'Failed to reject the load memo');
     }
+  }
+
+  /**
+   * The memo's expiry job (LS_N_0070): when the hour ran out with the memo still unanswered, it
+   * is marked expired and the shipper is asked whether they still want the truck (WhatsApp and
+   * in app, once per memo version — both sides dedupe on the memo id). A memo already marked
+   * expired by a read still counts; one accepted, rejected or replaced by a newer version doesn't.
+   */
+  async expireIfDue(job: MemoExpiryJob): Promise<void> {
+    const memo = await this.memoRepository.findById(job.tenantId, job.memoId);
+    if (!memo) return;
+    if (effectiveMemoStatus(memo, this.now()) !== 'expired') return;
+    if (memo.status === 'sent') await this.memoRepository.markExpired(memo);
+    const latest = await this.memoRepository.findLatest(job.tenantId, job.loadId);
+    const load = await this.loadRepository.findById(job.tenantId, job.loadId);
+    if (latest?.id !== memo.id || !load || load.memoAcceptedAt) return;
+    if (load.status !== 'bids_received') return;
+    const event = { tenantId: job.tenantId, loadId: job.loadId, memoId: memo.id };
+    await this.notifyParties?.({ kind: 'memo_expired', ...event });
+    await this.onLoadEvent?.({ kind: 'memo_expired', ...event });
+  }
+
+  /**
+   * "I still want the truck" on LS_N_0070: logged on the load once per expired memo; the truck's
+   * broker (Loadsmart load) or transporter is asked if it is still free (MEMO-01), and Placement
+   * gets a console task on a Loadsmart load. Nothing changes stage.
+   */
+  async requestNewMemo(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    memoId: string,
+  ): Promise<MemoResendRequestResult> {
+    const load = await this.loadRepository.findById(tenantId, loadId);
+    const latest = await this.memoRepository.findLatest(tenantId, loadId);
+    if (!load || !latest || load.memoAcceptedAt || load.status !== 'bids_received') {
+      return 'closed';
+    }
+    if (latest.id !== memoId) return 'superseded';
+    const status = effectiveMemoStatus(latest, this.now());
+    if (status === 'sent') return 'not_expired';
+    if (status !== 'expired') return 'closed';
+    if (latest.status === 'sent') await this.memoRepository.markExpired(latest);
+    if (!load.vehicleNumber) return 'closed';
+    const marked = await this.memoRepository.markResendRequested(
+      { ...latest, status: 'expired' },
+      actorId,
+      this.now(),
+    );
+    if (!marked) return 'already_requested';
+    await this.loadActivityService.record(
+      tenantId,
+      loadId,
+      actorId,
+      'MEMO_RESEND_REQUESTED',
+      null,
+      latest.id,
+      { reference: latest.reference, vehicleNumber: latest.vehicleNumber },
+    );
+    await this.auditService.log({
+      tenantId,
+      userId: actorId,
+      action: 'LOAD_MEMO_RESEND_REQUESTED',
+      resourceType: 'load_memo',
+      newData: { id: latest.id, loadId, reference: latest.reference },
+    });
+    await this.notifyParties?.({ kind: 'memo_resend_requested', tenantId, loadId, memoId });
+    if (isLoadsmartLoad(load)) {
+      try {
+        await this.onResendRequested?.(load, latest);
+      } catch (error) {
+        console.warn(`[loads] Placement task for memo ${latest.id} failed`, error);
+      }
+    }
+    return 'requested';
+  }
+
+  /**
+   * MEMO-01, from the truck's broker or transporter: Yes, truck available reissues the memo with
+   * a fresh hour (a new LS_N_0069, "Accept the updated load memo") as the shipper user who asked;
+   * Not available takes the truck and award off the load, as a rejected memo does, and the
+   * shipper is told in app. Only for the expired memo the request was made on.
+   */
+  async answerTruckAvailability(
+    tenantId: string,
+    loadId: string,
+    memoId: string,
+    available: boolean,
+  ): Promise<TruckAvailabilityResult> {
+    const load = await this.loadRepository.findById(tenantId, loadId);
+    const latest = await this.memoRepository.findLatest(tenantId, loadId);
+    const vehicleNumber = latest?.vehicleNumber ?? null;
+    if (!load || !latest || load.memoAcceptedAt || load.status !== 'bids_received') {
+      return { result: 'closed', vehicleNumber };
+    }
+    if (
+      latest.id !== memoId ||
+      !latest.resendRequestedBy ||
+      effectiveMemoStatus(latest, this.now()) !== 'expired'
+    ) {
+      return { result: 'stale', vehicleNumber };
+    }
+    if (available) {
+      await this.resend(tenantId, latest.resendRequestedBy, loadId);
+      return { result: 'reissued', vehicleNumber };
+    }
+    await this.loadActivityService.record(
+      tenantId,
+      loadId,
+      null,
+      'MEMO_TRUCK_UNAVAILABLE',
+      null,
+      latest.id,
+      { reference: latest.reference, vehicleNumber },
+    );
+    await this.auditService.log({
+      tenantId,
+      userId: null,
+      action: 'LOAD_MEMO_TRUCK_UNAVAILABLE',
+      resourceType: 'load_memo',
+      newData: { id: latest.id, loadId, reference: latest.reference },
+    });
+    // Told before the award comes off, so the card can still name the truck.
+    await this.onLoadEvent?.({ kind: 'memo_truck_unavailable', tenantId, loadId, memoId });
+    await this.releaseAward?.(tenantId, null, loadId, 'shipper', 'truck_unavailable');
+    return { result: 'released', vehicleNumber };
   }
 
   async accept(

@@ -45,6 +45,10 @@ export const RATE_SUFFIX_MULTIPLIER = 1_000; // "45k", "45 hazar"
 /** The template whose Give rate form (WhatsApp Flow ls_rate_form) is taken on WhatsApp, and the
  *  fields the form returns on submit (load-flow spec §5). */
 export const RATE_REQUEST_TEMPLATE_KEY = 'LS_N_0105';
+/** LS_N_0070: its I still want the truck asks for a new memo (ShipperReplyActions). */
+export const MEMO_TIMED_OUT_TEMPLATE_KEY = 'LS_N_0070';
+/** MEMO-01: its Yes / Not available answer whether the truck is still free, not a bid. */
+export const TRUCK_CHECK_TEMPLATE_KEY = 'MEMO_01';
 export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
 
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
@@ -321,5 +325,15 @@ export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
 /** The delayed memo reminder on the whatsapp-schedules queue, one per memo version. */
 export const MEMO_REMINDER_JOB = 'memo-expiry-reminder';
 export const MEMO_REMINDER_JOB_ID_PREFIX = 'memo-reminder-';
+
+/** LS_N_0104: the rejecting transporter, stored with the message (not in the template). */
+export const TRANSPORTER_ID_VARIABLE = 'transporter_id';
+
+/** MEMO-01 again when the broker / transporter hasn't answered whether the truck is free. */
+export const TRUCK_CHECK_REMINDER_AFTER_MS = 30 * 60 * 1000;
+export const TRUCK_CHECK_REMINDER_JOB = 'truck-check-reminder';
+export const TRUCK_CHECK_REMINDER_JOB_ID_PREFIX = 'truck-check-reminder-';
+/** MEMO-01's {{shipper_name}} on a Loadsmart load: the broker never sees who the shipper is. */
+export const LOADSMART_CUSTOMER_LABEL = 'The customer';
 /** The Loadsmart sourcing status once Loadsmart's bid won the load (its partner is on the truck). */
 export const LOADSMART_WON_SOURCING_STATUS = 'won';

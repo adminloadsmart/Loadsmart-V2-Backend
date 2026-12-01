@@ -95,6 +95,9 @@ class FakeStore implements LoadNoticeStore {
   async findUser(userId: string) {
     return this.users[userId] ?? null;
   }
+  async latestMemoId() {
+    return null;
+  }
   async listAccountUsersWithPhone(tenantId: string) {
     return Object.values(this.users).filter((user) => user.tenantId === tenantId);
   }

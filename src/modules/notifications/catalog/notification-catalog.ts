@@ -472,6 +472,20 @@ export interface MemoToAcceptContext extends LoadSummary {
   price?: string | null;
 }
 
+/** LS_N_0070 (in app) — a memo expired unanswered; also MEMO-01 Not available (the truck on it
+ *  is no longer free). The resolver fills the truck from the memo. */
+export interface MemoTimedOutContext extends LoadSummary {
+  memoId: string;
+}
+
+/** LS_N_0104 — the contracted transporter rejected the indent; IND-01 — it accepted (truck number
+ *  in). */
+export interface IndentTransporterContext extends LoadSummary {
+  transporterId?: string | null;
+  // Filled in by the resolver:
+  agreedFreight?: string | null;
+}
+
 /** LS_N_0066 — a market-fleet or indent load was posted. */
 export interface LoadPostedContext extends LoadSummary {
   /** When the load was posted (ISO). */
@@ -2313,6 +2327,100 @@ export const NOTIFICATION_CATALOG = {
     severity: 'p1_critical',
     dedupeKey: (context: MemoToAcceptContext) => context.memoId,
     buildContent: (context: MemoToAcceptContext) => memoToAcceptContent(context, true),
+  },
+  // LS_N_0070 (in app) — the memo expired unanswered, once per memo version, to every user on the
+  // shipper account. I still want the truck is answered on WhatsApp; the button opens the load.
+  'load.memo_timed_out': {
+    label: 'Truck confirmation timed out',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A load memo expired before anyone accepted it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: MemoTimedOutContext) => context.memoId,
+    buildContent: (context: MemoTimedOutContext) => ({
+      title: 'Truck confirmation timed out',
+      body: `You did not confirm truck ${context.vehicleNo ?? '-'} for ${context.loadCode ?? 'your load'} in time. Still want it? We'll check it is free.`,
+      highlights: [context.loadCode ?? 'your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        memo_id: context.memoId,
+        cta_label: 'I still want the truck',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // LS_N_0104 (in app) — the contracted transporter rejected the indent; the load is open to the
+  // market. Once per rejection. View bids opens the load.
+  'load.indent_rejected': {
+    label: 'Indent rejected',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'The contracted transporter rejected the indent; the load is open to others.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: IndentTransporterContext) =>
+      `${context.loadId}:${context.transporterId ?? ''}`,
+    buildContent: (context: IndentTransporterContext) => ({
+      title: `${context.transporterName ?? 'The transporter'} rejected the indent`,
+      body: `${context.loadCode ?? 'Your load'} is now open to other transporters.`,
+      highlights: [context.loadCode ?? 'Your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        cta_label: 'View bids',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // IND-01 (in app only) — the contracted transporter accepted the indent with a truck number.
+  'load.indent_accepted': {
+    label: 'Indent accepted',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The contracted transporter accepted the indent and sent the truck number.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: IndentTransporterContext) =>
+      `${context.loadId}:${context.transporterId ?? ''}`,
+    buildContent: (context: IndentTransporterContext) => ({
+      title: `${context.transporterName ?? 'The transporter'} accepted ${context.loadCode ?? 'your load'}`,
+      body: `Truck ${context.vehicleNo ?? '-'} at the agreed freight of ${context.agreedFreight ?? '-'}. Driver details and the load memo come next.`,
+      highlights: [context.loadCode ?? 'your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        cta_label: 'View load',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // MEMO-01 Not available — the shipper is told the truck is no longer free and can pick another.
+  'load.memo_truck_unavailable': {
+    label: 'Truck no longer available',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'The truck on an expired load memo is no longer free.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: MemoTimedOutContext) => context.memoId,
+    buildContent: (context: MemoTimedOutContext) => ({
+      title: 'Truck no longer available',
+      body: `Truck ${context.vehicleNo ?? '-'} is no longer free for ${context.loadCode ?? 'your load'}. Pick another truck for this load.`,
+      highlights: [context.loadCode ?? 'your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        memo_id: context.memoId,
+        cta_label: 'View load',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
   },
   // LS_N_0066 — confirms the post went through (load-flow spec §13). In app only, once per load,
   // to every user on the shipper account: every one of them can see the load (user, 27 Nov).

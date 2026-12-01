@@ -171,17 +171,41 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   deps.loadBidService.setLoadsmartBidAcceptedHook(sourcing.onLoadsmartBidAccepted);
   // LS_N_0069 Reject memo on Loadsmart's bid: the sourcing goes back to bidding and Placement is
   // told on the console (the load's Placement owner, else everyone on Placement).
-  deps.loadBidService.setLoadsmartAwardReleasedHook(async (bid, load, actorId) => {
+  deps.loadBidService.setLoadsmartAwardReleasedHook(async (bid, load, actorId, cause) => {
     const released = await sourcing.onLoadsmartAwardReleased(bid, load, actorId);
     if (!released) return;
-    const notice = {
-      type: 'load.memo_rejected',
-      title: `Memo rejected — ${load.code}`,
-      body: `The shipper rejected the load memo for truck ${bid.vehicleNumber ?? 'on the load'}. The partner was told the load is no longer available; pick another bid.`,
-      loadId: load.id,
-      metadata: { bidId: bid.id, sourcingId: released.id },
-    };
+    const truck = bid.vehicleNumber ?? 'on the load';
+    const notice =
+      cause === 'truck_unavailable'
+        ? {
+            type: 'load.memo_truck_unavailable',
+            title: `Truck no longer available — ${load.code}`,
+            body: `The partner said truck ${truck} is no longer free after the load memo expired. Pick another bid.`,
+            loadId: load.id,
+            metadata: { bidId: bid.id, sourcingId: released.id },
+          }
+        : {
+            type: 'load.memo_rejected',
+            title: `Memo rejected — ${load.code}`,
+            body: `The shipper rejected the load memo for truck ${truck}. The partner was told the load is no longer available; pick another bid.`,
+            loadId: load.id,
+            metadata: { bidId: bid.id, sourcingId: released.id },
+          };
     const owners = await staffNotifier.notifyUsers([released.placementOwnerId], notice);
+    if (!owners) await staffNotifier.notifyPermission([LS_PLACEMENT], notice);
+  });
+  // LS_N_0070 "I still want the truck" on a Loadsmart load: Placement's console task, beside the
+  // MEMO-01 the partner gets.
+  deps.loadMemoService.setResendRequestedHook(async (load, memo) => {
+    const found = await repository.findSourcingByLoad(load.id);
+    const notice = {
+      type: 'load.memo_resend_requested',
+      title: `New memo requested — ${load.code}`,
+      body: `The load memo for truck ${memo.vehicleNumber ?? 'on the load'} expired and the shipper still wants the truck. The partner has been asked if it is still free.`,
+      loadId: load.id,
+      metadata: { memoId: memo.id, sourcingId: found?.id ?? null },
+    };
+    const owners = await staffNotifier.notifyUsers([found?.placementOwnerId], notice);
     if (!owners) await staffNotifier.notifyPermission([LS_PLACEMENT], notice);
   });
   deps.loadBidService.setLoadsmartBidEventHooks({
