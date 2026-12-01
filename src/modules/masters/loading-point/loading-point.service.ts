@@ -18,6 +18,7 @@ import {
 } from '../../../shared/constants/location-source';
 import { buildCsv, CSV_EXPORT_MAX_ROWS, CsvColumn } from '../../../shared/utils/csv';
 import { AddressPinLookup, pinForAddress } from '../../places/address-pin';
+import { contactsOnCreate, contactsOnUpdate } from './loading-point-contacts';
 import {
   CreateLoadingPointInput,
   ListLoadingPointCitiesInput,
@@ -115,9 +116,7 @@ export class LoadingPointService {
         pinCode: input.pinCode.trim(),
         latitude: input.latitude === undefined ? null : String(input.latitude),
         longitude: input.longitude === undefined ? null : String(input.longitude),
-        contactPersonName: input.contactPersonName?.trim() ?? null,
-        contactPersonNumber: input.contactPersonNumber?.trim() ?? null,
-        contactPersonEmail: input.contactPersonEmail?.trim() ?? null,
+        ...contactsOnCreate(input.contacts, input),
         status: autoApproved ? 'active' : 'pending',
         approvedBy: autoApproved ? actorId : null,
         approvedAt: autoApproved ? new Date() : null,
@@ -262,18 +261,7 @@ export class LoadingPointService {
             : input.longitude === null
               ? null
               : String(input.longitude),
-        contactPersonName:
-          input.contactPersonName === undefined
-            ? undefined
-            : (input.contactPersonName?.trim() ?? null),
-        contactPersonNumber:
-          input.contactPersonNumber === undefined
-            ? undefined
-            : (input.contactPersonNumber?.trim() ?? null),
-        contactPersonEmail:
-          input.contactPersonEmail === undefined
-            ? undefined
-            : (input.contactPersonEmail?.trim() ?? null),
+        ...contactsOnUpdate(input.contacts, input, existing),
         status: input.status,
         updatedBy: actorId,
       });

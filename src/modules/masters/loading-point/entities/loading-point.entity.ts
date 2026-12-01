@@ -7,6 +7,7 @@ import {
   Index,
 } from 'typeorm';
 import { LOADING_POINT_STATUSES, LoadingPointStatus } from '../loading-point.types';
+import type { LoadingPointContact } from '../loading-point-contacts';
 import {
   DEFAULT_GEOFENCE_RADIUS_M,
   LOCATION_SOURCES,
@@ -64,6 +65,10 @@ export class LoadingPointEntity {
 
   @Column({ name: 'contact_person_email', type: 'varchar', length: 255, nullable: true })
   contactPersonEmail!: string | null;
+
+  /** U50 · every point of contact, the primary (mirrored onto contact_person_*) first. */
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  contacts!: LoadingPointContact[];
 
   @Column({ name: 'geofence_radius_m', type: 'integer', default: DEFAULT_GEOFENCE_RADIUS_M })
   geofenceRadiusM!: number;

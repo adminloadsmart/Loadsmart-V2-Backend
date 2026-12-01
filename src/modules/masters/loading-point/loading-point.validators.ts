@@ -10,6 +10,17 @@ const phone = z
   .transform((value) => value.replace(/[\s-]/g, ''))
   .refine((value) => /^\d{10,15}$/.test(value), 'Expected a 10-15 digit mobile number');
 
+/** One point of contact (U50) — the first in the list is the primary one. */
+const contact = z
+  .object({
+    fullName: z.string().trim().max(150).nullable().optional(),
+    designation: z.string().trim().max(100).nullable().optional(),
+    phone,
+    email: z.string().trim().email().max(255).nullable().optional(),
+  })
+  .strict();
+const contacts = z.array(contact).max(10);
+
 /** 'HH:mm', 00:00–23:59, plus 24:00 for a gate open until midnight. */
 const gateTime = z
   .string()
@@ -33,6 +44,8 @@ const loadingPointAddress = {
   contactPersonName: z.string().trim().max(150).optional(),
   contactPersonNumber: phone.optional(),
   contactPersonEmail: z.string().trim().email().max(255).optional(),
+  /** Replaces the three contactPerson* fields when sent; its first entry is mirrored onto them. */
+  contacts: contacts.optional(),
   googlePlaceId: z.string().trim().min(1).max(255).optional(),
   geofenceRadiusM: z.number().int().min(50).max(5000).optional(),
   gateOpensAt: gateTime.optional(),
@@ -90,6 +103,7 @@ export const loadingPointValidators = {
         contactPersonName: loadingPointAddress.contactPersonName.nullable().optional(),
         contactPersonNumber: loadingPointAddress.contactPersonNumber.nullable().optional(),
         contactPersonEmail: loadingPointAddress.contactPersonEmail.nullable().optional(),
+        contacts: contacts.optional(),
         status: z.enum(['active', 'inactive']).optional(),
       })
       .strict()

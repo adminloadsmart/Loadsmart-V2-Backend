@@ -2,6 +2,7 @@ import { ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { PaginationInput } from '../../../shared/utils/pagination';
 import { LoadingPointStatus } from './loading-point.types';
 import { LocationSource } from '../../../shared/constants/location-source';
+import type { LoadingPointContact, LoadingPointContactInput } from './loading-point-contacts';
 
 /** Settings redesign fields shared by create/update input. */
 interface LoadingPointSiteFields {
@@ -29,6 +30,7 @@ export interface CreateLoadingPointInput extends LoadingPointSiteFields {
   contactPersonName?: string;
   contactPersonNumber?: string;
   contactPersonEmail?: string;
+  contacts?: LoadingPointContactInput[];
 }
 
 export interface UpdateLoadingPointInput extends LoadingPointSiteFields {
@@ -45,6 +47,7 @@ export interface UpdateLoadingPointInput extends LoadingPointSiteFields {
   contactPersonName?: string | null;
   contactPersonNumber?: string | null;
   contactPersonEmail?: string | null;
+  contacts?: LoadingPointContactInput[];
   status?: 'active' | 'inactive';
 }
 
@@ -89,6 +92,7 @@ export interface CreateLoadingPointData {
   contactPersonName: string | null;
   contactPersonNumber: string | null;
   contactPersonEmail: string | null;
+  contacts: LoadingPointContact[];
   status: LoadingPointStatus;
   approvedBy: string | null;
   approvedAt: Date | null;
@@ -117,6 +121,7 @@ export interface UpdateLoadingPointData {
   contactPersonName?: string | null;
   contactPersonNumber?: string | null;
   contactPersonEmail?: string | null;
+  contacts?: LoadingPointContact[];
   status?: 'active' | 'inactive';
   updatedBy?: string | null;
 }

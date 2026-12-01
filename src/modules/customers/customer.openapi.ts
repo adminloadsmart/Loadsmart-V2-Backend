@@ -109,9 +109,10 @@ export function registerCustomersOpenApi(registry: OpenAPIRegistry): void {
       [CUSTOMERS_CREATE],
       'Create a customer. A caller holding customers.approve creates an active customer; anyone ' +
         'else creates a pending one awaiting approval. ' +
-        'Requires gstin, name (legal business name), registeredAddress and at least one contact ' +
-        '(phone + email). Send `gstVerificationId` from POST /masters/gst/verify to store the ' +
-        'customer as GST-verified; without it the GSTIN is saved as an unverified manual entry. ' +
+        'Requires name (legal business name), registeredAddress and at least one contact ' +
+        '(phone + email). gstin is optional; when sent, send `gstVerificationId` from POST ' +
+        '/masters/gst/verify to store the customer as GST-verified — without it the GSTIN is ' +
+        'saved as an unverified manual entry. ' +
         'Legacy single-contact/billing fields are still accepted (deprecated).',
     ),
     request: { body: json(customerValidators.create.shape.body) },
