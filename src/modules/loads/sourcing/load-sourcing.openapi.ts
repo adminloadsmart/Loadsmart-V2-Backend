@@ -491,11 +491,16 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
     ...manageDispatch(
       'The shipper accepts the load memo before it expires, optionally changing the loading ' +
         'contact or adding a loading point note. This moves the load to Truck assigned (on a ' +
-        'Loadsmart award, it becomes a Loadsmart load).',
+        'Loadsmart award, it becomes a Loadsmart load). The loading contact defaults to the ' +
+        "memo's, then the loading point master's; with neither, the body must supply one.",
     ),
     request: { params: v.acceptMemo.shape.params, body: json(v.acceptMemo.shape.body) },
     responses: {
       200: { description: 'The accepted memo' },
+      400: {
+        description: 'No loading contact on the memo, the point or the body',
+        ...errorContent,
+      },
       409: { description: 'Expired, already accepted, or none sent', ...errorContent },
     },
   });

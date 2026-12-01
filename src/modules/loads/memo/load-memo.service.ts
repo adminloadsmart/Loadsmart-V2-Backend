@@ -947,6 +947,13 @@ export class LoadMemoService {
         input.loadingContactName?.trim() || memo.loadingContactName || pointContact.name;
       const loadingContactPhone =
         input.loadingContactPhone?.trim() || memo.loadingContactPhone || pointContact.phone;
+      // The accepted memo always prints who meets the truck (U91). Loadsmart recording an
+      // acceptance given on a call may not have it to hand, so only the shipper is held to it.
+      if (actorType === 'shipper' && (!loadingContactName || !loadingContactPhone)) {
+        throw new ValidationError(
+          'Add the loading contact — the name and mobile of who meets the truck at loading',
+        );
+      }
       const contactChanged =
         loadingContactName !== memo.loadingContactName ||
         loadingContactPhone !== memo.loadingContactPhone;
