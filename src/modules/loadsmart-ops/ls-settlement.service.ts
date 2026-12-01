@@ -13,7 +13,7 @@ import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadRepository } from '../loads/core/load.repository';
 import { LoadService } from '../loads/core/load.service';
 import { LoadStageService } from '../loads/core/load-stage.service';
-import { LoadStatus } from '../loads/utils/loads.types';
+import { LoadStatus, ManualTrackingStatus } from '../loads/utils/loads.types';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { LsServiceBase } from './ls-base';
 import {
@@ -120,6 +120,20 @@ export class LsSettlementService extends LsServiceBase {
       actorId,
       loadId,
       input,
+      'ls_team',
+    );
+  }
+
+  /** Tracking (or Super Admin / platform_admin) marks a Loadsmart load's manual stage — the same
+   *  step the shipper takes on PATCH /loads/loads/:loadId/status, recorded as the Loadsmart team. */
+  async updateLoadStatus(actorId: string, loadId: string, toStatus: ManualTrackingStatus) {
+    const sourcing = await this.assertWonLoad(loadId);
+    return this.loadService.updateStatus(
+      sourcing.tenantId,
+      actorId,
+      loadId,
+      toStatus,
+      undefined,
       'ls_team',
     );
   }

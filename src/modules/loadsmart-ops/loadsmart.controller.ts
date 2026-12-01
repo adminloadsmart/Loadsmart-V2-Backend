@@ -25,6 +25,7 @@ import { LsCallLogService } from './ls-call-log.service';
 import type { LiveStatus } from './console-rules';
 import { LoadsmartActor, LoadsmartRouteParams, PartnerInput } from './loadsmart.interface';
 import { PartnerPaymentStatus, UnclaimedStatus } from './loadsmart.types';
+import type { ManualTrackingStatus } from '../loads/utils/loads.types';
 
 const actorOf = (req: Request): LoadsmartActor => ({ id: req.user!.id, role: req.user!.role });
 
@@ -604,6 +605,16 @@ export class LoadsmartOpsController {
       req,
       res,
       await this.settlement.setUnloadingDetails(req.user!.id, req.params.loadId, req.body),
+    );
+  updateLoadStatus = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.settlement.updateLoadStatus(
+        req.user!.id,
+        req.params.loadId,
+        (req.body as { toStatus: ManualTrackingStatus }).toStatus,
+      ),
     );
   listDocuments = async (req: Request<LoadsmartRouteParams>, res: Response) => {
     const { history } = (req.validatedQuery ?? {}) as { history?: boolean };
