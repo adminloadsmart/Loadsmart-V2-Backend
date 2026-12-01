@@ -19,7 +19,7 @@ import { LsPlacementBoardService, PlacementBoardQuery } from './ls-placement-boa
 import { LsReceivablesService, ReceivablesBoardQuery } from './ls-receivables.service';
 import type { GstTreatment } from './receivables-rules';
 import { LsPayablesService, OriginalPodFilter } from './ls-payables.service';
-import { AllLoadsQuery, LsConsoleService } from './ls-console.service';
+import { AllLoadsQuery, ChargeApprovalsQuery, LsConsoleService } from './ls-console.service';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LsCallLogService } from './ls-call-log.service';
 import type { LiveStatus } from './console-rules';
@@ -191,6 +191,12 @@ export class LoadsmartOpsController {
     this.out(req, res, await this.consoleViews.loadPanel(req.user!, req.params.loadId));
   approvals = async (req: Request, res: Response) =>
     this.out(req, res, await this.consoleViews.approvals());
+  chargeApprovals = async (req: Request, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.consoleViews.chargeApprovals((req.validatedQuery ?? {}) as ChargeApprovalsQuery),
+    );
   cancellationRequests = async (req: Request, res: Response) =>
     this.out(req, res, await this.consoleViews.cancellationRequests());
   decideCancellation = async (req: Request<LoadsmartRouteParams>, res: Response) =>

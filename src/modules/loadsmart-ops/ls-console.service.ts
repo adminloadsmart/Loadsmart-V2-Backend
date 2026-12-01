@@ -25,6 +25,8 @@ import { AGEING_BUCKETS, AgeingBucket, ageingBucket } from './billing-rules';
 import { tripAmount } from './loadsmart-rules';
 import { carrierPaidWith, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { LoadsmartRepository } from './loadsmart.repository';
+import { chargeHeadLabel } from './ls-tracking.service';
+import type { ChargeStatus } from '../loads/money/charge.types';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const marginPercent = (shipper: number, carrier: number) =>
@@ -60,6 +62,14 @@ export interface AllLoadsQuery extends AllLoadsFilter {
  * - Live map (T07): every live load with its last position from the tracking service.
  * Money is shown as each team may see it (console-rules.ts moneyVisibility).
  */
+/** Platform admin's list of charges Tracking raised (default: those waiting for them). */
+export interface ChargeApprovalsQuery {
+  status?: ChargeStatus[];
+  loadId?: string;
+  page?: number;
+  limit?: number;
+}
+
 export class LsConsoleService {
   private readonly history;
 
@@ -525,6 +535,90 @@ export class LsConsoleService {
       cancellations: await this.cancellationRequests(),
       pendingCharges: charges,
     };
+  }
+
+  /** Charges Tracking raised (with their proof), for Super Admin (platform admin) to approve or
+   *  reject on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision before the shipper sees
+   *  them. Default: the ones waiting (`pending_admin`), oldest first; other statuses for history. */
+  async chargeApprovals(query: ChargeApprovalsQuery = {}) {
+    const statuses: ChargeStatus[] = query.status?.length ? query.status : ['pending_admin'];
+    const limit = Math.min(query.limit ?? 50, 200);
+    const page = Math.max(query.page ?? 1, 1);
+    const [charges, total] = await this.repository.charges.findAndCount({
+      where: {
+        raisedByParty: 'loadsmart',
+        status: In(statuses),
+        ...(query.loadId ? { loadId: query.loadId } : {}),
+      },
+      order: { createdAt: 'ASC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    const loadIds = [...new Set(charges.map((charge) => charge.loadId))];
+    const sourcings = loadIds.length
+      ? await this.repository.sourcings.find({
+          where: { loadId: In(loadIds) },
+          relations: { load: true },
+        })
+      : [];
+    const loadOf = new Map(sourcings.map((sourcing) => [sourcing.loadId, sourcing.load]));
+    const tenantIds = [...new Set(charges.map((charge) => charge.tenantId))];
+    const shippers = new Map(
+      await Promise.all(
+        tenantIds.map(
+          async (tenantId) =>
+            [
+              tenantId,
+              (await this.consoleRepository.shipperDetails(tenantId))?.name ?? null,
+            ] as const,
+        ),
+      ),
+    );
+    const people = await this.consoleRepository.staffContacts(
+      charges.flatMap((charge) => [charge.raisedBy, charge.adminDecidedBy]),
+    );
+    const person = (id: string | null) => (id ? { id, name: people.get(id)?.name ?? null } : null);
+    const now = this.now();
+    const items = await Promise.all(
+      charges.map(async (charge) => {
+        const load = loadOf.get(charge.loadId);
+        return {
+          id: charge.id,
+          chargeType: charge.chargeType,
+          label: chargeHeadLabel(charge.chargeType),
+          amount: charge.amount,
+          note: charge.note,
+          status: charge.status,
+          preapproved: charge.preapproved,
+          createdAt: charge.createdAt,
+          waitingHours: Math.floor((now.getTime() - charge.createdAt.getTime()) / 3_600_000),
+          raisedBy: person(charge.raisedBy),
+          proof: charge.proofFileKey
+            ? {
+                name: LsConsoleService.fileName(charge.proofFileKey),
+                url: await this.fileUrl(charge.proofFileKey),
+              }
+            : null,
+          load: {
+            id: charge.loadId,
+            code: load?.code ?? null,
+            status: load?.status ?? null,
+            tenantId: charge.tenantId,
+          },
+          shipper: { name: shippers.get(charge.tenantId) ?? null },
+          adminDecision: charge.adminDecidedAt
+            ? {
+                by: person(charge.adminDecidedBy),
+                at: charge.adminDecidedAt,
+                // A shipper's rejection after the admin approved carries its own reason.
+                reason:
+                  charge.status === 'rejected' && !charge.decidedBy ? charge.rejectionReason : null,
+              }
+            : null,
+        };
+      }),
+    );
+    return { total, page, limit, items };
   }
 
   /** Shippers' cancellations of loads Loadsmart has won, waiting for Super Admin. */

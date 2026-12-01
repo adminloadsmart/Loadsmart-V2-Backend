@@ -313,3 +313,128 @@ describe('Live map (T07)', () => {
     expect(map.items[1].position).toBeNull();
   });
 });
+
+describe('Charge approvals for Super Admin', () => {
+  const raisedAt = new Date('2026-11-16T07:00:00Z');
+  const charge = (overrides: Record<string, unknown> = {}) => ({
+    id: 'c-1',
+    tenantId: 'tenant-1',
+    loadId: 'load-1',
+    chargeType: 'loading_detention',
+    amount: '500.00',
+    note: null,
+    status: 'pending_admin',
+    preapproved: false,
+    raisedBy: 'tracking-1',
+    decidedBy: null,
+    adminDecidedBy: null,
+    adminDecidedAt: null,
+    rejectionReason: null,
+    proofFileKey: 'loads/charge-proof/t/slip.jpg',
+    createdAt: raisedAt,
+    ...overrides,
+  });
+
+  function fixture(rows: Record<string, unknown>[]) {
+    const findAndCount = vi.fn(async () => [rows, rows.length]);
+    const repository = {
+      charges: { findAndCount },
+      sourcings: {
+        find: vi.fn(async () => [
+          { loadId: 'load-1', load: { code: 'LOAD-1', status: 'reached_loading' } },
+        ]),
+      },
+    } as unknown as LoadsmartRepository;
+    const consoleRepository = {
+      shipperDetails: vi.fn(async () => ({ name: 'Acme Foods' })),
+      staffContacts: vi.fn(
+        async () =>
+          new Map([
+            ['tracking-1', { id: 'tracking-1', name: 'Tia Tracking' }],
+            ['admin-1', { id: 'admin-1', name: 'Asha Admin' }],
+          ]),
+      ),
+    } as unknown as ConsoleRepository;
+    const service = new LsConsoleService(
+      { getRepository: () => ({}) } as never,
+      repository,
+      consoleRepository,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      () => new Date('2026-11-16T10:00:00Z'),
+    );
+    service.setStorage({
+      getPresignedDownloadUrlForKey: vi.fn(async (key: string) => `https://files/${key}`),
+    } as never);
+    return { service, findAndCount };
+  }
+
+  it('lists the charges waiting for Super Admin, with proof, load, shipper and raiser', async () => {
+    const { service, findAndCount } = fixture([charge()]);
+    const result = await service.chargeApprovals();
+    expect(findAndCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ raisedByParty: 'loadsmart' }),
+        order: { createdAt: 'ASC' },
+        skip: 0,
+        take: 50,
+      }),
+    );
+    const where = (findAndCount.mock.calls[0] as unknown as [{ where: { status: unknown } }])[0]
+      .where;
+    expect(JSON.stringify(where.status)).toContain('pending_admin');
+    expect(result).toMatchObject({ total: 1, page: 1, limit: 50 });
+    expect(result.items[0]).toMatchObject({
+      id: 'c-1',
+      label: 'Loading detention',
+      amount: '500.00',
+      waitingHours: 3,
+      raisedBy: { id: 'tracking-1', name: 'Tia Tracking' },
+      proof: { name: 'slip.jpg', url: 'https://files/loads/charge-proof/t/slip.jpg' },
+      load: { id: 'load-1', code: 'LOAD-1', status: 'reached_loading' },
+      shipper: { name: 'Acme Foods' },
+      adminDecision: null,
+    });
+  });
+
+  it('filters by status and load and pages the list', async () => {
+    const { service, findAndCount } = fixture([]);
+    await service.chargeApprovals({
+      status: ['approved', 'rejected'],
+      loadId: 'load-1',
+      page: 3,
+      limit: 10,
+    });
+    const args = (
+      findAndCount.mock.calls[0] as unknown as [
+        { where: { loadId: string; status: unknown }; skip: number; take: number },
+      ]
+    )[0];
+    expect(args.where.loadId).toBe('load-1');
+    expect(JSON.stringify(args.where.status)).toContain('rejected');
+    expect(args).toMatchObject({ skip: 20, take: 10 });
+  });
+
+  it("shows Super Admin's decision, and their reason only on their own rejection", async () => {
+    const decided = { adminDecidedBy: 'admin-1', adminDecidedAt: raisedAt };
+    const { service } = fixture([
+      charge({ ...decided, status: 'rejected', rejectionReason: 'No proof' }),
+      charge({
+        ...decided,
+        id: 'c-2',
+        status: 'rejected',
+        decidedBy: 'shipper-1',
+        rejectionReason: 'Not agreed',
+      }),
+    ]);
+    const { items } = await service.chargeApprovals({ status: ['rejected'] });
+    expect(items[0].adminDecision).toMatchObject({
+      by: { id: 'admin-1', name: 'Asha Admin' },
+      reason: 'No proof',
+    });
+    expect(items[1].adminDecision?.reason).toBeNull();
+  });
+});

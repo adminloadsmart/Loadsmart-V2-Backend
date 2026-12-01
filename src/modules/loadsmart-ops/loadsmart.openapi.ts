@@ -918,7 +918,16 @@ const ROWS: Row[] = [
     op: 'loadsmart.approvals',
     permissions: [LS_MONEY_APPROVE],
     description:
-      'Super Admin approvals (S01): carrier advances and balances waiting (raised or on hold), load cancellations waiting, each worked out line by line with pay-to bank details, why it is here, how long it has waited and the load; plus the charges Loadsmart raised in the last 7 days. Decide on POST /partner-payments/{paymentId}/decision.',
+      'Super Admin approvals (S01): carrier advances and balances waiting (raised or on hold), load cancellations waiting, each worked out line by line with pay-to bank details, why it is here, how long it has waited and the load; plus `pendingCharges` (charges Tracking raised, waiting for Super Admin — GET /charge-approvals lists them with proof, load and shipper). Decide on POST /partner-payments/{paymentId}/decision.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/charge-approvals`,
+    op: 'loadsmart.chargeApprovals',
+    permissions: [LS_MONEY_APPROVE],
+    schema: v.chargeApprovals,
+    description:
+      "Charges Tracking raised (POST /loads/{loadId}/ls-charges), for Super Admin to approve or reject before the shipper sees them. Default `status`: pending_admin (waiting), oldest first; pass other statuses (raised, queried, approved, rejected) for history, and `loadId` for one load. Each item: type and label, amount, note, status, how long it has waited, who raised it, the proof file (`proof.url`, a download link), the load (id, code, status), the shipper and, once decided, Super Admin's decision. Paged (`page`, `limit` up to 200). Decide on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision: approved sends it to the shipper; rejected needs a reason.",
   },
   {
     method: 'get',

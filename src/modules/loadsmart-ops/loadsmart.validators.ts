@@ -27,7 +27,11 @@ import {
 } from '../loads/core/load.validators';
 import { ELR_EDIT_REASONS } from '../loads/elr/load-elr-revision.entity';
 import { booleanString } from '../../shared/validators/boolean-string';
-import { CHARGE_REPLY_TAGS, TRANSPORTER_CHARGE_HEADS } from '../loads/money/charge.types';
+import {
+  CHARGE_REPLY_TAGS,
+  CHARGE_STATUSES,
+  TRANSPORTER_CHARGE_HEADS,
+} from '../loads/money/charge.types';
 import { ACTIVE_TRUCK_BODY_TYPES } from '../masters/truck-type/truck-type.types';
 import { CONSOLE_TEAMS, LIVE_STATUSES } from './console-rules';
 import { BALANCE_PAYERS, GST_TREATMENTS, RECEIVABLE_STATUSES } from './receivables-rules';
@@ -376,6 +380,19 @@ export const loadsmartValidators = {
   cancelElr: z.object({
     params: loadParams,
     body: z.object({ note: z.string().trim().min(3).max(500) }).strict(),
+  }),
+  chargeApprovals: z.object({
+    query: z
+      .object({
+        status: z
+          .union([z.enum(CHARGE_STATUSES), z.array(z.enum(CHARGE_STATUSES))])
+          .transform((value) => (Array.isArray(value) ? value : [value]))
+          .optional(),
+        loadId: uuid.optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
   }),
   partnerPayments: z.object({
     query: z
