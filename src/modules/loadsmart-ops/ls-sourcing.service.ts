@@ -1102,8 +1102,13 @@ export class LsSourcingService extends LsServiceBase {
       if (!bid || (bid.status !== 'received' && bid.status !== 'sent')) {
         throw new NotFoundError('Partner bid not found');
       }
-      // No truck is needed to send the price: the truck and driver are entered on the load memo
-      // once the shipper accepts, and checked there. A truck already on the bid still must pass.
+      // The truck goes with the price — the shipper can't accept a bid without one. The driver
+      // is named on the load memo after the award. The truck must not have failed its check.
+      if (!bid.vehicleNumber) {
+        throw new ConflictError(
+          `${bid.partner.name}'s bid has no truck number — add the truck before sending it`,
+        );
+      }
       if (bid.truckVerified === false) {
         throw new ConflictError(
           `${bid.partner.name}'s truck failed the govt portal checks — ask them for another`,
@@ -1201,8 +1206,9 @@ export class LsSourcingService extends LsServiceBase {
     if (!sourcing || sourcing.status !== 'won') return null;
     await this.repository.partnerBids.update(
       { sourcingId: sourcing.id, status: In(['won', 'lost']) },
-      { status: 'received' },
+      { status: 'received', ...LsSourcingService.NO_BROKER_COUNTER },
     );
+    // The driver papers went with the rejected truck: the next pick names its own.
     const updated = await this.repository.updateSourcing(sourcing.id, {
       status: 'bid_sent',
       partnerId: null,
@@ -1210,6 +1216,10 @@ export class LsSourcingService extends LsServiceBase {
       partnerRate: null,
       shipperPrice: null,
       effectiveMarginPercent: null,
+      licenceFrontFileKey: null,
+      licenceBackFileKey: null,
+      rcCopyFileKey: null,
+      driverNamedAt: null,
     });
     await this.step(updated, actorId, 'memo_rejected', 'LOAD_MEMO_REJECTED', {
       partnerId: sourcing.partnerId,
@@ -1261,6 +1271,16 @@ export class LsSourcingService extends LsServiceBase {
 
   /** "Partner names the driver" — name, mobile, licence (checked on Sarathi with the date of
    *  birth), the licence photo front and back, and the RC copy. */
+  /** Verify truck & driver: the driver on file for this licence / mobile, to fill the form. */
+  async lookupDriver(loadId: string, input: { licenceNumber?: string; mobile?: string }) {
+    try {
+      await this.assertWonLoad(loadId);
+      return await this.memoService.resolveDriverOnRecord(input.licenceNumber, input.mobile);
+    } catch (error) {
+      rethrow(error, 'Failed to look up the driver');
+    }
+  }
+
   async nameDriver(
     actorId: string,
     loadId: string,
@@ -1273,6 +1293,9 @@ export class LsSourcingService extends LsServiceBase {
     try {
       const sourcing = await this.assertWonLoad(loadId);
       const { licenceFrontFileKey, licenceBackFileKey, rcCopyFileKey, ...driver } = input;
+      // A driver / truck that will be refused (on another live trip, licence and mobile of two
+      // different drivers) is refused before the papers are stored.
+      await this.memoService.precheckDriver(sourcing.tenantId, loadId, driver);
       // Papers first: the memo goes out inside nameDriver and carries these photos.
       await this.saveDriverDocuments(sourcing, actorId, {
         licenceFrontFileKey,

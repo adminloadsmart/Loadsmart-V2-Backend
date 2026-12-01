@@ -29,6 +29,8 @@ const balanceBody = z
     paymentMode: z.enum(PAYMENT_MODES).optional(),
     account: z.string().trim().min(1).max(100).optional(),
     heads: z.partialRecord(z.enum(PAYMENT_HEADS), amount).optional(),
+    /** Required when paying less than what is owed — the gap is recorded as a deduction. */
+    shortfallReason: z.string().trim().min(1).max(500).optional(),
     paymentDate: isoDateSchema,
   })
   .strict();

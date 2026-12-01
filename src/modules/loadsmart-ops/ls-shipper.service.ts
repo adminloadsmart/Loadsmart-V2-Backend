@@ -1,5 +1,7 @@
+import JSZip from 'jszip';
 import { IsNull } from 'typeorm';
-import { SHIPPER_PRECEDENCE_TYPES } from '../loads/documents/load-document.types';
+import { LoadDocumentType, SHIPPER_PRECEDENCE_TYPES } from '../loads/documents/load-document.types';
+import { sanitizeFileName } from '../storage/utils/sanitize-filename';
 import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../shared/errors';
 import { isLoadsmartLoad } from '../loads/utils/load-stages';
 import { AuditService } from '../audit/audit.service';
@@ -28,6 +30,28 @@ import {
   ClaimValueInput,
   LoadDocumentKey,
 } from './loadsmart.interface';
+
+/** Names for the register's papers in the bundle and the zip. */
+const BUNDLE_DOCUMENT_LABELS: Partial<Record<LoadDocumentType, string>> = {
+  load_memo: 'Load memo',
+  loading_photo: 'Loading photo',
+  stamped_invoice: 'Stamped invoice',
+  damage_photo: 'Damage photo',
+  charge_proof: 'Charge proof',
+  payment_proof: 'Payment proof',
+  driver_licence_front: 'Driving licence front',
+  driver_licence_back: 'Driving licence back',
+  rc_copy: 'RC copy',
+  claim_evidence: 'Claim evidence',
+  invoice: 'Goods invoice',
+  eway_bill: 'E-way bill',
+  signed_lr: 'Signed LR',
+  elr: 'e-LR',
+  weighing_slip: 'Weighing slip',
+  pod_front: 'POD front',
+  pod_back: 'POD back',
+  transporter_invoice: "Transporter's invoice",
+};
 
 /** When each charge can be added: the loading-side heads at the gate, the unloading-side ones at
  *  the drop, detention/toll/other any time the truck is held or on the trip. */
@@ -406,6 +430,50 @@ export class LsShipperService extends LsServiceBase {
     };
   }
 
+  /** A file's signed link — null when it is gone from storage or the caller can't read it, so
+   *  one missing file never hides the rest of the load's papers (as LoadDocumentService.toView). */
+  private async downloadUrlOf(tenantId: string, role: string, key: string) {
+    try {
+      return (await this.storageService.getByKey({ tenantId, role }, key)).downloadUrl;
+    } catch (error) {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    }
+  }
+
+  /** Download all: every file in the bundle in one zip (LOAD-XXXX-documents.zip). A file that
+   *  can't be fetched is left out and named in missing.txt. */
+  async documentsZip(tenantId: string, role: string, loadId: string) {
+    try {
+      const bundle = await this.documentsBundle(tenantId, role, loadId);
+      const zip = new JSZip();
+      const used = new Set<string>();
+      const missing: string[] = [];
+      for (const document of bundle.documents) {
+        const response = document.downloadUrl ? await fetch(document.downloadUrl) : null;
+        if (!response?.ok) {
+          missing.push(document.label);
+          continue;
+        }
+        const extension = /\.[a-z0-9]{1,5}$/i.exec(document.fileKey)?.[0] ?? '';
+        const base = sanitizeFileName(document.label);
+        let name = `${base}${extension}`;
+        for (let n = 2; used.has(name); n += 1) name = `${base} (${n})${extension}`;
+        used.add(name);
+        zip.file(name, Buffer.from(await response.arrayBuffer()));
+      }
+      if (missing.length) {
+        zip.file('missing.txt', `Not available to download:\n${missing.join('\n')}\n`);
+      }
+      return {
+        fileName: `${bundle.loadCode}-documents.zip`,
+        buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+      };
+    } catch (error) {
+      rethrow(error, 'Failed to build the documents zip');
+    }
+  }
+
   /** "The load memo, documents and payments stay on the load to download." */
   async documentsBundle(tenantId: string, role: string, loadId: string) {
     try {
@@ -433,30 +501,39 @@ export class LsShipperService extends LsServiceBase {
         });
       }
       const payments = await this.loadPaymentRepository.listByLoad(tenantId, loadId);
+      const register = await this.repository.loadDocuments.find({
+        where: { tenantId, loadId, supersededAt: IsNull() },
+        select: { docType: true, fileKey: true, source: true },
+        order: { createdAt: 'ASC' },
+      });
       // Loadsmart's own copy of a paper the shipper hasn't uploaded is for reference only.
       const referenceTypes = new Set(
-        (
-          await this.repository.loadDocuments.find({
-            where: { loadId, source: 'console', supersededAt: IsNull() },
-            select: { docType: true },
-          })
-        )
+        register
+          .filter((doc) => doc.source === 'console')
           .map((doc) => doc.docType)
           .filter((type) => SHIPPER_PRECEDENCE_TYPES.includes(type)),
       );
+      // Every other current paper in the register (memo, loading and damage photos, stamped
+      // invoice, payment and charge proofs, the driver's papers) — "a closed load keeps them all".
+      const listed = new Set(documentKeys.map((documentKey) => documentKey.key));
+      for (const doc of register) {
+        if (listed.has(doc.fileKey)) continue;
+        listed.add(doc.fileKey);
+        documentKeys.push({
+          type: doc.docType,
+          label: BUNDLE_DOCUMENT_LABELS[doc.docType] ?? doc.docType,
+          key: doc.fileKey,
+        });
+      }
 
       const documents: BundleDocument[] = [];
       for (const documentKey of documentKeys) {
         if (!documentKey.key) continue;
-        const { downloadUrl } = await this.storageService.getByKey(
-          { tenantId, role },
-          documentKey.key,
-        );
         documents.push({
           type: documentKey.type,
           label: documentKey.label,
           fileKey: documentKey.key,
-          downloadUrl,
+          downloadUrl: await this.downloadUrlOf(tenantId, role, documentKey.key),
           ...(referenceTypes.has(documentKey.type as never) ? { referenceOnly: true } : {}),
         });
       }

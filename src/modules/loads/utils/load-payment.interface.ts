@@ -24,6 +24,8 @@ export interface RecordBalanceInput {
   account?: string;
   /** The amount under each head; defaults to what is due. The deduction comes off their sum. */
   heads?: PaymentHeads;
+  /** Why less than what is owed is paid — required then; the gap is recorded as a deduction. */
+  shortfallReason?: string;
   paymentDate: string;
 }
 

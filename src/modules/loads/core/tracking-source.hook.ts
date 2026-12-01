@@ -30,17 +30,24 @@ function storedPhoneForms(value: string | null): string[] {
  * it — see createTrackingSourceResolver. Returns the account's id, or null when no account has
  * the number, or more than one does (legacy duplicates: never guess). Never creates a driver.
  */
+/** The driver account behind a mobile number. A load linked to it shows this name everywhere —
+ *  the shipper's lists read the account, the console and Tracking read the load's own name. */
+export interface DriverAccount {
+  id: string;
+  fullName: string;
+}
+
 export function createDriverAccountMatcher(dataSource: DataSource) {
   const drivers = dataSource.getRepository(DriverEntity);
-  return async (driverNumber: string | null): Promise<string | null> => {
+  return async (driverNumber: string | null): Promise<DriverAccount | null> => {
     const forms = storedPhoneForms(driverNumber);
     if (forms.length === 0) return null;
     const found = await drivers.find({
       where: { phoneNumber: In(forms), deletedAt: IsNull() },
-      select: { id: true },
+      select: { id: true, fullName: true },
       take: 2,
     });
-    return found.length === 1 ? found[0].id : null;
+    return found.length === 1 ? { id: found[0].id, fullName: found[0].fullName } : null;
   };
 }
 
@@ -52,38 +59,60 @@ export interface DriverOnRecord {
   fullName: string;
   /** The 10-digit national number; null when the stored value isn't a mobile number. */
   mobile: string | null;
+  /** As stored, spaces/hyphens removed; null when not on file. */
+  licenceNumber: string | null;
   /** YYYY-MM-DD; null when not on file. */
   dateOfBirth: string | null;
 }
 
+const licenceKey = (value: string | null | undefined) =>
+  (value ?? '').replace(/[\s-]+/g, '').toUpperCase();
+
 /**
- * The driver on masters.drivers holding this licence number, so naming a driver whose licence is
- * already on file uses the name, mobile and date of birth on record instead of what was typed.
- * Spaces and hyphens are ignored on both sides. Null when no driver has the licence, or more than
- * one does (legacy duplicates: never guess). Never creates a driver.
+ * The driver already on file (masters.drivers is global, one row per person) by licence number or
+ * by mobile number. Exactly one match or nothing — legacy duplicates are never guessed between.
  */
 export function createDriverLicenceLookup(dataSource: DataSource) {
   const drivers = dataSource.getRepository(DriverEntity);
-  return async (licenceNumber: string): Promise<DriverOnRecord | null> => {
-    const key = licenceNumber.replace(/[\s-]+/g, '').toUpperCase();
+  const toRecord = (driver: DriverEntity): DriverOnRecord => ({
+    id: driver.id,
+    fullName: driver.fullName,
+    mobile: storedPhoneForms(driver.phoneNumber)[0] ?? null,
+    licenceNumber: licenceKey(driver.licenseNumber) || null,
+    dateOfBirth: driver.dateOfBirth,
+  });
+  const columns = [
+    'driver.id',
+    'driver.fullName',
+    'driver.phoneNumber',
+    'driver.licenseNumber',
+    'driver.dateOfBirth',
+  ];
+  const byLicence = async (licenceNumber: string): Promise<DriverOnRecord | null> => {
+    const key = licenceKey(licenceNumber);
     if (!key) return null;
     const found = await drivers
       .createQueryBuilder('driver')
-      .select(['driver.id', 'driver.fullName', 'driver.phoneNumber', 'driver.dateOfBirth'])
+      .select(columns)
       .where("UPPER(REGEXP_REPLACE(driver.license_number, '[\\s-]+', '', 'g')) = :key", { key })
       .andWhere('driver.deleted_at IS NULL')
       .take(2)
       .getMany();
-    if (found.length !== 1) return null;
-    const driver = found[0];
-    const mobile = storedPhoneForms(driver.phoneNumber)[0] ?? null;
-    return {
-      id: driver.id,
-      fullName: driver.fullName,
-      mobile,
-      dateOfBirth: driver.dateOfBirth,
-    };
+    return found.length === 1 ? toRecord(found[0]) : null;
   };
+  const byMobile = async (mobile: string): Promise<DriverOnRecord | null> => {
+    const forms = storedPhoneForms(mobile);
+    if (forms.length === 0) return null;
+    const found = await drivers
+      .createQueryBuilder('driver')
+      .select(columns)
+      .where('driver.phone_number IN (:...forms)', { forms })
+      .andWhere('driver.deleted_at IS NULL')
+      .take(2)
+      .getMany();
+    return found.length === 1 ? toRecord(found[0]) : null;
+  };
+  return { byLicence, byMobile };
 }
 
 export type DriverLicenceLookup = ReturnType<typeof createDriverLicenceLookup>;
@@ -164,12 +193,12 @@ export function createDriverTrackingReevaluator(
   const linkByPhone = async (driverId: string): Promise<void> => {
     const driver = await drivers.findOne({
       where: { id: driverId, deletedAt: IsNull() },
-      select: { id: true, phoneNumber: true },
+      select: { id: true, phoneNumber: true, fullName: true },
     });
     const forms = storedPhoneForms(driver?.phoneNumber ?? null);
     if (forms.length === 0) return;
     // A number shared by two accounts is never linked (same rule as at naming).
-    if ((await matchAccount(driver!.phoneNumber)) !== driverId) return;
+    if ((await matchAccount(driver!.phoneNumber))?.id !== driverId) return;
     const unlinked = await loads.find({
       where: {
         driverId: IsNull(),
@@ -179,7 +208,11 @@ export function createDriverTrackingReevaluator(
       },
     });
     for (const load of unlinked) {
-      await loadRepository.update(load.tenantId, load.id, { driverId });
+      // The account's name with it, so the console and the shipper never show two names.
+      await loadRepository.update(load.tenantId, load.id, {
+        driverId,
+        driverName: driver!.fullName || load.driverName,
+      });
       console.info(`[loads] load ${load.id} linked to driver ${driverId} by mobile number`);
     }
   };

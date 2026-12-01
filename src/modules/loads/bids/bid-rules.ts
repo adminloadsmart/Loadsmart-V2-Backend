@@ -74,9 +74,11 @@ export function acceptBlocker(bid: BidLike, now: Date): string | null {
     // No amount here: a per-tonne load stores the counter per tonne, and the screen shows it.
     return 'Waiting for the answer to your counter — record it first';
   }
-  // Loadsmart names its truck and driver on the load memo after the award, not on the bid.
-  if (!bid.vehicleNumber && bid.source !== 'loadsmart') {
-    return 'Ask the transporter for the truck number';
+  // Every bid carries its truck — Loadsmart's too (Placement sends a partner bid only with one).
+  if (!bid.vehicleNumber) {
+    return bid.source === 'loadsmart'
+      ? "Waiting for Loadsmart's truck number"
+      : 'Ask the transporter for the truck number';
   }
   if (bid.truckVerified === false) {
     return 'The truck failed the govt portal checks — ask the transporter for another truck';

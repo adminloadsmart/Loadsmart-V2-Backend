@@ -360,8 +360,16 @@ export const loadValidators = {
         fileKey: z.string().trim().min(1).max(500),
         invoiceNumber: z.string().trim().min(1).max(50).optional(),
         amount: z.number().positive().max(100_000_000).optional(),
+        /** Saves an amount that differs from the agreed freight + approved charges − deduction
+         *  (refused with INVOICE_AMOUNT_MISMATCH the first time). */
+        confirmMismatch: z.boolean().optional(),
+        mismatchReason: z.string().trim().min(1).max(500).optional(),
       })
-      .strict(),
+      .strict()
+      .refine((body) => !body.confirmMismatch || !!body.mismatchReason, {
+        message: 'Say why the invoice differs from the agreed amount',
+        path: ['mismatchReason'],
+      }),
   }),
 
   // Delivered with issues -> settled — see LoadService.settleDeliveryIssue.

@@ -235,6 +235,7 @@ export interface ShipperAnalyticsFreightSpend {
   byMonth: (MonthPoint & Record<BuyMethod, number>)[];
   monthRows: (MonthPoint & { loads: number; spend: number; perTonneKm: number | null })[];
   products: { rows: ProductRow[]; topTwoShare: number | null };
+  /** Loads posted without a customer share one 'no-customer' row. */
   customers: {
     id: string;
     name: string;
@@ -250,7 +251,7 @@ export interface ShipperAnalyticsFreightSpend {
     detained: number;
   }[];
   /** Spend per lane (loading city → destination city), every dispatched load, largest first.
-   *  Loads with no lane (no loading point or destination city) are left out. */
+   *  Loads with no lane (no loading point or destination city) share one 'no-lane' row. */
   lanes: { laneKey: string; lane: string; loads: number; spend: number }[];
   /** In the selected measure. */
   commodities: { id: string; name: string; value: number }[];

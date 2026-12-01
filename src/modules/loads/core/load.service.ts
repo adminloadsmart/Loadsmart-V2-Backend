@@ -28,6 +28,8 @@ import { redisManager } from '../../../db/redis';
 import { MAX_OTP_ATTEMPTS } from '../../auth/auth.constants';
 import { paginate, Paginated, PaginationInput } from '../../../shared/utils/pagination';
 import { LoadRepository, UpdateLoadData, LoadListCounts } from './load.repository';
+import type { DriverAccountMatcher } from './tracking-source.hook';
+import { INVOICE_AMOUNT_MISMATCH, MONEY_TOLERANCE, round2 } from '../money/money-rules';
 import type {
   PodCardLoad,
   PodCardLoadRef,
@@ -322,9 +324,11 @@ export class LoadService {
         input.freightValue !== undefined ? String(input.freightValue) : load.expectedRate;
 
       const driverNumber = input.driverNumber?.trim() ?? null;
-      const driverName = input.driverName?.trim() ?? null;
-      // A driver account with this mobile number is linked, so the app can track the load.
-      const driverId = (await this.matchDriverAccount?.(driverNumber)) ?? null;
+      // A driver account with this mobile number is linked, so the app can track the load — and
+      // its name is used, whatever was typed, so the load never shows two names for one driver.
+      const account = (await this.matchDriverAccount?.(driverNumber)) ?? null;
+      const driverId = account?.id ?? null;
+      const driverName = account?.fullName || input.driverName?.trim() || null;
       const updated = await this.stageService.transition({
         tenantId,
         loadId,
@@ -1760,6 +1764,7 @@ export class LoadService {
           missing: decision.missing,
         });
       }
+      const mismatch = await this.invoiceMismatch(load, input);
       const withInvoice = await this.documents.save(
         tenantId,
         load,
@@ -1773,7 +1778,11 @@ export class LoadService {
         actorId,
         load: withInvoice,
         auditAction: 'LOAD_TRANSPORTER_INVOICE_UPLOADED',
-        metadata: { invoiceNumber: input.invoiceNumber ?? null, amount: input.amount ?? null },
+        metadata: {
+          invoiceNumber: input.invoiceNumber ?? null,
+          amount: input.amount ?? null,
+          ...(mismatch ? { mismatch, mismatchReason: input.mismatchReason } : {}),
+        },
       });
       await this.loadActivityService.record(
         tenantId,
@@ -1782,7 +1791,10 @@ export class LoadService {
         'TRANSPORTER_INVOICE_UPLOADED',
         null,
         input.invoiceNumber ?? null,
-        { amount: input.amount ?? null },
+        {
+          amount: input.amount ?? null,
+          ...(mismatch ? { mismatch, mismatchReason: input.mismatchReason } : {}),
+        },
       );
       return updated;
     } catch (error) {
@@ -2153,11 +2165,38 @@ export class LoadService {
     this.amountDueResolver = resolver;
   }
 
+  /** The invoice amount against what is owed (agreed freight + approved charges − deduction).
+   *  A difference is refused until the shipper confirms it with a reason; what is owed stays
+   *  the agreed amount. Returns the difference that was confirmed, if any. */
+  private async invoiceMismatch(load: LoadEntity, input: TransporterInvoiceInput) {
+    if (input.amount === undefined || !this.expectedTotal) return null;
+    const expected = await this.expectedTotal(load);
+    if (expected === null) return null;
+    const difference = round2(input.amount - expected);
+    if (Math.abs(difference) <= MONEY_TOLERANCE) return null;
+    const details = { expected, invoiced: input.amount, difference };
+    if (!input.confirmMismatch) {
+      throw new ConflictError(
+        `The invoice is ₹${input.amount.toFixed(2)} but ₹${expected.toFixed(2)} is owed (agreed freight + approved charges − deduction)`,
+        { code: INVOICE_AMOUNT_MISMATCH, ...details },
+      );
+    }
+    return details;
+  }
+
+  /** Set by the loads module: what the transporter is owed in all
+   *  (LoadPaymentService.expectedTotal). */
+  private expectedTotal?: (load: LoadEntity) => Promise<number | null>;
+
+  setExpectedTotalResolver(resolver: (load: LoadEntity) => Promise<number | null>): void {
+    this.expectedTotal = resolver;
+  }
+
   /** Set by the loads module: the driver account behind a market load's driver mobile number
    *  (tracking-source.hook.ts createDriverAccountMatcher). */
-  private matchDriverAccount?: (driverNumber: string | null) => Promise<string | null>;
+  private matchDriverAccount?: DriverAccountMatcher;
 
-  setDriverAccountMatcher(matcher: (driverNumber: string | null) => Promise<string | null>): void {
+  setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
     this.matchDriverAccount = matcher;
   }
 

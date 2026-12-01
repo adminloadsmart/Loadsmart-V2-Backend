@@ -5,6 +5,8 @@ import type { UpdateLoadData } from '../core/load.repository';
 export const NAME_DRIVER_REFUSALS = {
   /** The truck is on another active load. */
   vehicleInUse: 'vehicle_in_use',
+  /** The driver (same licence or mobile) is on another active load. */
+  driverInUse: 'driver_in_use',
   /** The load has no truck yet and none came with the driver. */
   vehicleMissing: 'vehicle_missing',
 } as const;

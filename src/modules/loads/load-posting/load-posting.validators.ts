@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isoDateSchema } from '../../../shared/utils/date';
+import { humanName } from '../../../shared/validators/name';
 import {
   BALANCE_PAID_BY,
   NOTE_MAX_LENGTH,
@@ -80,7 +81,10 @@ const drop = z
   );
 
 const commodity = z
-  .object({ productId: uuid.optional(), name: z.string().trim().min(1).max(255).optional() })
+  .object({
+    productId: uuid.optional(),
+    name: humanName(255, "Enter the commodity's name, not a record id").optional(),
+  })
   .strict()
   .refine((c) => exactlyOne([c.productId, c.name]), 'Pick a commodity or add a new name');
 

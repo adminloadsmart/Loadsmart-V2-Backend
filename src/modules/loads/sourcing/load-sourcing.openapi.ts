@@ -509,9 +509,10 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
       'The shipper rejects the open load memo (LS_N_0069). The broker or transporter whose truck ' +
         'was on it is told the load is no longer available (MEMO-02); the award, truck and driver ' +
         'come off. A market load stays in Bids received with its bids live again; an indent opens ' +
-        'to the market at Created.',
+        'to the market at Created. An optional `reason` (max 500) is kept on the memo with ' +
+        '`rejectedAt` and `rejectedBy`.',
     ),
-    request: { params: v.rejectMemo.shape.params },
+    request: { params: v.rejectMemo.shape.params, body: json(v.rejectMemo.shape.body) },
     responses: {
       200: { description: 'The rejected memo' },
       409: { description: 'Expired, already answered, or none sent', ...errorContent },

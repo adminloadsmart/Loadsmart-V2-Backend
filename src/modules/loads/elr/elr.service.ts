@@ -7,6 +7,7 @@ import { LoadActivityService } from '../activity/load-activity.service';
 import { LoadRepository, UpdateLoadData } from '../core/load.repository';
 import { LoadEntity } from '../entities/load.entity';
 import type { LoadStageService } from '../core/load-stage.service';
+import type { DriverAccountMatcher } from '../core/tracking-source.hook';
 import { istDateOf } from '../verification/verification-rules';
 import { buildElrContent } from './elr-content';
 import { renderElrPdf } from './elr-pdf';
@@ -128,8 +129,7 @@ export class ElrService {
         ...(input.packages !== undefined ? { elrPackages: input.packages } : {}),
         ...(input.sealNumber !== undefined ? { elrSealNumber: input.sealNumber } : {}),
         ...(input.showFreight !== undefined ? { elrShowFreight: input.showFreight } : {}),
-        ...(input.driverName !== undefined ? { driverName: input.driverName } : {}),
-        ...(input.driverMobile !== undefined ? { driverNumber: input.driverMobile } : {}),
+        ...(await this.driverChange(load, input)),
       };
       if (!Object.keys(fields).length) throw new ValidationError('Nothing to change on the e-LR');
       const merged = { ...load, ...fields } as LoadEntity;
@@ -149,6 +149,37 @@ export class ElrService {
     } catch (error) {
       rethrow(error, 'Failed to edit the e-LR');
     }
+  }
+
+  /** A relief driver on the e-LR edit. A new mobile is matched to its driver account again (linked
+   *  for the app, and the account's name used); a name alone can't rename a linked driver — the
+   *  shipper's lists show the account's name, so the two would differ. */
+  private async driverChange(load: LoadEntity, input: ElrEditInput): Promise<UpdateLoadData> {
+    const mobile = input.driverMobile?.trim();
+    const name = input.driverName?.trim();
+    if (mobile !== undefined && mobile !== load.driverNumber) {
+      const account = (await this.matchDriverAccount?.(mobile)) ?? null;
+      return {
+        driverNumber: mobile,
+        driverId: account?.id ?? null,
+        driverName: account?.fullName || name || load.driverName,
+      };
+    }
+    if (name === undefined || name === load.driverName) return {};
+    if (load.driverId) {
+      throw new ValidationError(
+        `This mobile belongs to driver ${load.driverName ?? 'on record'} — change the mobile for a different driver`,
+      );
+    }
+    return { driverName: name };
+  }
+
+  /** Set by the loads module: the driver account behind a mobile number
+   *  (tracking-source.hook.ts createDriverAccountMatcher). */
+  private matchDriverAccount?: DriverAccountMatcher;
+
+  setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
+    this.matchDriverAccount = matcher;
   }
 
   /** Cancel the e-LR. Its number is never reused; a new e-LR takes the next one. */

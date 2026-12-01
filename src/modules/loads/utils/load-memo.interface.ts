@@ -48,6 +48,12 @@ export type NameDriverRefusal = (typeof NAME_DRIVER_REFUSALS)[keyof typeof NAME_
 export interface NameDriverRefusalDetails {
   reason: NameDriverRefusal;
   vehicleNumber?: string;
+  driverName?: string;
+  /** The clashing load's code — only when it is in the same tenant (codes repeat across tenants
+   *  and another shipper's load is not ours to show). */
+  clashLoadCode?: string;
+  /** The clashing load's stage, e.g. "In transit for unloading". */
+  clashStatus?: string;
 }
 
 export interface NameDriverOptions {
@@ -78,6 +84,12 @@ export interface NameDriverResult {
 export interface LoadingContact {
   name?: string;
   phone?: string;
+}
+
+/** The shipper's rejection of the load memo from the portal — the reason is optional (a tap
+ *  on WhatsApp has none). */
+export interface RejectMemoInput {
+  reason?: string;
 }
 
 export interface AcceptMemoInput {

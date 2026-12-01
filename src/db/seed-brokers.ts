@@ -1,9 +1,10 @@
-// Seeds 20 dummy brokers into brokers.brokers for the Brokers page. Safe to re-run: a broker is
-// inserted only when no row with the same phone exists.
+// Seeds 20 dummy brokers into brokers.brokers for the Brokers page. Runs on every deploy, so a
+// broker is inserted only when no row has its phone or its company name (any case) — a seeded
+// broker whose phone was edited on the Brokers page is not inserted a second time.
 //
 // Run via `npm run seed:all` (src/db/seed.ts) — no standalone CLI entry point of its own.
 
-import { DataSource } from 'typeorm';
+import { DataSource, ILike } from 'typeorm';
 import { BrokerEntity } from '../modules/brokers/broker.entity';
 
 type BrokerSeed = Pick<
@@ -306,7 +307,9 @@ export async function seedBrokers(dataSource: DataSource): Promise<void> {
 
   let inserted = 0;
   for (const broker of DUMMY_BROKERS) {
-    const existing = await brokerRepo.findOneBy({ phone: broker.phone });
+    const existing = await brokerRepo.findOne({
+      where: [{ phone: broker.phone }, { truckerCompany: ILike(broker.truckerCompany) }],
+    });
     if (existing) continue;
     await brokerRepo.save(brokerRepo.create(broker));
     inserted += 1;

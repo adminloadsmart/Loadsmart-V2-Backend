@@ -118,6 +118,8 @@ export const REPLY_TEXTS = {
   // Why a reply couldn't be taken, when we know — instead of the general wrongStage / notRecorded.
   truckInUse: (loadRef: string, truckNumber: string) =>
     `${loadRef}: Truck ${truckNumber} is already on another active trip, so we can't use it for this load. Please send a different truck number with the driver details.`,
+  driverInUse: (loadRef: string, driverName: string) =>
+    `${loadRef}: ${driverName} is already driving on another active trip, so we can't use them for this load. Please send a different driver's details.`,
   truckMissing: (loadRef: string) =>
     `${loadRef}: Please send the truck number too, with the driver's name, mobile, DL number and date of birth.`,
   driverAlreadyConfirmed: (loadRef: string) =>

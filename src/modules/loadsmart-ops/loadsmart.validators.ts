@@ -265,6 +265,15 @@ export const loadsmartValidators = {
       .strict(),
   }),
 
+  lookupDriver: z.object({
+    params: loadParams,
+    query: z
+      .object({
+        licenceNumber: z.string().trim().min(5).max(30).optional(),
+        mobile: mobile.optional(),
+      })
+      .refine((q) => q.licenceNumber || q.mobile, 'Give a licence number or a mobile'),
+  }),
   nameDriver: z.object({
     params: loadParams,
     body: z

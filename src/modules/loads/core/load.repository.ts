@@ -387,6 +387,33 @@ export class LoadRepository {
     });
   }
 
+  /** A truck is physically in one place: the live load (Assignment → Reached unloading) carrying
+   *  this plate in ANY tenant — a market truck serves many shippers. Used by the load memo. */
+  findOnRoadByVehicleNumberAnyTenant(
+    vehicleNumber: string,
+    excludeLoadId: string,
+  ): Promise<LoadEntity | null> {
+    return this.loads.findOneBy({
+      vehicleNumber,
+      status: In(ACTIVE_VEHICLE_STATUSES),
+      id: Not(excludeLoadId),
+    });
+  }
+
+  /** Same for the driver, in ANY tenant: a live load naming this licence or this mobile number. */
+  findOnRoadByDriverAnyTenant(
+    driver: { licenceNumber: string; mobile: string },
+    excludeLoadId: string,
+  ): Promise<LoadEntity | null> {
+    const live = { status: In(ACTIVE_VEHICLE_STATUSES), id: Not(excludeLoadId) };
+    return this.loads.findOne({
+      where: [
+        { ...live, driverLicenceNumber: driver.licenceNumber },
+        { ...live, driverNumber: driver.mobile },
+      ],
+    });
+  }
+
   findByCode(tenantId: string, code: string): Promise<LoadEntity | null> {
     return this.loads.findOneBy({ tenantId, code });
   }

@@ -315,9 +315,11 @@ export function createLoadsModule(
     }),
   );
   loadService.setAmountDueResolver(loadPaymentService.amountDueFor);
+  loadService.setExpectedTotalResolver(loadPaymentService.expectedTotal);
   const matchDriverAccount = createDriverAccountMatcher(dataSource);
   loadService.setDriverAccountMatcher(matchDriverAccount);
   loadMemoService.setDriverAccountMatcher(matchDriverAccount);
+  elrService.setDriverAccountMatcher(matchDriverAccount);
   loadMemoService.setDriverLicenceLookup(createDriverLicenceLookup(dataSource));
   const truckCancellationService = new TruckCancellationService(
     dataSource,
