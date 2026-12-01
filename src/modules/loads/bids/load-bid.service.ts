@@ -39,11 +39,13 @@ import {
   RecordBidInput,
   WhatsappBidInput,
 } from '../utils/load-bid.interface';
+import type { MemoReleaseCause } from '../utils/load-memo.interface';
 import { BidChannel } from '../utils/loads.types';
 import { LoadEventNotifier } from '../../notifications/notifications.interface';
 import {
   AWARD_REJECTION_MATCH_WINDOW_MS,
   MEMO_REJECTED_ROUTE_CHANGE_REASON,
+  TRUCK_UNAVAILABLE_ROUTE_CHANGE_REASON,
   TRUCK_CLEARED,
 } from '../memo/load-memo.constants';
 import { LoadPartyNotifier } from '../utils/load-party-notifier.interface';
@@ -106,9 +108,16 @@ export class LoadBidService {
     actorId: string | null,
     loadId: string,
     actorType: 'shipper' | 'ls_team',
+    cause: MemoReleaseCause = 'memo_rejected',
   ): Promise<void> {
     const load = await this.assertLoad(tenantId, loadId);
     if (load.status !== 'bids_received') return;
+    const reason =
+      cause === 'truck_unavailable'
+        ? TRUCK_UNAVAILABLE_ROUTE_CHANGE_REASON
+        : MEMO_REJECTED_ROUTE_CHANGE_REASON;
+    const auditAction =
+      cause === 'truck_unavailable' ? 'LOAD_MEMO_TRUCK_UNAVAILABLE' : 'LOAD_MEMO_REJECTED';
     const bid = load.awardedBidId
       ? await this.bidRepository.findById(tenantId, loadId, load.awardedBidId)
       : null;
@@ -127,7 +136,7 @@ export class LoadBidService {
         actorType,
         actorId,
         load,
-        auditAction: 'LOAD_MEMO_REJECTED',
+        auditAction,
         fields: { ...released, expectedRate: load.expectedRate ?? load.freightValue },
         metadata: { bidId: bid?.id ?? null, transporterId },
       });
@@ -136,7 +145,7 @@ export class LoadBidService {
         loadId,
         fromPostingType: 'indent',
         toPostingType: 'market_fleet',
-        reason: MEMO_REJECTED_ROUTE_CHANGE_REASON,
+        reason,
         contractId: null,
         transporterId,
         penaltyAmount: null,
@@ -152,7 +161,7 @@ export class LoadBidService {
         'INDENT_REJECTED',
         'indent',
         'market_fleet',
-        { reason: MEMO_REJECTED_ROUTE_CHANGE_REASON, transporterId, recipientsAdded: recipients },
+        { reason, transporterId, recipientsAdded: recipients },
       );
       // "Loadsmart included" — Loadsmart opens its sourcing as for any market post.
       await this.postingHooks.onMarketLoadsPosted?.([updated], actorId ?? load.createdBy);
@@ -165,7 +174,7 @@ export class LoadBidService {
       actorType,
       actorId,
       load,
-      auditAction: 'LOAD_MEMO_REJECTED',
+      auditAction,
       fields: released,
       metadata: { bidId: bid?.id ?? null, transporterId: load.transporterId },
     });
@@ -180,7 +189,8 @@ export class LoadBidService {
         new Date(bid.decidedAt.getTime() + AWARD_REJECTION_MATCH_WINDOW_MS),
       );
     }
-    if (bid.source === 'loadsmart') await this.onLoadsmartAwardReleased?.(bid, updated, actorId);
+    if (bid.source === 'loadsmart')
+      await this.onLoadsmartAwardReleased?.(bid, updated, actorId, cause);
   }
 
   /** Set by the Loadsmart ops module: the shipper countered or rejected Loadsmart's bid. */
@@ -979,6 +989,13 @@ export class LoadBidService {
         await this.bidRepository.recordRecipientReply(recipient.id, 'accepted', this.now());
       }
       await this.recordBidActivity(load, actorId, bid, { indent: true });
+      await this.onLoadEvent?.({
+        kind: 'indent_accepted',
+        tenantId,
+        loadId,
+        transporterId: bid.transporterId,
+        at: this.now(),
+      });
       return this.toView({ ...bid, status: 'accepted' }, this.now(), 1);
     } catch (error) {
       rethrow(error, 'Failed to record indent acceptance');
@@ -1179,6 +1196,13 @@ export class LoadBidService {
       );
       // "Loadsmart included" — Loadsmart opens its sourcing as for any market post.
       await this.postingHooks.onMarketLoadsPosted?.([updated], actorId);
+      await this.onLoadEvent?.({
+        kind: 'indent_rejected',
+        tenantId,
+        loadId,
+        transporterId,
+        at: this.now(),
+      });
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to record the indent rejection');

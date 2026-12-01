@@ -8,6 +8,7 @@ import type {
 import type { LoadBidEntity } from '../bids/load-bid.entity';
 import type { LoadEntity } from '../entities/load.entity';
 import type { LoadParams } from './load.interface';
+import type { MemoReleaseCause } from './load-memo.interface';
 
 /** Bids on a market/indent load (bids/) — Sourcing stage 2. */
 
@@ -34,6 +35,7 @@ export type LoadsmartAwardReleasedHook = (
   bid: LoadBidEntity,
   load: LoadEntity,
   actorId: string | null,
+  cause: MemoReleaseCause,
 ) => Promise<void>;
 
 /** The shipper countered or rejected Loadsmart's own bid (Placement picks it up). */

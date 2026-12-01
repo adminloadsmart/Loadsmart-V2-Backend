@@ -5,7 +5,9 @@ import {
   ASKS_FOR_VARIABLE,
   LAST_ASK_WINDOW_MS,
   LOAD_PICK_TTL_MS,
+  MEMO_ID_VARIABLE,
   RATE_REQUEST_TEMPLATE_KEY,
+  TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_FORM_TEMPLATE_KEYS,
   STAGES_ACCEPTING_VALUE,
   TAPPED_MESSAGE_WAIT,
@@ -295,6 +297,18 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
           resolutionNote: `first "${firstAction}", then "${action}"`,
         };
       }
+    }
+
+    // MEMO-01: Yes / Not available answer whether the truck is still free, not a bid.
+    if (answeredMessage?.templateKey === TRUCK_CHECK_TEMPLATE_KEY) {
+      const memoId = (answeredMessage.variables as Record<string, unknown> | null)?.[
+        MEMO_ID_VARIABLE
+      ];
+      const outcome: ActionOutcome =
+        typeof memoId === 'string' && this.actions.applyTruckAvailability
+          ? await this.actions.applyTruckAvailability(context, action === 'accept', memoId)
+          : { resolution: 'needs_review', note: 'MEMO-01 tap without its memo' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
 
     const outcome = await this.actions.applyOfferAction(context, action, inbound);

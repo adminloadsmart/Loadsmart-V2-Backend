@@ -120,6 +120,12 @@ export class LoadMemoEntity {
   @Column({ name: 'accepted_via', type: 'enum', enum: [...MEMO_ACCEPT_CHANNELS], nullable: true })
   acceptedVia!: MemoAcceptChannel | null;
 
+  /** "I still want the truck" on LS_N_0070 — once per expired memo. */
+  @Column({ name: 'resend_requested_at', type: 'timestamptz', nullable: true })
+  resendRequestedAt!: Date | null;
+
+  @Column({ name: 'resend_requested_by', type: 'uuid', nullable: true })
+  resendRequestedBy!: string | null;
   /** The shipper rejected the memo (status `rejected`) — when, who and why. */
   @Column({ name: 'rejected_at', type: 'timestamptz', nullable: true })
   rejectedAt!: Date | null;

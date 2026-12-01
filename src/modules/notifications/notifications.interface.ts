@@ -207,6 +207,21 @@ export type LoadEvent =
       memoId: string;
       version: number;
       expiresAt: Date;
+    }
+  /** LS_N_0070 (in app) — the memo expired unanswered. */
+  | { kind: 'memo_expired'; tenantId: string; loadId: string; memoId: string }
+  /** MEMO-01 Not available (in app) — the truck on the expired memo is no longer free. */
+  | { kind: 'memo_truck_unavailable'; tenantId: string; loadId: string; memoId: string }
+  /** LS_N_0104 — the contracted transporter rejected the indent and the load opened to the
+   *  market (WhatsApp and in app to the shipper account). */
+  | { kind: 'indent_rejected'; tenantId: string; loadId: string; transporterId: string; at: Date }
+  /** IND-01 — the contracted transporter accepted the indent with its truck number (in app). */
+  | {
+      kind: 'indent_accepted';
+      tenantId: string;
+      loadId: string;
+      transporterId: string | null;
+      at: Date;
     };
 
 /** Who did something on a load: the assigned driver (driver app) or a staff user. */

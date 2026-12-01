@@ -1,5 +1,6 @@
 import type { NAME_DRIVER_REFUSALS } from '../memo/load-memo.constants';
 import type { LoadMemoEntity } from '../memo/load-memo.entity';
+import type { LoadEntity } from '../entities/load.entity';
 import type { MemoStatus } from './loads.types';
 import type { LoadChecksView } from './load-verification.interface';
 
@@ -108,4 +109,32 @@ export type MemoAwardRelease = (
   actorId: string | null,
   loadId: string,
   actorType: 'shipper' | 'ls_team',
+  cause?: MemoReleaseCause,
 ) => Promise<void>;
+
+/** Why the award came off after a memo: the shipper rejected it (LS_N_0069), or the truck on an
+ *  expired memo is no longer free (MEMO-01 Not available). */
+export type MemoReleaseCause = 'memo_rejected' | 'truck_unavailable';
+
+/** One memo version to expire when its hour runs out (LS_N_0070). */
+export interface MemoExpiryJob {
+  tenantId: string;
+  loadId: string;
+  memoId: string;
+}
+
+/** Queues the memo's expiry job — one per memo version. */
+export type MemoExpiryScheduler = (job: MemoExpiryJob, delayMs: number) => Promise<void>;
+
+/** "I still want the truck" on LS_N_0070: what came of the request. */
+export type MemoResendRequestResult =
+  'requested' | 'already_requested' | 'superseded' | 'not_expired' | 'closed';
+
+/** MEMO-01: the broker / transporter's answer on whether the truck is still free. */
+export interface TruckAvailabilityResult {
+  result: 'reissued' | 'released' | 'stale' | 'closed';
+  vehicleNumber: string | null;
+}
+
+/** Told when the shipper asks for a new memo on a Loadsmart load (Placement's console task). */
+export type MemoResendRequestedHook = (load: LoadEntity, memo: LoadMemoEntity) => Promise<void>;

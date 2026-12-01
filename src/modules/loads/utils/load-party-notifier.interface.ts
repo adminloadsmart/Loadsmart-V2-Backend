@@ -16,6 +16,12 @@ export type LoadPartyNotice =
    *  whose truck was on it is told the load is no longer available. Sent before the award is
    *  cleared, so the load still names them. */
   | { kind: 'memo_rejected'; tenantId: string; loadId: string; memoId: string }
+  /** LS_N_0070 — the memo expired unanswered: every shipper user is asked if they still want
+   *  the truck. */
+  | { kind: 'memo_expired'; tenantId: string; loadId: string; memoId: string }
+  /** MEMO-01 — the shipper still wants the truck: its broker / transporter is asked if it is
+   *  still free. */
+  | { kind: 'memo_resend_requested'; tenantId: string; loadId: string; memoId: string }
   /** LS_N_0112 — Loadsmart paid its partner (advance or balance), with the UTR and proof. */
   | { kind: 'partner_paid'; tenantId: string; loadId: string; partnerPaymentId: string }
   /** LS_N_0126 — the shipper recorded the advance or the final payment to its transporter. */

@@ -9,6 +9,8 @@ import {
   BIDS_ROLLUP_JOB_ID_PREFIX,
   MEMO_REMINDER_JOB,
   MEMO_REMINDER_JOB_ID_PREFIX,
+  TRUCK_CHECK_REMINDER_JOB,
+  TRUCK_CHECK_REMINDER_JOB_ID_PREFIX,
   MESSAGING_QUEUES,
 } from './messaging.constants';
 import { WhatsappProviderName } from './messaging.types';
@@ -52,7 +54,13 @@ import { LoadRecipientStatusListener } from './integration/load-recipient-status
 import { RequirementRecipientStatusListener } from './integration/requirement-recipient-status.listener';
 import { TemplateFallbackListener } from './outbound/template-fallback.listener';
 import { LoadPartyWhatsapp } from './integration/load-party-whatsapp';
-import { FileLinker, MemoGateway, ShipperBidGateway } from './integration/load-notices.interface';
+import {
+  FileLinker,
+  MemoGateway,
+  ShipperBidGateway,
+  TruckAvailabilityGateway,
+} from './integration/load-notices.interface';
+import { TruckAvailabilityActions } from './integration/truck-availability-actions';
 import { TypeormLoadNoticeStore } from './integration/load-notice-store';
 import { ShipperReplyActions, TypeormShipperLoadStore } from './integration/shipper-reply-actions';
 import {
@@ -91,7 +99,7 @@ export interface MessagingModule {
     /** Names the driver from a transporter's reply to LS_N_0121 (LoadMemoService). */
     transporterDrivers: TransporterDriverWriter;
     partnerBoard: PartnerBoardGateway;
-    memos: MemoGateway;
+    memos: MemoGateway & TruckAvailabilityGateway;
     shipperBids: ShipperBidGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
@@ -191,22 +199,25 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
     opsSentLogRouter: createOpsSentLogRoutes(sentLogController),
     dispatchNotifier: new WhatsappDispatchNotifier(outbound, new TypeormShipperNames(dataSource)),
     connectReplies({ transporterBids, transporterDrivers, partnerBoard, memos, shipperBids }) {
-      const actions = new CompositeReplyActions({
-        transporter: new TransporterReplyActions(
-          new TypeormTransporterOfferStore(dataSource, inboundRepository),
-          transporterBids,
-          transporterDrivers,
-        ),
-        partner: new PartnerReplyActions(partnerBoard, {
-          latestOfferAnswer: (loadId, partnerId) =>
-            inboundRepository.findLatestOfferAnswer(loadId, partnerId),
-        }),
-        shipper_user: new ShipperReplyActions(
-          new TypeormShipperLoadStore(dataSource),
-          memos,
-          shipperBids,
-        ),
-      });
+      const actions = new CompositeReplyActions(
+        {
+          transporter: new TransporterReplyActions(
+            new TypeormTransporterOfferStore(dataSource, inboundRepository),
+            transporterBids,
+            transporterDrivers,
+          ),
+          partner: new PartnerReplyActions(partnerBoard, {
+            latestOfferAnswer: (loadId, partnerId) =>
+              inboundRepository.findLatestOfferAnswer(loadId, partnerId),
+          }),
+          shipper_user: new ShipperReplyActions(
+            new TypeormShipperLoadStore(dataSource),
+            memos,
+            shipperBids,
+          ),
+        },
+        new TruckAvailabilityActions(memos, new TypeormShipperNames(dataSource)),
+      );
       pipeline.useHandler(createWhatsappReplyRouter(dataSource, actions, replySender));
     },
     createPartnerBoardNotifier() {
@@ -230,6 +241,11 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
           schedules.enqueue(MEMO_REMINDER_JOB, job, {
             delay: delayMs,
             jobId: `${MEMO_REMINDER_JOB_ID_PREFIX}${job.memoId}`,
+          }),
+        (job, delayMs) =>
+          schedules.enqueue(TRUCK_CHECK_REMINDER_JOB, job, {
+            delay: delayMs,
+            jobId: `${TRUCK_CHECK_REMINDER_JOB_ID_PREFIX}${job.memoId}`,
           }),
       );
       return {

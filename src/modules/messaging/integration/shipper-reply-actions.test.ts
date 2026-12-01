@@ -54,7 +54,7 @@ function setup({
     findLoad: async () => LOAD,
     findLiveLoadsmartBid: async () => bid,
     latestAnswer: async () => latestAnswer,
-    memoIdOfMessage: async () => null,
+    memoOfMessage: async () => null,
   };
   const record =
     (name: string) =>
@@ -70,6 +70,7 @@ function setup({
     },
     accept: record('acceptMemo'),
     reject: record('rejectMemo'),
+    requestNewMemo: async () => 'requested' as const,
   };
   const bids: ShipperBidGateway = {
     acceptBid: record('acceptBid'),

@@ -498,6 +498,10 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0069 (in app) — the memo to accept, and its 20-minute P1 reminder.
       'load.memo_to_accept': loadAlertResolvers.memoToAccept,
       'load.memo_expiring': loadAlertResolvers.memoToAccept,
+      'load.memo_timed_out': loadAlertResolvers.memoTimedOut,
+      'load.indent_rejected': loadAlertResolvers.indentRejected,
+      'load.indent_accepted': loadAlertResolvers.indentAccepted,
+      'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
       'call.reminder': async (_tenantId: string, context: CallReminderContext) => {

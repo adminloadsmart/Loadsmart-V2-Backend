@@ -4,6 +4,7 @@ import { JobQueue } from '../../../jobs/queue-registry';
 import {
   BIDS_ROLLUP_JOB,
   MEMO_REMINDER_JOB,
+  TRUCK_CHECK_REMINDER_JOB,
   MESSAGING_QUEUES,
   ORIGINAL_POD_FOLLOW_UP_CRON,
   ORIGINAL_POD_FOLLOW_UP_JOB,
@@ -39,6 +40,10 @@ export function createWhatsappScheduleWorker(notices: LoadPartyWhatsapp): Worker
       }
       if (job.name === MEMO_REMINDER_JOB) {
         await notices.runMemoReminder(job.data as MemoReminderJob);
+        return;
+      }
+      if (job.name === TRUCK_CHECK_REMINDER_JOB) {
+        await notices.runTruckCheckReminder(job.data as MemoReminderJob);
         return;
       }
       throw new Error(`Unknown whatsapp-schedules job "${job.name}"`);
