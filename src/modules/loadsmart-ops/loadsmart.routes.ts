@@ -447,6 +447,14 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.unloadingDetails),
     asyncHandler(c.setUnloadingDetails),
   );
+  // Tracking marks the load's stage by hand — the ops twin of the shipper's
+  // PATCH /loads/loads/:loadId/status (platform_admin and Super Admin pass LS_TRACKING too).
+  router.patch(
+    '/loads/:loadId/tracking/status',
+    team(LS_TRACKING),
+    validate(v.updateLoadStatus),
+    asyncHandler(c.updateLoadStatus),
+  );
   router.get(
     '/loads/:loadId/documents',
     anyTeam,

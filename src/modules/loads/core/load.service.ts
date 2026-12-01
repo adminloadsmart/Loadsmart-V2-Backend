@@ -6,7 +6,7 @@ import {
 } from '../../../shared/middleware/require-permission.middleware';
 import { LoadDocumentService } from '../documents/load-document.service';
 import { DocumentActor } from '../documents/load-document.types';
-import { decideStage } from './stage-rules';
+import { decideStage, StageActorType } from './stage-rules';
 import {
   AuthenticationError,
   AuthorizationError,
@@ -899,6 +899,7 @@ export class LoadService {
     loadId: string,
     toStatus: ManualTrackingStatus,
     driverOwnerId?: string,
+    actorType?: StageActorType,
   ): Promise<LoadEntity> {
     try {
       const load = await this.assertExists(tenantId, loadId);
@@ -913,6 +914,7 @@ export class LoadService {
         loadId,
         trigger: MANUAL_MARK_TRIGGERS[toStatus],
         actorId,
+        actorType,
         driverOwnerId,
         load,
       });

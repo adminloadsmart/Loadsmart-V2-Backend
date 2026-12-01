@@ -19,7 +19,12 @@ import {
   ETA_TARGETS,
 } from './loadsmart.types';
 import { reviewDocumentBody } from '../loads/documents/load-document.validators';
-import { elrIssueBody, reviewPodBody, unloadingDetailsBody } from '../loads/core/load.validators';
+import {
+  elrIssueBody,
+  reviewPodBody,
+  unloadingDetailsBody,
+  updateStatusBody,
+} from '../loads/core/load.validators';
 import { ELR_EDIT_REASONS } from '../loads/elr/load-elr-revision.entity';
 import { booleanString } from '../../shared/validators/boolean-string';
 import { CHARGE_REPLY_TAGS, TRANSPORTER_CHARGE_HEADS } from '../loads/money/charge.types';
@@ -1015,6 +1020,7 @@ export const loadsmartValidators = {
       .strict(),
   }),
   unloadingDetails: z.object({ params: loadParams, body: unloadingDetailsBody }),
+  updateLoadStatus: z.object({ params: loadParams, body: updateStatusBody }),
   claimValue: z.object({
     params: loadParams,
     body: z.object({ claimValue: money, note: z.string().trim().max(500).optional() }).strict(),

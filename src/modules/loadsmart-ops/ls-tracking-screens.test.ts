@@ -132,6 +132,7 @@ describe('papers and POD from the console', () => {
       saveConsoleDocuments: vi.fn().mockResolvedValue({}),
       uploadPod: vi.fn().mockResolvedValue({}),
       reviewPod: vi.fn().mockResolvedValue({ status: 'delivered_with_issues' }),
+      updateStatus: vi.fn().mockResolvedValue({ status: 'in_transit_loading' }),
     };
     const storage = { attachStaffUpload: vi.fn() };
     const repository = { findSourcingByLoad: vi.fn().mockResolvedValue(sourcing(status)) };
@@ -227,6 +228,19 @@ describe('papers and POD from the console', () => {
         shortageOrDamage: 'pilferage',
         issueDetails: 'Seal broken, 3 bags missing',
       },
+      'ls_team',
+    );
+  });
+
+  it("marks the load's stage on the shipper's tenant, recorded as the Loadsmart team", async () => {
+    const { service, loadService } = settlement([], 'truck_assigned');
+    await service.updateLoadStatus('tracking-1', LOAD_ID, 'in_transit_loading');
+    expect(loadService.updateStatus).toHaveBeenCalledWith(
+      TENANT,
+      'tracking-1',
+      LOAD_ID,
+      'in_transit_loading',
+      undefined,
       'ls_team',
     );
   });
