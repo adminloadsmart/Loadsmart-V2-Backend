@@ -68,7 +68,9 @@ const contact = z
 
 const fields = {
   name: z.string().trim().min(1).max(150),
-  gstin: gstinSchema,
+  /** Optional — a customer's GST plays no part in freight. When given and verified, the register's
+   *  legal name and address fill the form (frontend). */
+  gstin: gstinSchema.optional(),
   gstVerificationId: uuid.optional(),
   registeredAddress: z.string().trim().min(1).max(1000),
   contacts: z.array(contact).min(1).max(20),
@@ -127,7 +129,6 @@ export const customerValidators = {
       .object({
         ...legacyFields,
         ...fields,
-        gstin: gstinSchema.optional(),
         registeredAddress: fields.registeredAddress.optional(),
         contacts: z.array(contact).max(20).optional(),
       })
@@ -144,7 +145,7 @@ export const customerValidators = {
       .object({
         ...fields,
         ...nullableAll({
-          gstin: fields.gstin,
+          gstin: gstinSchema,
           gstVerificationId: uuid,
           registeredAddress: fields.registeredAddress,
           notes: z.string().trim().max(2000),
