@@ -114,6 +114,7 @@ import { BrokerNoteEntity } from '../modules/brokers/broker-note.entity';
 import { BrokerDriverEntity } from '../modules/brokers/broker-driver.entity';
 import { GeoPlaceEntity } from '../modules/lane-matching/geo-place.entity';
 import { DemoRequestEntity } from '../modules/demo-requests/demo-request.entity';
+import { NotificationTemplateIdEntity } from '../modules/notifications/templates/template-id.entity';
 
 export const AppDataSource = new DataSource({
   type: 'postgres',
@@ -241,6 +242,8 @@ export const AppDataSource = new DataSource({
     SettingsVersionEntity,
     // demo-requests module (landing page "Book a Demo")
     DemoRequestEntity,
+    // notification template ids/names (formerly MSG91_*_TEMPLATE_* env vars)
+    NotificationTemplateIdEntity,
   ], // every new module adds its entity here
   // __dirname-relative + dual-ext so this resolves correctly both under ts-node (dev,
   // __dirname = src/db, matches the .ts source migrations) and compiled node (deploy,

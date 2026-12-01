@@ -124,7 +124,8 @@ export interface ContactConsent {
 export interface OutboundConfig {
   provider: WhatsappProvider | null;
   providerName: WhatsappProviderName;
-  templateNames: Record<string, string>;
+  /** Approved load-flow template names by registry key (notifications.template_ids), read per send. */
+  templateNames: () => Promise<Record<string, string>>;
   templateLanguage: string;
   /** Load facts for the channel rules (no WhatsApp to a shipper before the load memo). */
   loadFacts?: LoadChannelFacts;
@@ -170,12 +171,13 @@ export class OutboundMessageService {
 
   /** The template a send goes out as: the asked one when MSG91 has its name, else its approved
    *  fallback when that one is configured (a v2 waiting on approval; spec C21). */
-  private resolveTemplateKey(templateKey: TemplateKey): TemplateKey {
-    if (this.config.templateNames[templateKey]) return templateKey;
+  private resolveTemplateKey(
+    templateKey: TemplateKey,
+    templateNames: Record<string, string>,
+  ): TemplateKey {
+    if (templateNames[templateKey]) return templateKey;
     const fallback = getTemplateDefinition(templateKey).fallbackTemplateKey;
-    return fallback && isTemplateKey(fallback) && this.config.templateNames[fallback]
-      ? fallback
-      : templateKey;
+    return fallback && isTemplateKey(fallback) && templateNames[fallback] ? fallback : templateKey;
   }
 
   /** The same message once more on its template's approved fallback, after MSG91 / Meta said the
@@ -184,7 +186,8 @@ export class OutboundMessageService {
     const failed = await this.store.findMessageLog(messageLogId);
     if (!failed?.templateKey || !isTemplateKey(failed.templateKey)) return null;
     const fallback = getTemplateDefinition(failed.templateKey).fallbackTemplateKey;
-    if (!fallback || !isTemplateKey(fallback) || !this.config.templateNames[fallback]) return null;
+    if (!fallback || !isTemplateKey(fallback)) return null;
+    if (!(await this.config.templateNames())[fallback]) return null;
     return this.sendTemplate({
       tenantId: failed.tenantId,
       loadId: failed.loadId,
@@ -202,9 +205,13 @@ export class OutboundMessageService {
   }
 
   async sendTemplate(asked: TemplateSendRequest): Promise<OutboundResult> {
-    const request = { ...asked, templateKey: this.resolveTemplateKey(asked.templateKey) };
+    const templateNames = await this.config.templateNames();
+    const request = {
+      ...asked,
+      templateKey: this.resolveTemplateKey(asked.templateKey, templateNames),
+    };
     const definition = getTemplateDefinition(request.templateKey);
-    const templateName = this.config.templateNames[request.templateKey];
+    const templateName = templateNames[request.templateKey];
     const bodyVariables = orderTemplateVariables(request.templateKey, request.variables);
     const baseRow = this.baseRow(request, definition.kind, request.recipient, {
       templateKey: request.templateKey,
@@ -274,8 +281,9 @@ export class OutboundMessageService {
     request: TemplateSendRequest & { sessionBodyText: string },
   ): Promise<OutboundResult> {
     const definition = getTemplateDefinition(request.templateKey);
+    const templateNames = await this.config.templateNames();
     if (
-      this.config.templateNames[this.resolveTemplateKey(request.templateKey)] ||
+      templateNames[this.resolveTemplateKey(request.templateKey, templateNames)] ||
       !request.recipient.refId ||
       !request.loadRef
     ) {

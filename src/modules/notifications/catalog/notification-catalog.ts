@@ -20,7 +20,6 @@ import {
   DOCUMENTS_OPS_ROLE,
   ORG_ASSIGNABLE_ROLES,
 } from '../../../shared/constants/roles';
-import { env } from '../../../config/env';
 import { toInternationalIndianNumber } from '../../../shared/utils/phone-number';
 import { NotificationTemplates, NotificationTypeDefinition } from './notification-catalog.types';
 import { LoadPersonRef, NextPlannedTrip } from '../notifications.interface';
@@ -1146,12 +1145,12 @@ export const NOTIFICATION_CATALOG = {
     inApp: false,
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateOrgApproved,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_ORG_APPROVED',
         variables: ['first_name', 'org_name'],
       },
-      sms: { templateId: env.msg91SmsTemplateOrgApproved, variables: { var1: 'org_name' } },
+      sms: { templateKey: 'MSG91_SMS_TEMPLATE_ORG_APPROVED', variables: { var1: 'org_name' } },
       email: {
-        templateId: env.msg91EmailTemplateOrgApproved,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_ORG_APPROVED',
         variables: { first_name: 'first_name', org_name: 'org_name' },
       },
     },
@@ -1186,9 +1185,9 @@ export const NOTIFICATION_CATALOG = {
     // Spec: in-app "Not applicable, no app access yet" — stored for tracking, hidden in the app.
     inApp: false,
     templates: {
-      sms: { templateId: env.msg91SmsTemplateSignupReceived, variables: { var1: 'org_name' } },
+      sms: { templateKey: 'MSG91_SMS_TEMPLATE_SIGNUP_RECEIVED', variables: { var1: 'org_name' } },
       email: {
-        templateId: env.msg91EmailTemplateSignupReceived,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_SIGNUP_RECEIVED',
         variables: { first_name: 'first_name', org_name: 'org_name' },
       },
     },
@@ -1219,9 +1218,9 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: OrganizationDocumentPendingContext) => context.documentId,
     reminderAfterMs: 48 * 60 * 60 * 1000,
     templates: {
-      sms: { templateId: env.msg91SmsTemplateDocumentPending, variables: { var1: 'org_name' } },
+      sms: { templateKey: 'MSG91_SMS_TEMPLATE_DOCUMENT_PENDING', variables: { var1: 'org_name' } },
       email: {
-        templateId: env.msg91EmailTemplateDocumentPending,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_DOCUMENT_PENDING',
         variables: { first_name: 'first_name', org_name: 'org_name', doc_type: 'doc_type' },
       },
     },
@@ -1260,7 +1259,7 @@ export const NOTIFICATION_CATALOG = {
     inApp: false,
     templates: {
       email: {
-        templateId: env.msg91EmailTemplateOrgNotApproved,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_ORG_NOT_APPROVED',
         variables: { first_name: 'first_name', org_name: 'org_name', reason: 'reason' },
       },
     },
@@ -1292,9 +1291,9 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: TeamMemberInvitedContext) => context.userId,
     reminderAfterMs: 24 * 60 * 60 * 1000,
     templates: {
-      sms: { templateId: env.msg91SmsTemplateTeamInvite, variables: { var1: 'org_name' } },
+      sms: { templateKey: 'MSG91_SMS_TEMPLATE_TEAM_INVITE', variables: { var1: 'org_name' } },
       email: {
-        templateId: env.msg91EmailTemplateTeamInvite,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_TEAM_INVITE',
         variables: {
           first_name: 'first_name',
           inviter_name: 'inviter_name',
@@ -1341,7 +1340,7 @@ export const NOTIFICATION_CATALOG = {
     debounceMs: 2 * 60 * 1000,
     templates: {
       email: {
-        templateId: env.msg91EmailTemplateAccessChanged,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_ACCESS_CHANGED',
         variables: {
           first_name: 'first_name',
           admin_name: 'admin_name',
@@ -1392,7 +1391,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: AccessRemovedContext) => context.userId,
     templates: {
       email: {
-        templateId: env.msg91EmailTemplateAccessRemoved,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_ACCESS_REMOVED',
         variables: {
           first_name: 'first_name',
           org_name: 'org_name',
@@ -1631,7 +1630,7 @@ export const NOTIFICATION_CATALOG = {
       `${context.vehicleId}-${context.runDate}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateDocExpiring,
+        templateKey: 'MSG91_SMS_TEMPLATE_DOC_EXPIRING',
         variables: { var1: 'doc_type', var2: 'vehicle_no' },
       },
     },
@@ -1674,7 +1673,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: VehicleDocumentsRollupContext) => context.runDate,
     templates: {
       email: {
-        templateId: env.msg91EmailTemplateDocRollup,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_DOC_ROLLUP',
         variables: { first_name: 'first_name', doc_count: 'doc_count', doc_list: 'doc_list' },
       },
     },
@@ -1713,11 +1712,11 @@ export const NOTIFICATION_CATALOG = {
       `${context.vehicleId}-${context.runDate}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateDocExpired,
+        templateKey: 'MSG91_SMS_TEMPLATE_DOC_EXPIRED',
         variables: { var1: 'vehicle_no', var2: 'doc_type' },
       },
       email: {
-        templateId: env.msg91EmailTemplateDocExpired,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_DOC_EXPIRED',
         variables: {
           vehicle_no: 'vehicle_no',
           doc_type: 'doc_type',
@@ -1811,7 +1810,7 @@ export const NOTIFICATION_CATALOG = {
     reminderAfterMs: 2 * 60 * 60 * 1000,
     shouldRemind: (context: DriverLicenceExpiredContext) => context.stage === 'initial',
     templates: {
-      sms: { templateId: env.msg91SmsTemplateDlExpired, variables: { var1: 'driver_name' } },
+      sms: { templateKey: 'MSG91_SMS_TEMPLATE_DL_EXPIRED', variables: { var1: 'driver_name' } },
     },
     buildContent: (context: DriverLicenceExpiredContext & { isReminder?: boolean }) => ({
       title: `${context.driverName} cannot be assigned`,
@@ -1846,11 +1845,11 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: BreakdownReportedContext) => context.issueId,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateBreakdown,
+        templateKey: 'MSG91_SMS_TEMPLATE_BREAKDOWN',
         variables: { var1: 'vehicle_no', var2: 'location' },
       },
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateBreakdown,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_BREAKDOWN',
         variables: [
           'first_name',
           'vehicle_no',
@@ -1951,7 +1950,7 @@ export const NOTIFICATION_CATALOG = {
       `${context.vehicleId}-${context.serviceDueKm}-${context.stage}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateServiceDue,
+        templateKey: 'MSG91_SMS_TEMPLATE_SERVICE_DUE',
         variables: { var1: 'vehicle_no', var2: 'km_remaining' },
       },
     },
@@ -1993,7 +1992,7 @@ export const NOTIFICATION_CATALOG = {
     severity: 'p2_action',
     dedupeKey: (context: ServiceOverdueContext) => `${context.vehicleId}-${context.runDate}`,
     templates: {
-      sms: { templateId: env.msg91SmsTemplateServiceOverdue, variables: { var1: 'vehicle_no' } },
+      sms: { templateKey: 'MSG91_SMS_TEMPLATE_SERVICE_OVERDUE', variables: { var1: 'vehicle_no' } },
     },
     buildContent: (context: ServiceOverdueContext) => {
       const costs =
@@ -2082,11 +2081,11 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: DailyBriefContext) => `${context.userId}-${context.runDate}`,
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateDailyBrief,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_DAILY_BRIEF',
         variables: ['first_name', 'trips_running', 'delayed', 'needs_action'],
       },
       email: {
-        templateId: env.msg91EmailTemplateDailyBrief,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_DAILY_BRIEF',
         variables: {
           first_name: 'first_name',
           org_name: 'org_name',
@@ -2152,7 +2151,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: TyreAttentionContext) => `${context.vehicleId}-${context.runDate}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateTyreAttention,
+        templateKey: 'MSG91_SMS_TEMPLATE_TYRE_ATTENTION',
         variables: { var1: 'vehicle_no', var2: 'action_type' },
       },
     },
@@ -2227,11 +2226,11 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: EwayBillExpiryContext) => `${context.loadId}-${context.generatedAt}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateEwayBillExpiry,
+        templateKey: 'MSG91_SMS_TEMPLATE_EWAY_BILL_EXPIRY',
         variables: { var1: 'vehicle_no' },
       },
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateEwayBillExpiry,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_EWAY_BILL_EXPIRY',
         variables: ['first_name', 'load_code', 'eway_bill_expiry', 'eta'],
       },
     },
@@ -2708,11 +2707,11 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: VehicleNotReportedContext) => `${context.loadId}-${context.step}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateNotReported,
+        templateKey: 'MSG91_SMS_TEMPLATE_NOT_REPORTED',
         variables: { var1: 'vehicle_no' },
       },
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateNotReported,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_NOT_REPORTED',
         variables: [
           'first_name',
           'vehicle_no',
@@ -2842,7 +2841,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: DetentionAtLoadingContext) => `${context.loadId}-${context.step}`,
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateDetentionLoading,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_DETENTION_LOADING',
         variables: ['first_name', 'vehicle_no', 'origin', 'detention_amount'],
       },
     },
@@ -2891,7 +2890,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: VehicleReachedDropContext) => context.loadId,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateReachedDrop,
+        templateKey: 'MSG91_SMS_TEMPLATE_REACHED_DROP',
         variables: { var1: 'vehicle_no', var2: 'consignee' },
       },
     },
@@ -3019,7 +3018,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: DetentionAtUnloadingContext) => `${context.loadId}-${context.step}`,
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateDetentionUnloading,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_DETENTION_UNLOADING',
         variables: ['first_name', 'vehicle_no', 'consignee', 'detention_amount'],
       },
     },
@@ -3266,7 +3265,7 @@ export const NOTIFICATION_CATALOG = {
     severity: 'p2_action',
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateTrackingSignalLost,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_TRACKING_SIGNAL_LOST',
         variables: ['first_name', 'vehicle_no', 'time_since', 'last_location'],
       },
     },
@@ -3523,11 +3522,11 @@ export const NOTIFICATION_CATALOG = {
     severity: 'p2_action',
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateDeliveryLate,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_DELIVERY_LATE',
         variables: ['first_name', 'load_code', 'consignee', 'delay', 'revised_eta'],
       },
       sms: {
-        templateId: env.msg91SmsTemplateDeliveryLate,
+        templateKey: 'MSG91_SMS_TEMPLATE_DELIVERY_LATE',
         variables: { var1: 'load_code', var2: 'revised_eta' },
       },
     },
@@ -3588,11 +3587,11 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: PodUploadedContext) => `${context.loadId}-${context.uploadedAt}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplatePodUploaded,
+        templateKey: 'MSG91_SMS_TEMPLATE_POD_UPLOADED',
         variables: { var1: 'load_code' },
       },
       email: {
-        templateId: env.msg91EmailTemplatePodUploaded,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_POD_UPLOADED',
         variables: {
           load_id: 'load_code',
           origin: 'origin',
@@ -3662,7 +3661,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: PodPendingContext) => `${context.loadId}-${context.since}-${context.step}`,
     templates: {
       whatsapp: {
-        templateName: env.msg91WhatsappTemplatePodPending,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_POD_PENDING',
         // The message shows the load code; load_id is the load's UUID (for the inbox card).
         variables: ['first_name', 'load_code', 'hours_since', 'amount'],
       },
@@ -3801,7 +3800,7 @@ export const NOTIFICATION_CATALOG = {
       `${context.loadId}-${context.reminder ? 'reminder' : 'recorded'}`,
     templates: {
       email: {
-        templateId: env.msg91EmailTemplateShortageRecorded,
+        templateKey: 'MSG91_EMAIL_TEMPLATE_SHORTAGE_RECORDED',
         variables: {
           load_id: 'load_code',
           consignee: 'consignee',
@@ -3873,11 +3872,11 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: DriverProblemReportedContext) => context.issueId,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateDriverProblem,
+        templateKey: 'MSG91_SMS_TEMPLATE_DRIVER_PROBLEM',
         variables: { var1: 'load_code' },
       },
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateDriverProblem,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_DRIVER_PROBLEM',
         variables: ['first_name', 'driver_name', 'issue_type', 'load_code', 'location'],
       },
     },
@@ -4052,7 +4051,7 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: VehicleAssignedContext) => `${context.loadId}-${context.assignedAt}`,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateVehicleAssigned,
+        templateKey: 'MSG91_SMS_TEMPLATE_VEHICLE_ASSIGNED',
         variables: { var1: 'vehicle_no', var2: 'load_code' },
       },
     },
@@ -4113,11 +4112,11 @@ export const NOTIFICATION_CATALOG = {
     reminderAfterMs: ASSIGNMENT_BLOCK_ALERT_WINDOW_MS,
     templates: {
       sms: {
-        templateId: env.msg91SmsTemplateAssignmentCompliance,
+        templateKey: 'MSG91_SMS_TEMPLATE_ASSIGNMENT_COMPLIANCE',
         variables: { var1: 'vehicle_no' },
       },
       whatsapp: {
-        templateName: env.msg91WhatsappTemplateAssignmentCompliance,
+        templateKey: 'MSG91_WHATSAPP_TEMPLATE_ASSIGNMENT_COMPLIANCE',
         variables: ['first_name', 'vehicle_no', 'reference_code', 'doc_type', 'transporter_name'],
       },
     },

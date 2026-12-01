@@ -1,4 +1,5 @@
 import { MasterApprovalNotifier } from '../notifications/notifications.interface';
+import { TemplateIdsRepository } from '../notifications/templates/template-ids.repository';
 import { DataSource } from 'typeorm';
 import { createDriverAuth } from '../../shared/middleware/driver-auth.middleware';
 import { DriverRepository } from './driver.repository';
@@ -58,6 +59,7 @@ export function createDriverModule(
   const driverPushNotifier = new DriverPushNotifier(
     driverSessionRepository,
     deps.notificationsService,
+    new TemplateIdsRepository(dataSource),
   );
   const idfyClient = new IdfyClient();
   const driverService = new DriverService(

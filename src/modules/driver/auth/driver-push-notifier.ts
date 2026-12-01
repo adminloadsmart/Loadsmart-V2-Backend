@@ -1,6 +1,7 @@
 import { Msg91Client } from '../../../adapters/msg91.client';
 import { whatsappRequestIdOf } from '../../../adapters/msg91-whatsapp-report';
 import { env } from '../../../config/env';
+import { TemplateIdsRepository } from '../../notifications/templates/template-ids.repository';
 import { DEFAULT_LOCALE } from '../../../shared/i18n/locales';
 import { renderDriverMessage } from '../../notifications/driver-notification-content';
 import { DRIVER_MESSAGE_PARAMS_KEY } from '../../notifications/notifications.constants';
@@ -31,6 +32,7 @@ export class DriverPushNotifier {
   constructor(
     private readonly driverSessionRepository: DriverSessionRepository,
     private readonly notificationsService: NotificationsService,
+    private readonly templateIds: TemplateIdsRepository,
     private readonly pushChannel: PushChannel = new PushChannel(),
     private readonly msg91Client: Msg91Client = new Msg91Client(),
   ) {}
@@ -47,7 +49,7 @@ export class DriverPushNotifier {
     tenantName: string,
     trackedLink: string | null,
   ): Promise<DriverInviteWhatsAppResult> {
-    const templateName = env.msg91WhatsappTemplateDriverInvite;
+    const templateName = await this.templateIds.get('MSG91_WHATSAPP_TEMPLATE_DRIVER_INVITE');
     if (!templateName || !env.driverAppUrl) {
       // Recorded as a failed WhatsApp on the invite (DriverService.deliverInvite).
       return { status: 'skipped', requestId: null };

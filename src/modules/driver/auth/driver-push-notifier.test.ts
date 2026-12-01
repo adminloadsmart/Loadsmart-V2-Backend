@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { TemplateIdsRepository } from '../../notifications/templates/template-ids.repository';
 import type { Msg91Client } from '../../../adapters/msg91.client';
 import type { PushChannel } from '../../notifications/channels/push.channel';
 import type { NotificationsService } from '../../notifications/notifications.service';
@@ -17,6 +18,7 @@ function setup(sessions: { fcmToken: string | null; locale: string | null }[]) {
   const notifier = new DriverPushNotifier(
     { findActiveByDriverId: vi.fn(async () => sessions) } as unknown as DriverSessionRepository,
     { send } as unknown as NotificationsService,
+    { get: vi.fn(async () => undefined) } as unknown as TemplateIdsRepository,
     { send: push } as unknown as PushChannel,
     {} as Msg91Client,
   );

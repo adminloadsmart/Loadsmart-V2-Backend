@@ -1,6 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { RateLimitError, AuthenticationError, rethrow } from '../errors';
 import { env } from '../../config/env';
+import { TemplateIdsRepository } from '../../modules/notifications/templates/template-ids.repository';
 import { normalizePhoneNumber } from '../utils/phone-number';
 import { redisManager } from '../../db/redis';
 import { Msg91Client } from '../../adapters/msg91.client';
@@ -27,7 +28,10 @@ const OTP_CODE_TTL_SECONDS = 10 * 60;
  *  class only owns the phone-verification side effects. See docs/driver-auth.md and
  *  docs/rbac.md's §2 module-ownership notes. */
 export class OtpService {
-  constructor(private readonly msg91Client: Msg91Client) {}
+  constructor(
+    private readonly msg91Client: Msg91Client,
+    private readonly templateIds: TemplateIdsRepository,
+  ) {}
 
   async requestOtpCode(input: RequestOtpCodeInput): Promise<void> {
     const { phoneNumber, purpose, cooldownSeconds, ipAddress, channel } = input;
@@ -137,27 +141,33 @@ export class OtpService {
   }
 
   private async sendSmsCode(phoneNumber: string, otp: string): Promise<void> {
-    if (!env.msg91SmsTemplateOtp) {
+    const smsTemplateId = await this.templateIds.get('MSG91_SMS_TEMPLATE_OTP');
+    if (!smsTemplateId) {
       throw new Error('MSG91_SMS_TEMPLATE_OTP not configured — cannot send OTP SMS');
     }
-    await this.msg91Client.sendTransactional(phoneNumber, { var1: otp }, env.msg91SmsTemplateOtp);
+    await this.msg91Client.sendTransactional(phoneNumber, { var1: otp }, smsTemplateId);
   }
 
   /** The code over WhatsApp only (the driver chose it) — awaited, so a failure fails the request:
    *  unlike sendWhatsappCopy there's no SMS behind it. */
   private async sendWhatsappCode(phoneNumber: string, otp: string): Promise<void> {
-    if (!env.msg91WhatsappTemplateOtp) {
+    const whatsappTemplate = await this.templateIds.get('MSG91_WHATSAPP_TEMPLATE_OTP');
+    if (!whatsappTemplate) {
       throw new Error('MSG91_WHATSAPP_TEMPLATE_OTP not configured — cannot send OTP on WhatsApp');
     }
-    await this.msg91Client.sendWhatsappAuthCode(phoneNumber, otp, env.msg91WhatsappTemplateOtp);
+    await this.msg91Client.sendWhatsappAuthCode(phoneNumber, otp, whatsappTemplate);
   }
 
   /** Best-effort WhatsApp copy of the same code, once its template is configured — never awaited
    *  by the request, and a failure never affects login (SMS is the primary channel). */
   private sendWhatsappCopy(phoneNumber: string, otp: string): void {
-    if (!env.msg91WhatsappTemplateOtp) return;
-    this.msg91Client
-      .sendWhatsappAuthCode(phoneNumber, otp, env.msg91WhatsappTemplateOtp)
+    this.templateIds
+      .get('MSG91_WHATSAPP_TEMPLATE_OTP')
+      .then((whatsappTemplate) =>
+        whatsappTemplate
+          ? this.msg91Client.sendWhatsappAuthCode(phoneNumber, otp, whatsappTemplate)
+          : undefined,
+      )
       .catch((error: unknown) =>
         console.warn(`Failed to send the WhatsApp OTP copy to ${phoneNumber}`, error),
       );

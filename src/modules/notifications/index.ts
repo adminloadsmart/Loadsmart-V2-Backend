@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { TemplateIdsRepository } from './templates/template-ids.repository';
 import { Router } from 'express';
 import { Worker } from 'bullmq';
 import { createJobQueue, JobQueue } from '../../jobs/queue-registry';
@@ -71,13 +72,14 @@ export function createNotificationsModule(dataSource: DataSource): Notifications
   router.use('/preferences', preferencesRouter);
   router.use(notificationsRouter);
 
+  const templateIds = new TemplateIdsRepository(dataSource);
   const msg91Client = new Msg91Client(); // per-module adapter instance, same pattern
   // masters/index.ts uses for SarathiClient.
   const channels: Record<NotificationChannelName, NotificationChannel> = {
-    email: new EmailChannel(msg91Client),
-    sms: new SmsChannel(msg91Client),
+    email: new EmailChannel(msg91Client, templateIds),
+    sms: new SmsChannel(msg91Client, templateIds),
     push: new PushChannel(),
-    whatsapp: new WhatsappChannel(msg91Client),
+    whatsapp: new WhatsappChannel(msg91Client, templateIds),
   };
   const worker = createNotificationDispatchWorker(service, channels);
 

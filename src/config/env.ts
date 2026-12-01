@@ -42,19 +42,6 @@ if (jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
   console.warn(`⚠ ${message}`);
 }
 
-/** Env keys naming the MSG91 template of a load-flow WhatsApp notification (LS_N_…). */
-// The load-flow spec's message families (docs/load-flow-notifications-spec.md): LS_N_…, and the ones
-// added in review (MEMO_02, BID_T1, PLC_01…). MSG91_WHATSAPP_TEMPLATE_<registry key>.
-const MSG91_LOAD_TEMPLATE_ENV_PREFIXES = [
-  'LS_N_',
-  'MEMO_',
-  'BID_',
-  'PLC_',
-  'NEG_',
-  'LSB_',
-  'IND_',
-].map((family) => `MSG91_WHATSAPP_TEMPLATE_${family}`);
-
 export const env = {
   nodeEnv,
   port: Number(process.env.PORT ?? 4000),
@@ -190,17 +177,14 @@ export const env = {
   // 'true' = skip MSG91 notification SMS/WhatsApp to test numbers (MSG91_SKIPPED_PHONE_PREFIX,
   // 88888…). Off unless set: every number gets everything. The login/signup OTP is sent either way.
   msg91SkipTestNumbers: process.env.MSG91_SKIP_TEST_NUMBERS === 'true',
-  // MSG91's Flow API template id for transactional/notification SMS (SmsChannel) — a separate
-  // DLT-approved template from msg91SmsTemplateOtp (the login/signup OTP SMS).
-  // Optional: SmsChannel throws a clear per-delivery error when unset instead of crashing the
-  // server, same "fails loudly but doesn't crash boot" contract as msg91AuthKey/idfyApiKey.
-  msg91NotificationTemplateId: process.env.MSG91_NOTIFICATION_TEMPLATE_ID || undefined,
+  // Template ids/names (MSG91 SMS Flow, email, WhatsApp) are NOT env vars: they live in
+  // notifications.template_ids, keyed by their old env var names — see
+  // modules/notifications/templates/template-ids.ts.
   // MSG91's WhatsApp Business API (WhatsappChannel) — a Meta-approved template, provisioned on
   // the MSG91/WhatsApp Business dashboard, not composed in code (see Msg91Client.sendWhatsapp).
   // Optional, same "fails loudly but doesn't crash boot" contract as the MSG91 vars above.
   msg91WhatsappIntegratedNumber: process.env.MSG91_WHATSAPP_INTEGRATED_NUMBER || undefined,
   msg91WhatsappNamespace: process.env.MSG91_WHATSAPP_NAMESPACE || undefined,
-  msg91WhatsappTemplateName: process.env.MSG91_WHATSAPP_TEMPLATE_NAME || undefined,
   // MSG91's WhatsApp send API lives on a different host (api.msg91.com) from the rest of their
   // v5 API (msg91BaseUrl/control.msg91.com) — see Msg91Client.sendWhatsapp.
   msg91WhatsappBaseUrl: process.env.MSG91_WHATSAPP_BASE_URL || 'https://api.msg91.com',
@@ -212,29 +196,12 @@ export const env = {
   // Optional reply-to for notification emails (e.g. a monitored sales/support inbox) — LS_N_0004
   // asks the applicant to "reply to this mail". Unset = no reply-to, replies go to MSG91_EMAIL_FROM.
   msg91EmailReplyTo: process.env.MSG91_EMAIL_REPLY_TO || undefined,
-  // Per-notification-type MSG91 templates (see catalog/notification-catalog.ts's `templates`) —
-  // LS_N_0001 "account approved". Optional until provisioned on the MSG91 dashboard.
-  msg91WhatsappTemplateOrgApproved: process.env.MSG91_WHATSAPP_TEMPLATE_ORG_APPROVED || undefined,
-  msg91SmsTemplateOrgApproved: process.env.MSG91_SMS_TEMPLATE_ORG_APPROVED || undefined,
-  msg91EmailTemplateOrgApproved: process.env.MSG91_EMAIL_TEMPLATE_ORG_APPROVED || undefined,
-  // LS_N_0029 "tracking signal lost" (WhatsApp: first_name, vehicle_no, time_since,
-  // last_location + an "Open load" button) and LS_N_0030 "delivery will be late" (WhatsApp:
-  // first_name, load_code, consignee, delay, revised_eta; DLT SMS: load code, revised ETA).
-  msg91WhatsappTemplateTrackingSignalLost:
-    process.env.MSG91_WHATSAPP_TEMPLATE_TRACKING_SIGNAL_LOST || undefined,
-  msg91WhatsappTemplateDeliveryLate: process.env.MSG91_WHATSAPP_TEMPLATE_DELIVERY_LATE || undefined,
-  msg91SmsTemplateDeliveryLate: process.env.MSG91_SMS_TEMPLATE_DELIVERY_LATE || undefined,
-  // LS_N_0008 login OTP — optional WhatsApp copy of the same code (Meta-approved template whose
-  // {{1}} is the OTP). Unset = SMS only, exactly as before.
   // TEMPORARY: mounts POST /v1/notifications/test/trigger-all (modules/notifications/test-trigger.ts)
   // — only when this is 'true' AND NODE_ENV isn't production. Never set it in production.
   notificationsTestEndpoint:
     nodeEnv !== 'production' && process.env.NOTIFICATIONS_TEST_ENDPOINT === 'true',
-  msg91WhatsappTemplateOtp: process.env.MSG91_WHATSAPP_TEMPLATE_OTP || undefined,
-  // Driver invite (Invitations tab's Send on WhatsApp / Resend) — Meta-approved template whose
-  // {{var_1}} is the org name and {{var_2}} the driver app install link (driverAppUrl). Unset
-  // (either one) = the invite goes out on push only, as before.
-  msg91WhatsappTemplateDriverInvite: process.env.MSG91_WHATSAPP_TEMPLATE_DRIVER_INVITE || undefined,
+  // Driver app install link — {{var_2}} of the driver invite WhatsApp template
+  // (MSG91_WHATSAPP_TEMPLATE_DRIVER_INVITE). Unset = the invite goes out on push only.
   driverAppUrl: process.env.DRIVER_APP_URL?.trim() || undefined,
   // This API's public base URL (e.g. https://api.loadsmart.in). Set = the invite's {{var_2}} is a
   // tracked link (GET /v1/driver-invites/open/:token) that records the tap, then redirects to
@@ -244,76 +211,9 @@ export const env = {
   // (POST /v1/webhooks/msg91/whatsapp?token=…) — MSG91 doesn't sign its webhooks. Unset = the
   // webhook rejects every call.
   msg91WebhookToken: process.env.MSG91_WEBHOOK_TOKEN || undefined,
-  // LS_N_0008's DLT-approved OTP SMS template — a Flow (SMS) template with the code in ##var1##,
-  // sent via Msg91Client.sendTransactional for staff signup/login (see OtpService). No fallback.
-  msg91SmsTemplateOtp: process.env.MSG91_SMS_TEMPLATE_OTP || undefined,
-  // LS_N_0002 "signup received, under review" (SMS + email only).
-  msg91SmsTemplateSignupReceived: process.env.MSG91_SMS_TEMPLATE_SIGNUP_RECEIVED || undefined,
-  msg91EmailTemplateSignupReceived: process.env.MSG91_EMAIL_TEMPLATE_SIGNUP_RECEIVED || undefined,
-  // LS_N_0003 "more information needed" — a KYC document couldn't be verified (SMS + email only).
-  msg91SmsTemplateDocumentPending: process.env.MSG91_SMS_TEMPLATE_DOCUMENT_PENDING || undefined,
-  msg91EmailTemplateDocumentPending: process.env.MSG91_EMAIL_TEMPLATE_DOCUMENT_PENDING || undefined,
-  // LS_N_0004 "account not approved" (email only).
-  msg91EmailTemplateOrgNotApproved: process.env.MSG91_EMAIL_TEMPLATE_ORG_NOT_APPROVED || undefined,
-  // LS_N_0005 "team member invited" (SMS + email) and LS_N_0006 "your access changed" (email).
-  msg91SmsTemplateTeamInvite: process.env.MSG91_SMS_TEMPLATE_TEAM_INVITE || undefined,
-  msg91EmailTemplateTeamInvite: process.env.MSG91_EMAIL_TEMPLATE_TEAM_INVITE || undefined,
-  msg91EmailTemplateAccessChanged: process.env.MSG91_EMAIL_TEMPLATE_ACCESS_CHANGED || undefined,
-  // LS_N_0007 "access removed" (email, to the removed user).
-  msg91EmailTemplateAccessRemoved: process.env.MSG91_EMAIL_TEMPLATE_ACCESS_REMOVED || undefined,
   // The web app's address, e.g. https://app.loadsmart.in (no trailing slash needed) — emails send
   // `cta_url` = this + the type's emailCtaPath. Unset → `cta_url` goes out empty.
   frontendBaseUrl: process.env.FRONTEND_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
-  // LS_N_0047 vehicle document expiring (SMS + weekly roll-up email) / LS_N_0048 expired (SMS + email).
-  msg91SmsTemplateDocExpiring: process.env.MSG91_SMS_TEMPLATE_DOC_EXPIRING || undefined,
-  msg91EmailTemplateDocRollup: process.env.MSG91_EMAIL_TEMPLATE_DOC_ROLLUP || undefined,
-  msg91SmsTemplateDocExpired: process.env.MSG91_SMS_TEMPLATE_DOC_EXPIRED || undefined,
-  msg91EmailTemplateDocExpired: process.env.MSG91_EMAIL_TEMPLATE_DOC_EXPIRED || undefined,
-  // LS_N_0049 driver licence expired (SMS).
-  msg91SmsTemplateDlExpired: process.env.MSG91_SMS_TEMPLATE_DL_EXPIRED || undefined,
-  // LS_N_0054 driver-reported breakdown (SMS + WhatsApp).
-  msg91SmsTemplateBreakdown: process.env.MSG91_SMS_TEMPLATE_BREAKDOWN || undefined,
-  msg91WhatsappTemplateBreakdown: process.env.MSG91_WHATSAPP_TEMPLATE_BREAKDOWN || undefined,
-  // LS_N_0056 service due soon / LS_N_0057 service overdue (SMS).
-  msg91SmsTemplateServiceDue: process.env.MSG91_SMS_TEMPLATE_SERVICE_DUE || undefined,
-  msg91SmsTemplateServiceOverdue: process.env.MSG91_SMS_TEMPLATE_SERVICE_OVERDUE || undefined,
-  // LS_N_0060 daily morning brief (WhatsApp + email).
-  msg91WhatsappTemplateDailyBrief: process.env.MSG91_WHATSAPP_TEMPLATE_DAILY_BRIEF || undefined,
-  msg91EmailTemplateDailyBrief: process.env.MSG91_EMAIL_TEMPLATE_DAILY_BRIEF || undefined,
-  // LS_N_0058 tyre needs attention (SMS).
-  msg91SmsTemplateTyreAttention: process.env.MSG91_SMS_TEMPLATE_TYRE_ATTENTION || undefined,
-  // LS_N_0016 truck and driver assigned (SMS).
-  msg91SmsTemplateVehicleAssigned: process.env.MSG91_SMS_TEMPLATE_VEHICLE_ASSIGNED || undefined,
-  // LS_N_0017 assignment blocked on an expired vehicle document / driver licence (SMS + WhatsApp).
-  msg91SmsTemplateAssignmentCompliance:
-    process.env.MSG91_SMS_TEMPLATE_ASSIGNMENT_COMPLIANCE || undefined,
-  msg91WhatsappTemplateAssignmentCompliance:
-    process.env.MSG91_WHATSAPP_TEMPLATE_ASSIGNMENT_COMPLIANCE || undefined,
-  // LS_N_0025 e-way bill expires before delivery (SMS + WhatsApp).
-  msg91SmsTemplateEwayBillExpiry: process.env.MSG91_SMS_TEMPLATE_EWAY_BILL_EXPIRY || undefined,
-  msg91WhatsappTemplateEwayBillExpiry:
-    process.env.MSG91_WHATSAPP_TEMPLATE_EWAY_BILL_EXPIRY || undefined,
-  // LS_N_0021 vehicle not reported for loading (SMS + WhatsApp) / LS_N_0023 detention at loading
-  // (WhatsApp).
-  msg91SmsTemplateNotReported: process.env.MSG91_SMS_TEMPLATE_NOT_REPORTED || undefined,
-  msg91WhatsappTemplateNotReported: process.env.MSG91_WHATSAPP_TEMPLATE_NOT_REPORTED || undefined,
-  msg91WhatsappTemplateDetentionLoading:
-    process.env.MSG91_WHATSAPP_TEMPLATE_DETENTION_LOADING || undefined,
-  // LS_N_0031 vehicle reached unloading point (SMS) / LS_N_0032 detention at unloading (WhatsApp).
-  msg91SmsTemplateReachedDrop: process.env.MSG91_SMS_TEMPLATE_REACHED_DROP || undefined,
-  msg91WhatsappTemplateDetentionUnloading:
-    process.env.MSG91_WHATSAPP_TEMPLATE_DETENTION_UNLOADING || undefined,
-  // LS_N_0034 shortage or damage recorded (email) / LS_N_0037 driver reported a problem (SMS +
-  // WhatsApp) / LS_N_0038 POD uploaded (SMS + email).
-  msg91EmailTemplateShortageRecorded:
-    process.env.MSG91_EMAIL_TEMPLATE_SHORTAGE_RECORDED || undefined,
-  msg91SmsTemplateDriverProblem: process.env.MSG91_SMS_TEMPLATE_DRIVER_PROBLEM || undefined,
-  msg91WhatsappTemplateDriverProblem:
-    process.env.MSG91_WHATSAPP_TEMPLATE_DRIVER_PROBLEM || undefined,
-  msg91SmsTemplatePodUploaded: process.env.MSG91_SMS_TEMPLATE_POD_UPLOADED || undefined,
-  msg91EmailTemplatePodUploaded: process.env.MSG91_EMAIL_TEMPLATE_POD_UPLOADED || undefined,
-  // LS_N_0039 POD still pending (WhatsApp).
-  msg91WhatsappTemplatePodPending: process.env.MSG91_WHATSAPP_TEMPLATE_POD_PENDING || undefined,
   // The loadsmart-tracking service's REST API (e.g. http://localhost:4100) — LS_N_0025/0026 read a
   // load's ETA from it. Optional: unset means no ETA (the notifications still go out without it).
   trackingApiUrl: process.env.TRACKING_API_URL || undefined,
@@ -323,21 +223,6 @@ export const env = {
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || undefined,
   firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || undefined,
   firebasePrivateKey: process.env.FIREBASE_PRIVATE_KEY || undefined,
-  // WhatsApp to brokers/transporters/shippers about loads (modules/messaging), through MSG91 (the
-  // MSG91_AUTH_KEY / MSG91_WHATSAPP_INTEGRATED_NUMBER / MSG91_WHATSAPP_NAMESPACE above; webhook
-  // token MSG91_WEBHOOK_TOKEN). Approved MSG91 template name per load-flow notification id, e.g.
-  // MSG91_WHATSAPP_TEMPLATE_LS_N_0105=ls_n_0105_rate_request_lane →
-  // { LS_N_0105: 'ls_n_0105_rate_request_lane' }. The target-price rate offer is
-  // MSG91_WHATSAPP_TEMPLATE_LS_N_0105_RATE_OFFER=ls_n_0105 (keys renamed 27 Nov 2026).
-  // Unset = that template isn't approved yet (the send is logged as suppressed).
-  msg91WhatsappLoadTemplateNames: Object.fromEntries(
-    Object.entries(process.env)
-      .filter(
-        ([key, value]) =>
-          MSG91_LOAD_TEMPLATE_ENV_PREFIXES.some((prefix) => key.startsWith(prefix)) &&
-          Boolean(value?.trim()),
-      )
-      .map(([key, value]) => [key.slice('MSG91_WHATSAPP_TEMPLATE_'.length), value!.trim()]),
-  ) as Record<string, string>,
+  // Language code sent with every load-flow WhatsApp template.
   whatsappTemplateLanguage: process.env.WHATSAPP_TEMPLATE_LANGUAGE?.trim() || 'en',
 };

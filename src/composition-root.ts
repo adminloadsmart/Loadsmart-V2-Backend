@@ -1,4 +1,5 @@
 import { WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS } from './modules/storage/storage.constants';
+import { TemplateIdsRepository } from './modules/notifications/templates/template-ids.repository';
 import { Router, RequestHandler } from 'express';
 import { DataSource } from 'typeorm';
 import { TenancyGateway } from './shared/tenancy/tenancy.gateway';
@@ -193,7 +194,8 @@ export function buildContainer(dataSource: DataSource): Container {
   // tracking and MSG91 wrapper rather than each module standing up its own. See
   // shared/services/otp.service.ts.
   const msg91Client = new Msg91Client();
-  const otpService = new OtpService(msg91Client);
+  const templateIds = new TemplateIdsRepository(dataSource);
+  const otpService = new OtpService(msg91Client, templateIds);
 
   const auth = createAuthModule(dataSource, {
     auditService: audit.service,
@@ -207,7 +209,7 @@ export function buildContainer(dataSource: DataSource): Container {
     storageService: storage.service,
     otpService,
     notificationTriggers: notifications.triggers,
-    staffInviteSender: new StaffInviteSender(msg91Client),
+    staffInviteSender: new StaffInviteSender(msg91Client, templateIds),
   });
   const authMiddleware = createAuth(auth.authRepository);
 
