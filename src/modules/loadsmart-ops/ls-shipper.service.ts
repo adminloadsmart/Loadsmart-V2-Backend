@@ -19,8 +19,7 @@ import { ChargeType } from './loadsmart.types';
 import { shipperPaidWith } from '../loads/money/charge-paid-with';
 import { LsServiceBase } from './ls-base';
 import { LsStaffNotifier } from './ls-staff-notifier';
-import { chargeNeedsAdmin } from './ls-tracking.service';
-import { LS_MONEY_APPROVE } from '../../shared/constants/permissions';
+import { LOADING_SIDE_HEADS } from '../loads/money/charge.types';
 import { SettingsReader } from '../settings/settings.types';
 import {
   AddChargeInput,
@@ -165,6 +164,14 @@ export class LsShipperService extends LsServiceBase {
     super(repository, loadActivityService, auditService, now);
   }
 
+  /** Called once the shipper approves a loading-side charge, so it can travel with a carrier
+   *  advance still waiting for Super Admin (LsTrackingService.attachChargeToWaitingAdvance). Set
+   *  in index.ts; optional so tests and callers without it still work. */
+  private onLoadingChargeApproved?: (loadId: string, chargeId: string) => Promise<void>;
+  setLoadingChargeApprovedHook(hook: (loadId: string, chargeId: string) => Promise<void>): void {
+    this.onLoadingChargeApproved = hook;
+  }
+
   private async assertLoad(tenantId: string, loadId: string): Promise<LoadEntity> {
     const load = await this.loadRepository.findById(tenantId, loadId);
     if (!load) throw new NotFoundError(`Load ${loadId} not found`);
@@ -258,8 +265,8 @@ export class LsShipperService extends LsServiceBase {
           'loads/charge-proof',
         );
       }
-      // Approving is the shipper's half: the charge then waits for Super Admin, and only an
-      // admin-approved charge reaches the invoice and the carrier's pay.
+      // Loadsmart raising the charge is its own approval, so the shipper's approval is final: the
+      // charge reaches the invoice and the carrier's pay straight away.
       const result = await this.repository.charges.update(
         { id: chargeId, status: charge.status },
         input.decision === 'queried'
@@ -277,7 +284,7 @@ export class LsShipperService extends LsServiceBase {
               replyFileKey: null,
             }
           : {
-              status: input.decision === 'approved' ? 'pending_admin' : input.decision,
+              status: input.decision,
               decidedBy: actorId,
               decidedAt: this.now(),
               rejectionReason: input.reason ?? null,
@@ -305,10 +312,22 @@ export class LsShipperService extends LsServiceBase {
       });
       const code = (await this.loadRepository.findById(tenantId, loadId))?.code ?? loadId;
       if (input.decision === 'approved') {
-        await this.notifier.notifyPermission(
-          [LS_MONEY_APPROVE],
-          chargeNeedsAdmin(code, charge, charge.chargeType),
-        );
+        if (LOADING_SIDE_HEADS.includes(charge.chargeType) && this.onLoadingChargeApproved) {
+          // Best-effort: the charge is approved either way; Tracking can re-raise the advance.
+          await this.onLoadingChargeApproved(loadId, chargeId).catch((error) =>
+            console.warn(
+              `[loadsmart] could not add charge ${chargeId} to the carrier advance`,
+              error,
+            ),
+          );
+        }
+        await this.notifier.notifyUsers([charge.raisedBy], {
+          type: 'charge.approved',
+          title: `Shipper approved a charge — ${code}`,
+          body: `The shipper approved the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${code}.`,
+          loadId,
+          metadata: { chargeId, decision: input.decision },
+        });
       } else {
         await this.notifier.notifyUsers([charge.raisedBy], {
           type: `charge.shipper_${input.decision}`,

@@ -95,6 +95,10 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadPostingService,
   );
   tracking.setNotificationTriggers(deps.notificationTriggers);
+  // The shipper's approval is final: an approved loading-side charge joins a waiting carrier advance.
+  shipper.setLoadingChargeApprovedHook((loadId, chargeId) =>
+    tracking.attachChargeToWaitingAdvance(loadId, chargeId),
+  );
 
   const callLog = new LsCallLogService(
     repository,

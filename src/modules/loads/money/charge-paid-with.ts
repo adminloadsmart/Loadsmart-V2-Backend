@@ -4,11 +4,11 @@ import { LoadChargeEntity } from './load-charge.entity';
 
 export type PaidWith = 'advance' | 'balance';
 
-type ChargeFacts = Pick<LoadChargeEntity, 'chargeType' | 'status' | 'amount' | 'adminDecidedAt'>;
+type ChargeFacts = Pick<LoadChargeEntity, 'chargeType' | 'status' | 'amount' | 'decidedAt'>;
 
 /** Loading-side charges go with the advance, the rest with the balance — but only while that
- *  advance is still open. A loading-side charge approved after the shipper paid the advance can
- *  no longer travel with it, so it is billed with the balance (and every screen says so). */
+ *  advance is still open. The shipper's approval is final, so its time decides: a loading-side
+ *  charge approved after the shipper paid the advance can no longer travel with it, so it is billed with the balance (and every screen says so). */
 export function shipperPaidWith(
   charge: ChargeFacts,
   load: Pick<LoadEntity, 'advancePaidAt'>,
@@ -17,8 +17,8 @@ export function shipperPaidWith(
   if (!LOADING_SIDE_HEADS.includes(charge.chargeType)) return 'balance';
   if (!load.advancePaidAt) return 'advance';
   // Not approved yet, with the advance already paid: it will be on the balance.
-  if (charge.status !== 'approved' || !charge.adminDecidedAt) return 'balance';
-  return charge.adminDecidedAt <= load.advancePaidAt ? 'advance' : 'balance';
+  if (charge.status !== 'approved' || !charge.decidedAt) return 'balance';
+  return charge.decidedAt <= load.advancePaidAt ? 'advance' : 'balance';
 }
 
 /** The approved charges the shipper's advance carries in full (on top of its share of freight). */
@@ -34,7 +34,7 @@ export function shipperAdvanceCharges(
 
 /** The carrier side: a charge goes with the carrier advance once it is attached to it, and a
  *  loading-side charge still can while that advance is not raised yet or waits for Super Admin
- *  (approving the charge re-raises it — LsTrackingService.decideChargeAsAdmin). */
+ *  (approving the charge re-raises it — LsTrackingService.attachChargeToWaitingAdvance). */
 export function carrierPaidWith(
   charge: ChargeFacts & Pick<LoadChargeEntity, 'partnerPaymentId'>,
   /** The Loadsmart carrier advance (ls_partner_payments), if raised. */

@@ -56,7 +56,7 @@ function setup(options: { preapproved?: boolean; charge?: Charge; carrierAdvance
 
 const actor = { id: 'tracking-1', role: 'ls_tracking' };
 
-describe('Loadsmart charges: shipper first, then Super Admin', () => {
+describe('Loadsmart charges: raising is Loadsmart’s approval, the shipper’s is final', () => {
   it('raises a charge with no proof file, waiting for the shipper', async () => {
     const { service, saved, notifier } = setup();
     await service.raiseCharge(actor, LOAD_ID, { head: 'loading', amount: 500 });
@@ -64,96 +64,52 @@ describe('Loadsmart charges: shipper first, then Super Admin', () => {
     expect(notifier.notifyPermission).not.toHaveBeenCalled();
   });
 
-  it('a pre-approved head skips the shipper but still goes to Super Admin', async () => {
+  it('a pre-approved head is approved on raising — no Super Admin step', async () => {
     const { service, saved, notifier } = setup({ preapproved: true });
     await service.raiseCharge(actor, LOAD_ID, { head: 'loading', amount: 500 });
-    expect(saved[0]).toMatchObject({ status: 'pending_admin', preapproved: true });
-    expect(notifier.notifyPermission).toHaveBeenCalledWith(
-      ['loadsmart.money.approve'],
-      expect.objectContaining({ type: 'charge.pending_admin' }),
-      'tracking-1',
-    );
+    expect(saved[0]).toMatchObject({ status: 'approved', preapproved: true });
+    expect(notifier.notifyPermission).not.toHaveBeenCalled();
   });
 
-  it('Super Admin approves a charge the shipper cleared, and the raiser is told', async () => {
-    const { service, repository, notifier } = setup({
-      charge: {
-        id: 'c-1',
-        status: 'pending_admin',
-        chargeType: 'loading',
-        amount: '500',
-        raisedBy: 'tracking-1',
-      },
-    });
-    repository.charges.findOneBy.mockResolvedValueOnce({
-      id: 'c-1',
-      status: 'pending_admin',
-      chargeType: 'loading',
-      amount: '500',
-      raisedBy: 'tracking-1',
-    });
-    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
-    expect(repository.charges.update).toHaveBeenCalledWith(
-      { id: 'c-1', status: 'pending_admin' },
-      expect.objectContaining({ status: 'approved', adminDecidedBy: 'admin-1' }),
-    );
-    expect(notifier.notifyUsers).toHaveBeenCalledWith(
-      ['tracking-1'],
-      expect.objectContaining({ type: 'charge.approved' }),
-    );
-  });
-
-  const loadingCharge = {
-    id: 'c-1',
-    status: 'pending_admin',
-    chargeType: 'loading',
-    amount: '500',
-    raisedBy: 'tracking-1',
-  };
-
-  it('adds an approved loading charge to a carrier advance still waiting for Super Admin', async () => {
+  it('a pre-approved loading charge joins a carrier advance still waiting', async () => {
     const { service } = setup({
-      charge: loadingCharge,
-      carrierAdvance: { id: 'pp-1', status: 'raised' },
+      preapproved: true,
+      carrierAdvance: { id: 'pp-1', status: 'raised', raisedBy: 'tracking-2' },
     });
     const raise = vi.spyOn(service, 'raisePartnerAdvance').mockResolvedValue({} as never);
-    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
-    expect(raise).toHaveBeenCalledWith('admin-1', LOAD_ID, { chargeIds: ['c-0', 'c-1'] });
+    await service.raiseCharge(actor, LOAD_ID, { head: 'loading', amount: 500 });
+    expect(raise).toHaveBeenCalledWith('tracking-2', LOAD_ID, { chargeIds: ['c-0', 'c-1'] });
+  });
+});
+
+describe('Loadsmart charges: an approved loading charge and the carrier advance', () => {
+  it('re-raises a waiting advance with the charge on it, as the member who raised it', async () => {
+    for (const status of ['raised', 'on_hold']) {
+      const { service } = setup({
+        carrierAdvance: { id: 'pp-1', status, raisedBy: 'tracking-2' },
+      });
+      const raise = vi.spyOn(service, 'raisePartnerAdvance').mockResolvedValue({} as never);
+      await service.attachChargeToWaitingAdvance(LOAD_ID, 'c-1');
+      expect(raise).toHaveBeenCalledWith('tracking-2', LOAD_ID, { chargeIds: ['c-0', 'c-1'] });
+    }
   });
 
   it('leaves an approved or paid carrier advance alone — the charge goes with the balance', async () => {
     for (const status of ['approved', 'paid']) {
-      const { service } = setup({ charge: loadingCharge, carrierAdvance: { id: 'pp-1', status } });
+      const { service } = setup({ carrierAdvance: { id: 'pp-1', status, raisedBy: 'tracking-2' } });
       const raise = vi.spyOn(service, 'raisePartnerAdvance');
-      await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
+      await service.attachChargeToWaitingAdvance(LOAD_ID, 'c-1');
       expect(raise).not.toHaveBeenCalled();
     }
   });
 
-  it('does not touch the advance for an unloading-side charge', async () => {
+  it('does nothing when the charge already travels with the advance', async () => {
     const { service } = setup({
-      charge: { ...loadingCharge, chargeType: 'unloading' },
-      carrierAdvance: { id: 'pp-1', status: 'raised' },
+      carrierAdvance: { id: 'pp-1', status: 'raised', raisedBy: 'tracking-2' },
     });
     const raise = vi.spyOn(service, 'raisePartnerAdvance');
-    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
+    await service.attachChargeToWaitingAdvance(LOAD_ID, 'c-0');
     expect(raise).not.toHaveBeenCalled();
-  });
-
-  it('refuses a charge the shipper has not approved, and a rejection with no reason', async () => {
-    const raised = setup({
-      charge: { id: 'c-1', status: 'raised', chargeType: 'loading', amount: '500' },
-    });
-    await expect(
-      raised.service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' }),
-    ).rejects.toThrow(/shipper has not approved/);
-
-    const pending = setup({
-      charge: { id: 'c-1', status: 'pending_admin', chargeType: 'loading', amount: '500' },
-    });
-    await expect(
-      pending.service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'rejected' }),
-    ).rejects.toThrow(/reason/);
   });
 });
 

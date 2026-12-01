@@ -332,15 +332,6 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
-  chargeAdminDecision: z.object({
-    params: z.object({ loadId: uuid, chargeId: uuid }),
-    body: z
-      .object({
-        decision: z.enum(['approved', 'rejected']),
-        reason: z.string().trim().min(1).max(500).optional(),
-      })
-      .strict(),
-  }),
   raiseAdvance: z.object({
     params: loadParams,
     body: z

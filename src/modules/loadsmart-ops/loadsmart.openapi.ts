@@ -1089,15 +1089,6 @@ const ROWS: Row[] = [
       'Download all: every file in the documents bundle as one zip (`LOAD-XXXX-documents.zip`, application/zip). A file that could not be fetched is listed in missing.txt inside the zip.',
   },
   {
-    method: 'post',
-    path: `${OPS}/loads/{loadId}/ls-charges/{chargeId}/admin-decision`,
-    op: 'loadsmart.decideChargeAsAdmin',
-    permissions: [LS_MONEY_APPROVE],
-    schema: v.chargeAdminDecision,
-    description:
-      "Super Admin's decision on a charge the shipper approved (status pending_admin): approved or rejected (with a reason).",
-  },
-  {
     method: 'get',
     path: `${OPS}/loads/{loadId}/partner-payments`,
     op: 'loadsmart.partnerPaymentsOfLoad',
