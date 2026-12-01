@@ -353,23 +353,80 @@ export const TEMPLATE_REGISTRY = {
     variables: ['rate', 'from_area', 'to_area'],
     body: "Your rate of ₹{{rate}} for {{from_area}} to {{to_area}} is accepted. Reply with the truck number, driver name, driver mobile, DL number and the driver's date of birth.",
   },
-  // A truck or driver failed its check before the memo (VAHAN, Sarathi, or a licence class that
-  // doesn't fit the truck) — to the broker on a Loadsmart load, else the shipper's transporter.
+  // LS_N_0108 — the truck failed its VAHAN check (MSG91 ls_n_0108_truck_check_failed, named
+  // parameters) — to the broker on a Loadsmart load, else the transporter. Send new truck opens
+  // ls_truck_form; its submit replaces the truck and VAHAN runs again. Replaces the old ls_n_0108.
   LS_N_0108: {
     audience: [...BROKER, ...TRANSPORTER],
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['failed_item', 'load_id', 'check_issue'],
-    body: "We can't use {{failed_item}} for load {{load_id}}: {{check_issue}}. Please send another one.",
+    variables: ['from_area', 'to_area', 'vehicle_no', 'check_issue'],
+    catalogParameterNames: true,
+    body:
+      "⚠️ *Truck can't be used*\n\n" +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '📝 Reason: {{check_issue}}\n\n' +
+      'Tap Send new truck to replace it.',
+    buttons: [{ title: 'Send new truck', flow: true }],
   },
+  // LS_N_0108B — the driver failed Sarathi, or the licence class doesn't fit the truck (MSG91
+  // ls_n_0108b_driver_check_failed). Send new driver opens ls_driver_form; its submit goes to the
+  // team's review for now (no DL OCR yet — user, 1 Dec 2026).
+  LS_N_0108B: {
+    audience: [...BROKER, ...TRANSPORTER],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['from_area', 'to_area', 'vehicle_no', 'driver_name', 'check_issue'],
+    catalogParameterNames: true,
+    body:
+      "⚠️ *Driver can't be used*\n\n" +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '👤 Driver: {{driver_name}}\n' +
+      '📝 Reason: {{check_issue}}\n\n' +
+      'Tap Send new driver to replace the driver.',
+    buttons: [{ title: 'Send new driver', flow: true }],
+  },
+  // LS_N_0121 — the shipper accepted the transporter's rate, or the indent was accepted (MSG91
+  // ls_n_0121_rate_accepted_transporter, named parameters). Send details opens
+  // ls_truck_driver_form; its submit goes to the team's review for now (no DL OCR yet). Details
+  // typed as a reply are still taken. Replaces the old ls_n_0121.
   LS_N_0121: {
     audience: TRANSPORTER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['rate', 'origin', 'destination', 'shipper_name'],
-    body: "Your rate of ₹{{rate}} for {{origin}} to {{destination}} is accepted by {{shipper_name}}. Reply with the truck number, driver name, mobile, DL number and the driver's date of birth.",
+    variables: ['shipper_name', 'origin', 'destination', 'vehicle_no', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '✅ *Your rate is accepted*\n\n' +
+      '🏢 By: {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '💰 Rate: ₹{{rate}}\n\n' +
+      'Tap Send details to add the truck and driver details.',
+    buttons: [{ title: 'Send details', flow: true }],
+  },
+  // BID-T9 — the truck / driver details still pending after LS_N_0121: automatically 30 minutes
+  // after it, and on the shipper's Remind (at most every 10 minutes). Same form as LS_N_0121.
+  BID_T9: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['shipper_name', 'origin', 'destination', 'vehicle_no', 'missing_items'],
+    catalogParameterNames: true,
+    body:
+      '⏰ *Truck and driver details pending*\n\n' +
+      '🏢 {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📄 Still needed: {{missing_items}}\n\n' +
+      'Tap Send details to add them.',
+    buttons: [{ title: 'Send details', flow: true }],
   },
   LS_N_0110: {
     audience: BROKER,

@@ -1,3 +1,4 @@
+import type { DetailsReminder } from '../loads/utils/load-memo.interface';
 import { Router } from 'express';
 import { Worker } from 'bullmq';
 import { DataSource } from 'typeorm';
@@ -10,6 +11,8 @@ import {
   MEMO_REMINDER_JOB,
   MEMO_REMINDER_JOB_ID_PREFIX,
   TRUCK_CHECK_REMINDER_JOB,
+  DETAILS_REMINDER_JOB,
+  DETAILS_REMINDER_JOB_ID_PREFIX,
   TRUCK_CHECK_REMINDER_JOB_ID_PREFIX,
   MESSAGING_QUEUES,
 } from './messaging.constants';
@@ -59,7 +62,9 @@ import {
   MemoGateway,
   ShipperBidGateway,
   TruckAvailabilityGateway,
+  TruckReplacementGateway,
 } from './integration/load-notices.interface';
+import { TruckReplacementActions } from './integration/truck-replacement-actions';
 import { TruckAvailabilityActions } from './integration/truck-availability-actions';
 import { TypeormLoadNoticeStore } from './integration/load-notice-store';
 import { ShipperReplyActions, TypeormShipperLoadStore } from './integration/shipper-reply-actions';
@@ -99,7 +104,7 @@ export interface MessagingModule {
     /** Names the driver from a transporter's reply to LS_N_0121 (LoadMemoService). */
     transporterDrivers: TransporterDriverWriter;
     partnerBoard: PartnerBoardGateway;
-    memos: MemoGateway & TruckAvailabilityGateway;
+    memos: MemoGateway & TruckAvailabilityGateway & TruckReplacementGateway;
     shipperBids: ShipperBidGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
@@ -145,6 +150,8 @@ export interface LoadNotices {
   worker: Worker;
   /** Registers the daily follow-up schedule (idempotent). */
   schedule(): Promise<void>;
+  /** BID-T9 on the shipper's Remind (LoadMemoService.remindDetails). */
+  remindDetails: DetailsReminder;
 }
 
 export function createMessagingModule(dataSource: DataSource): MessagingModule {
@@ -217,6 +224,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
           ),
         },
         new TruckAvailabilityActions(memos, new TypeormShipperNames(dataSource)),
+        new TruckReplacementActions(memos),
       );
       pipeline.useHandler(createWhatsappReplyRouter(dataSource, actions, replySender));
     },
@@ -247,12 +255,18 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             delay: delayMs,
             jobId: `${TRUCK_CHECK_REMINDER_JOB_ID_PREFIX}${job.memoId}`,
           }),
+        (job, delayMs) =>
+          schedules.enqueue(DETAILS_REMINDER_JOB, job, {
+            delay: delayMs,
+            jobId: `${DETAILS_REMINDER_JOB_ID_PREFIX}${job.loadId}`,
+          }),
       );
       return {
         onLoadEvent: notices.onLoadEvent,
         notify: notices.notify,
         worker: createWhatsappScheduleWorker(notices),
         schedule: () => scheduleWhatsappFollowUps(schedules),
+        remindDetails: notices.remindDetails,
       };
     },
     inboundWorker: createWhatsappInboundWorker(pipeline),

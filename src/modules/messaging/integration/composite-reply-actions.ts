@@ -16,6 +16,7 @@ import {
   SenderIdentity,
 } from '../router/reply-router.ports';
 import { TruckAvailabilityActions } from './truck-availability-actions';
+import { TruckReplacementActions } from './truck-replacement-actions';
 
 /**
  * One ReplyActions over several recipient kinds (shipper's transporters, Loadsmart partners…): a
@@ -27,7 +28,19 @@ export class CompositeReplyActions implements ReplyActions {
     private readonly byKind: Partial<Record<MessageRecipientKind, ReplyActions>>,
     /** MEMO-01 answers — the same for brokers and transporters. */
     private readonly truckAvailability?: TruckAvailabilityActions,
+    /** LS_N_0108 new truck forms — the same for brokers and transporters. */
+    private readonly truckReplacement?: TruckReplacementActions,
   ) {}
+
+  async applyTruckReplacement(
+    context: RecipientLoadContext,
+    truckNumber: string,
+  ): Promise<ActionOutcome> {
+    if (!this.truckReplacement) {
+      return { resolution: 'needs_review', note: 'new truck forms are not taken on WhatsApp' };
+    }
+    return this.truckReplacement.applyTruckReplacement(context, truckNumber);
+  }
 
   async applyTruckAvailability(
     context: RecipientLoadContext,

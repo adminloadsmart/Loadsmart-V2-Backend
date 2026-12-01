@@ -32,10 +32,14 @@ export type LoadPartyNotice =
   /** LS_N_0117 — Payables marked the partner's original POD received. */
   | { kind: 'original_pod_received'; tenantId: string; loadId: string };
 
-/** One failed check: "truck HR55AB1234" / "driver Ramesh Kumar", and why in plain words. */
+/** One failed check: "truck HR55AB1234" / "driver Ramesh Kumar", and why in plain words.
+ *  `kind` picks the template — LS_N_0108 (truck) or LS_N_0108B (driver). */
 export interface FailedCheck {
+  kind: 'truck' | 'driver';
   item: string;
   issue: string;
+  vehicleNumber: string | null;
+  driverName: string | null;
 }
 
 /** Never throws: a WhatsApp problem must not fail the load step that triggered it. */

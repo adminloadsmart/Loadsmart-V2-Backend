@@ -658,6 +658,8 @@ export function buildContainer(dataSource: DataSource): Container {
     shipperBids: loads.loadBidService,
   });
   loads.loadMemoService.setPartyNotifier(loadNotices.notify);
+  // BID-T9 Remind (POST /loads/:loadId/details-reminder).
+  loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);
   loads.loadPaymentService.setPartyNotifier(loadNotices.notify);
   loads.loadBidService.setPartyNotifier(loadNotices.notify);
   loadNotices

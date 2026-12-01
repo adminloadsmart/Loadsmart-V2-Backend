@@ -121,6 +121,12 @@ export function createLoadSourcingRoutes(controller: LoadSourcingController): Ro
     asyncHandler(controller.acceptMemo),
   );
   router.post(
+    '/loads/:loadId/details-reminder',
+    canManageDispatch,
+    validate(v.remindDetails),
+    asyncHandler(controller.remindDetails),
+  );
+  router.post(
     '/loads/:loadId/memo/reject',
     canManageDispatch,
     validate(v.rejectMemo),

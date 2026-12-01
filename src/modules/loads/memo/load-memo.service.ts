@@ -17,6 +17,8 @@ import {
   MemoExpiryJob,
   MemoExpiryScheduler,
   MemoResendRequestedHook,
+  TruckReplacedHook,
+  DetailsReminder,
   MemoResendRequestResult,
   MemoView,
   NameDriverInput,
@@ -156,6 +158,41 @@ export class LoadMemoService {
 
   setResendRequestedHook(hook: MemoResendRequestedHook): void {
     this.onResendRequested = hook;
+  }
+
+  /** Sends BID-T9 on the shipper's Remind (modules/messaging). */
+  private detailsReminder?: DetailsReminder;
+
+  setDetailsReminder(reminder: DetailsReminder): void {
+    this.detailsReminder = reminder;
+  }
+
+  /** BID-T9 Remind: refused when it went under 10 minutes ago, nothing is missing, or the load
+   *  isn't waiting for its transporter's truck and driver details. */
+  async remindDetails(tenantId: string, _actorId: string, loadId: string): Promise<void> {
+    try {
+      await this.assertMemoLoad(tenantId, loadId);
+      if (!this.detailsReminder) throw new ConflictError('WhatsApp reminders are not set up');
+      const result = await this.detailsReminder(tenantId, loadId);
+      if (result === 'too_soon') {
+        throw new ConflictError('A reminder went less than 10 minutes ago — try again shortly');
+      }
+      if (result === 'complete') {
+        throw new ConflictError('The truck and driver details are all in');
+      }
+      if (result === 'closed') {
+        throw new ConflictError("This load isn't waiting for its transporter's details");
+      }
+    } catch (error) {
+      rethrow(error, 'Failed to send the reminder');
+    }
+  }
+
+  /** Placement's won bid row follows a truck replaced on WhatsApp (LS_N_0108, Loadsmart load). */
+  private onTruckReplaced?: TruckReplacedHook;
+
+  setTruckReplacedHook(hook: TruckReplacedHook): void {
+    this.onTruckReplaced = hook;
   }
 
   setAwardRelease(release: MemoAwardRelease): void {
@@ -653,14 +690,20 @@ export class LoadMemoService {
     const failures: FailedCheck[] = [];
     if (checks.truck?.status === 'failed') {
       failures.push({
+        kind: 'truck',
         item: `truck ${load.vehicleNumber ?? checks.truck.subjectRef}`,
         issue: checks.truck.failures.join('; ') || 'the truck failed its check',
+        vehicleNumber: load.vehicleNumber ?? checks.truck.subjectRef,
+        driverName: load.driverName,
       });
     }
     if (checks.driver?.status === 'failed') {
       failures.push({
+        kind: 'driver',
         item: `driver ${load.driverName ?? checks.driver.subjectRef}`,
         issue: checks.driver.failures.join('; ') || 'the licence failed its check',
+        vehicleNumber: load.vehicleNumber,
+        driverName: load.driverName ?? checks.driver.subjectRef,
       });
     }
     if (!failures.length) return;
@@ -670,6 +713,55 @@ export class LoadMemoService {
       loadId: load.id,
       failures,
     });
+  }
+
+  /**
+   * LS_N_0108 Send new truck: the broker / transporter's new truck replaces the failed one and
+   * VAHAN runs at once. Fail: LS_N_0108 again with the new reason. Pass with the driver named: the
+   * memo goes out — a new version if one was already sent. Refused (with the reason the reply
+   * names) when the truck is on another active trip.
+   */
+  async replaceTruckFromWhatsapp(
+    tenantId: string,
+    loadId: string,
+    vehicleNumber: string,
+  ): Promise<LoadChecksView> {
+    try {
+      const load = await this.assertMemoLoad(tenantId, loadId);
+      const truck = vehicleNumber.replace(/\s+/g, '').toUpperCase();
+      const clash = await this.loadRepository.findOnRoadByVehicleNumberAnyTenant(truck, load.id);
+      if (clash) {
+        throw new ConflictError(`Truck ${truck} is already on another active trip`, {
+          reason: NAME_DRIVER_REFUSALS.vehicleInUse,
+          vehicleNumber: truck,
+        } satisfies NameDriverRefusalDetails);
+      }
+      const updated = await this.loadRepository.update(tenantId, loadId, {
+        vehicleNumber: truck,
+        vehicleId: null,
+        updatedBy: null,
+      });
+      if (!updated) throw new ConflictError('Replacing the truck failed');
+      const checks = await this.checksFor(updated);
+      await this.loadActivityService.record(tenantId, loadId, null, 'CHECKS_RERUN', null, null, {
+        clear: checks.clear,
+        blockers: checks.blockers,
+        truckReplaced: { from: load.vehicleNumber, to: truck, via: 'whatsapp' },
+      });
+      if (isLoadsmartLoad(updated)) {
+        const status = checks.truck?.status;
+        await this.onTruckReplaced?.(
+          updated,
+          truck,
+          status === 'passed' ? true : status === 'failed' ? false : null,
+        );
+      }
+      await this.notifyFailedChecks(updated, checks);
+      if (checks.clear && !LoadMemoService.memoHold(updated)) await this.send(updated, null);
+      return checks;
+    } catch (error) {
+      rethrow(error, 'Failed to replace the truck');
+    }
   }
 
   /** When every check passes and no memo is open, the memo goes out. */

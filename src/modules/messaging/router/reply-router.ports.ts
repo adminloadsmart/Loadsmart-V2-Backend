@@ -83,6 +83,11 @@ export interface ReplyActions {
     form: RateFormReply,
     inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
+  /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
+  applyTruckReplacement?(
+    context: RecipientLoadContext,
+    truckNumber: string,
+  ): Promise<ActionOutcome>;
   /** MEMO-01 Yes, truck available / Not available, for the memo the message was sent for. */
   applyTruckAvailability?(
     context: RecipientLoadContext,

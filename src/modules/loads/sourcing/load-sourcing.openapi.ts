@@ -518,4 +518,23 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
       409: { description: 'Expired, already answered, or none sent', ...errorContent },
     },
   });
+
+  registry.registerPath({
+    method: 'post',
+    path: `${BASE}/loads/{loadId}/details-reminder`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.remindDetails',
+    ...manageDispatch(
+      'Remind: the transporter on an own-transporter or indent load gets BID-T9 listing the truck ' +
+        'and driver details still missing, with the Send details form. At most every 10 minutes.',
+    ),
+    request: { params: v.remindDetails.shape.params },
+    responses: {
+      200: { description: 'Reminder sent' },
+      409: {
+        description: 'Sent under 10 minutes ago, nothing missing, or not waiting for details',
+        ...errorContent,
+      },
+    },
+  });
 }

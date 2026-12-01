@@ -5,13 +5,18 @@ import {
   BIDS_ROLLUP_JOB,
   MEMO_REMINDER_JOB,
   TRUCK_CHECK_REMINDER_JOB,
+  DETAILS_REMINDER_JOB,
   MESSAGING_QUEUES,
   ORIGINAL_POD_FOLLOW_UP_CRON,
   ORIGINAL_POD_FOLLOW_UP_JOB,
   ORIGINAL_POD_FOLLOW_UP_TIME_ZONE,
 } from '../messaging.constants';
 import { LoadPartyWhatsapp } from '../integration/load-party-whatsapp';
-import { BidsRollupJob, MemoReminderJob } from '../integration/load-notices.interface';
+import {
+  BidsRollupJob,
+  DetailsReminderJob,
+  MemoReminderJob,
+} from '../integration/load-notices.interface';
 
 /** Registers the daily original POD follow-up (idempotent — safe on every boot / instance). */
 export async function scheduleWhatsappFollowUps(queue: JobQueue): Promise<void> {
@@ -40,6 +45,10 @@ export function createWhatsappScheduleWorker(notices: LoadPartyWhatsapp): Worker
       }
       if (job.name === MEMO_REMINDER_JOB) {
         await notices.runMemoReminder(job.data as MemoReminderJob);
+        return;
+      }
+      if (job.name === DETAILS_REMINDER_JOB) {
+        await notices.runDetailsReminder(job.data as DetailsReminderJob);
         return;
       }
       if (job.name === TRUCK_CHECK_REMINDER_JOB) {
