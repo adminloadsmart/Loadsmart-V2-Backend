@@ -6,6 +6,7 @@ const TENANT = '00000000-0000-4000-8000-0000000000aa';
 
 function setup(charge: Record<string, unknown>) {
   const repository = {
+    listCharges: vi.fn().mockResolvedValue([charge]),
     charges: {
       findOneBy: vi.fn().mockResolvedValue(charge),
       update: vi.fn().mockResolvedValue({ affected: 1 }),
@@ -20,7 +21,7 @@ function setup(charge: Record<string, unknown>) {
     { findById: vi.fn().mockResolvedValue(load) } as never,
     {} as never,
     {} as never,
-    {} as never,
+    { getByKey: vi.fn().mockResolvedValue({ downloadUrl: 'url' }) } as never,
     {} as never,
     notifier as never,
   );
@@ -39,8 +40,8 @@ const loading = {
   raisedBy: 'tracking-1',
 };
 
-describe('Loadsmart charges: the shipper’s approval is final', () => {
-  it('approving a charge Tracking raised makes it approved — no Super Admin step', async () => {
+describe('Loadsmart charges: the shipper approves after Super Admin — final', () => {
+  it('approving a charge Super Admin passed on makes it approved', async () => {
     const { service, repository, notifier } = setup(loading);
     await service.decideCharge(TENANT, 'shipper-1', LOAD_ID, 'c-1', { decision: 'approved' });
     expect(repository.charges.update).toHaveBeenCalledWith(
@@ -75,5 +76,26 @@ describe('Loadsmart charges: the shipper’s approval is final', () => {
       service.decideCharge(TENANT, 'shipper-1', LOAD_ID, 'c-1', { decision: 'approved' }),
     ).resolves.toBeDefined();
     expect(repository.charges.update).toHaveBeenCalled();
+  });
+
+  it('cannot decide a charge Super Admin has not approved yet', async () => {
+    const { service, repository } = setup({ ...loading, status: 'pending_admin' });
+    await expect(
+      service.decideCharge(TENANT, 'shipper-1', LOAD_ID, 'c-1', { decision: 'approved' }),
+    ).rejects.toThrow('Loadsmart is still confirming this charge');
+    expect(repository.charges.update).not.toHaveBeenCalled();
+  });
+
+  it('does not list a charge waiting for Super Admin, or one Super Admin rejected', async () => {
+    const hidden = [
+      { ...loading, status: 'pending_admin' },
+      { ...loading, status: 'rejected', adminDecidedBy: 'admin-1', decidedBy: null },
+    ];
+    for (const charge of hidden) {
+      const { service } = setup(charge);
+      expect(await service.listCharges(TENANT, LOAD_ID)).toEqual([]);
+    }
+    const shown = setup({ ...loading, adminDecidedBy: 'admin-1', decidedBy: null });
+    expect(await shown.service.listCharges(TENANT, LOAD_ID)).toHaveLength(1);
   });
 });

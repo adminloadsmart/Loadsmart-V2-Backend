@@ -16,7 +16,7 @@ import { assertConfirmedUpload } from '../loads/documents/upload-check';
 import { LoadClaimEntity } from './entities/load-claim.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { ChargeType } from './loadsmart.types';
-import { shipperPaidWith } from '../loads/money/charge-paid-with';
+import { shipperPaidWith, shownToShipper } from '../loads/money/charge-paid-with';
 import { LsServiceBase } from './ls-base';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LOADING_SIDE_HEADS } from '../loads/money/charge.types';
@@ -186,10 +186,10 @@ export class LsShipperService extends LsServiceBase {
 
   /** The load's charges, each with what it is paid with (loading-side charges with the advance
    *  while it is still open, the rest with the balance — charge-paid-with.ts) and a link to its
-   *  proof. */
+   *  proof. A charge Loadsmart raised shows only once Super Admin has approved it. */
   async listCharges(tenantId: string, loadId: string, role = 'org_admin') {
     const load = await this.assertLoad(tenantId, loadId);
-    const charges = await this.repository.listCharges(tenantId, loadId);
+    const charges = (await this.repository.listCharges(tenantId, loadId)).filter(shownToShipper);
     const urlOf = (key: string | null) =>
       key
         ? this.storageService
@@ -245,7 +245,9 @@ export class LsShipperService extends LsServiceBase {
         throw new ConflictError(
           charge.status === 'queried'
             ? 'You already asked about this charge — Loadsmart will answer it'
-            : `This charge is already ${charge.status}`,
+            : charge.status === 'pending_admin'
+              ? 'Loadsmart is still confirming this charge'
+              : `This charge is already ${charge.status}`,
         );
       }
       if (input.decision !== 'approved' && !input.reason) {

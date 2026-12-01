@@ -513,10 +513,17 @@ export class LsConsoleService {
           : null,
       });
     }
+    // Charges Tracking raised wait here for Super Admin's decision, before the shipper sees them.
+    const charges = await this.repository.charges.find({
+      where: { raisedByParty: 'loadsmart', status: 'pending_admin' },
+      order: { createdAt: 'ASC' },
+      take: 200,
+    });
     return {
       advances: items.filter((item) => item.payment.paymentType === 'advance'),
       balances: items.filter((item) => item.payment.paymentType === 'balance'),
       cancellations: await this.cancellationRequests(),
+      pendingCharges: charges,
     };
   }
 

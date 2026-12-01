@@ -34,6 +34,13 @@ export interface RaiseChargeInput {
   proofFileKey?: string;
 }
 
+/** Platform admin's decision on a charge Tracking raised — before it goes to the shipper. */
+export interface ChargeAdminDecisionInput {
+  decision: 'approved' | 'rejected';
+  /** Required to reject. */
+  reason?: string;
+}
+
 /** Which approved loading-side charges go with the advance (default: all that are not yet sent). */
 export interface RaiseAdvanceInput {
   chargeIds?: string[];
@@ -64,11 +71,23 @@ export function isPreapproved(
 export const chargeHeadLabel = (head: string) =>
   head.charAt(0).toUpperCase() + head.slice(1).replace(/_/g, ' ');
 
+/** The notice platform admin gets when Tracking raises a charge — it waits for them first. */
+export function chargeNeedsAdmin(loadCode: string, charge: LoadChargeEntity, head: string) {
+  return {
+    type: 'charge.pending_admin',
+    title: `Charge waiting for approval — ${loadCode}`,
+    body: `Tracking raised a ${head.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${loadCode}. Approve it to send it to the shipper.`,
+    loadId: charge.loadId,
+    metadata: { chargeId: charge.id, amount: charge.amount },
+  };
+}
+
 /**
  * Loadsmart's Tracking team on a load it won:
- * - charges (proof optional) — raising one is Loadsmart's approval, so only the shipper decides:
- *   approves (final), rejects or queries (a pre-approved head is approved on raising); Tracking
- *   answers a query. An approved loading-side charge joins a carrier advance still waiting;
+ * - charges (proof optional) — Tracking raises, platform admin (Super Admin) approves or rejects,
+ *   then the shipper approves (final), rejects or queries — a head the shipper's terms pre-approve
+ *   still goes to them. Only the shipper's approval makes it count; Tracking answers a query, and
+ *   an approved loading-side charge joins a carrier advance still waiting;
  * - the e-LR (one series across Loadsmart): issue, edit with a reason, cancel, history;
  * - the carrier advance: Tracking raises it (advance % of the carrier's trip plus approved
  *   loading-side charges, less TDS), Super Admin approves, holds or rejects it, Payables pays it
@@ -124,8 +143,8 @@ export class LsTrackingService extends LsServiceBase {
       }
       const terms = await this.repository.terms.findOneBy({ tenantId: sourcing.tenantId });
       const preapproved = isPreapproved(terms?.preapprovedCharges ?? [], input.head, input.amount);
-      const now = this.now();
-      // Raising is Loadsmart's approval; the shipper's pre-approval stands in for theirs.
+      // Platform admin approves first, then the shipper — a head their terms pre-approve is only
+      // marked as such. It counts once the shipper approves it.
       const charge = await this.repository.charges.save(
         this.repository.charges.create({
           tenantId: sourcing.tenantId,
@@ -134,11 +153,10 @@ export class LsTrackingService extends LsServiceBase {
           amount: String(input.amount),
           note: remark,
           proofFileKey: input.proofFileKey ?? null,
-          status: preapproved ? 'approved' : 'raised',
+          status: 'pending_admin',
           preapproved,
           raisedByParty: 'loadsmart',
           raisedBy: actor.id,
-          ...(preapproved ? { decidedAt: now } : {}),
         }),
       );
       if (input.proofFileKey) {
@@ -155,14 +173,11 @@ export class LsTrackingService extends LsServiceBase {
         amount: charge.amount,
         preapproved,
       });
-      if (preapproved && LOADING_SIDE_HEADS.includes(input.head)) {
-        await this.attachChargeToWaitingAdvance(loadId, charge.id, actor.id).catch((error) =>
-          console.warn(
-            `[loadsmart] could not add charge ${charge.id} to the carrier advance`,
-            error,
-          ),
-        );
-      }
+      await this.notifier.notifyPermission(
+        [LS_MONEY_APPROVE],
+        chargeNeedsAdmin(load.code, charge, input.head),
+        actor.id,
+      );
       return charge;
     } catch (error) {
       rethrow(error, 'Failed to raise the charge');
@@ -238,17 +253,72 @@ export class LsTrackingService extends LsServiceBase {
     }
   }
 
-  /** Loading-side charges go with the advance. When one is approved (by the shipper, or
-   *  pre-approved) while the carrier advance still waits for Super Admin (raised or on hold), the
-   *  advance is re-raised with the charge on it — by whoever raised it, not the shipper; once that
-   *  advance is approved or paid, the charge goes with the balance instead. Not raised yet:
-   *  raising picks up every approved loading charge anyway. */
-  async attachChargeToWaitingAdvance(
+  /** Platform admin's decision on a charge Tracking raised — the first approval. Approved, it goes
+   *  to the shipper (`raised`), whose approval is final; rejected, the shipper never sees it. */
+  async decideChargeAsAdmin(
+    actorId: string,
     loadId: string,
     chargeId: string,
-    /** Who re-raises it when the advance has no raiser on record (a Tracking member). */
-    fallbackActorId?: string,
-  ): Promise<void> {
+    input: ChargeAdminDecisionInput,
+  ): Promise<LoadChargeEntity> {
+    try {
+      const sourcing = await this.assertWonLoad(loadId);
+      const charge = await this.repository.charges.findOneBy({
+        id: chargeId,
+        tenantId: sourcing.tenantId,
+        loadId,
+      });
+      if (!charge) throw new NotFoundError(`Charge ${chargeId} not found`);
+      if (charge.status !== 'pending_admin') {
+        throw new ConflictError(
+          charge.status === 'approved' || charge.status === 'rejected'
+            ? `This charge is already ${charge.status}`
+            : 'This charge is already with the shipper',
+        );
+      }
+      const reason = input.reason?.trim() || null;
+      if (input.decision === 'rejected' && !reason) {
+        throw new ValidationError('Give a reason to reject the charge');
+      }
+      const result = await this.repository.charges.update(
+        { id: chargeId, status: 'pending_admin' },
+        {
+          status: input.decision === 'approved' ? 'raised' : 'rejected',
+          adminDecidedBy: actorId,
+          adminDecidedAt: this.now(),
+          rejectionReason: input.decision === 'rejected' ? reason : charge.rejectionReason,
+        },
+      );
+      if (!result.affected) throw new ConflictError('The charge changed — reload it');
+      await this.step(
+        sourcing,
+        actorId,
+        `${charge.chargeType}_charge_admin_${input.decision}`,
+        'LS_CHARGE_DECIDED',
+        { chargeId, amount: charge.amount, decision: input.decision, reason },
+      );
+      await this.notifier.notifyUsers([charge.raisedBy], {
+        type: `charge.admin_${input.decision}`,
+        title: `Charge ${input.decision} — ${sourcing.load.code}`,
+        body:
+          input.decision === 'approved'
+            ? `Super Admin approved the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${sourcing.load.code} — it is with the shipper now.`
+            : `Super Admin rejected the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${sourcing.load.code}: ${reason}.`,
+        loadId,
+        metadata: { chargeId, decision: input.decision, reason },
+      });
+      return (await this.repository.charges.findOneBy({ id: chargeId }))!;
+    } catch (error) {
+      rethrow(error, 'Failed to decide the charge');
+    }
+  }
+
+  /** Loading-side charges go with the advance. When the shipper approves one while the carrier
+   *  advance still waits for Super Admin (raised or on hold), the advance is re-raised with the
+   *  charge on it — by whoever raised it, not the shipper; once that advance is approved or paid,
+   *  the charge goes with the balance instead. Not raised yet: raising picks up every approved
+   *  loading charge anyway. */
+  async attachChargeToWaitingAdvance(loadId: string, chargeId: string): Promise<void> {
     const sourcing = await this.assertWonLoad(loadId);
     const advance = await this.repository.findPartnerPayment(sourcing.id, 'advance');
     if (advance?.status !== 'raised' && advance?.status !== 'on_hold') return;
@@ -257,9 +327,9 @@ export class LsTrackingService extends LsServiceBase {
       select: { id: true },
     });
     if (attached.some((charge) => charge.id === chargeId)) return;
-    const actorId = advance.raisedBy ?? fallbackActorId;
-    if (!actorId) return;
-    await this.raisePartnerAdvance(actorId, loadId, {
+    // Re-raised as the member who raised it — never as the shipper whose approval triggered this.
+    if (!advance.raisedBy) return;
+    await this.raisePartnerAdvance(advance.raisedBy, loadId, {
       chargeIds: [...attached.map((charge) => charge.id), chargeId],
     });
   }

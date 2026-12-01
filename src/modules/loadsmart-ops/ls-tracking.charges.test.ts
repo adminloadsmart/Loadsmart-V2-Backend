@@ -56,33 +56,81 @@ function setup(options: { preapproved?: boolean; charge?: Charge; carrierAdvance
 
 const actor = { id: 'tracking-1', role: 'ls_tracking' };
 
-describe('Loadsmart charges: raising is Loadsmart’s approval, the shipper’s is final', () => {
-  it('raises a charge with no proof file, waiting for the shipper', async () => {
+describe('Loadsmart charges: Tracking raises → Super Admin approves → the shipper approves', () => {
+  it('raises a charge with no proof file, waiting for Super Admin first', async () => {
     const { service, saved, notifier } = setup();
     await service.raiseCharge(actor, LOAD_ID, { head: 'loading', amount: 500 });
-    expect(saved[0]).toMatchObject({ status: 'raised', proofFileKey: null, preapproved: false });
-    expect(notifier.notifyPermission).not.toHaveBeenCalled();
+    expect(saved[0]).toMatchObject({
+      status: 'pending_admin',
+      proofFileKey: null,
+      preapproved: false,
+    });
+    expect(notifier.notifyPermission).toHaveBeenCalledWith(
+      ['loadsmart.money.approve'],
+      expect.objectContaining({ type: 'charge.pending_admin' }),
+      'tracking-1',
+    );
   });
 
-  it('a pre-approved head is approved on raising — no Super Admin step', async () => {
-    const { service, saved, notifier } = setup({ preapproved: true });
+  it('a pre-approved head is only marked — it still goes to Super Admin, then the shipper', async () => {
+    const { service, saved } = setup({ preapproved: true });
     await service.raiseCharge(actor, LOAD_ID, { head: 'loading', amount: 500 });
-    expect(saved[0]).toMatchObject({ status: 'approved', preapproved: true });
-    expect(notifier.notifyPermission).not.toHaveBeenCalled();
+    expect(saved[0]).toMatchObject({ status: 'pending_admin', preapproved: true });
+    expect(saved[0]).not.toHaveProperty('decidedAt');
   });
 
-  it('a pre-approved loading charge joins a carrier advance still waiting', async () => {
-    const { service } = setup({
-      preapproved: true,
+  const waiting = {
+    id: 'c-1',
+    status: 'pending_admin',
+    chargeType: 'loading',
+    amount: '500',
+    raisedBy: 'tracking-1',
+  };
+
+  it('Super Admin approving sends it to the shipper — it does not count yet', async () => {
+    const { service, repository, notifier } = setup({
+      charge: waiting,
       carrierAdvance: { id: 'pp-1', status: 'raised', raisedBy: 'tracking-2' },
     });
-    const raise = vi.spyOn(service, 'raisePartnerAdvance').mockResolvedValue({} as never);
-    await service.raiseCharge(actor, LOAD_ID, { head: 'loading', amount: 500 });
-    expect(raise).toHaveBeenCalledWith('tracking-2', LOAD_ID, { chargeIds: ['c-0', 'c-1'] });
+    const raise = vi.spyOn(service, 'raisePartnerAdvance');
+    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' });
+    expect(repository.charges.update).toHaveBeenCalledWith(
+      { id: 'c-1', status: 'pending_admin' },
+      expect.objectContaining({ status: 'raised', adminDecidedBy: 'admin-1' }),
+    );
+    expect(notifier.notifyUsers).toHaveBeenCalledWith(
+      ['tracking-1'],
+      expect.objectContaining({ type: 'charge.admin_approved' }),
+    );
+    expect(raise).not.toHaveBeenCalled();
+  });
+
+  it('Super Admin rejecting needs a reason, and the shipper never sees it', async () => {
+    const noReason = setup({ charge: waiting });
+    await expect(
+      noReason.service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'rejected' }),
+    ).rejects.toThrow(/reason/);
+
+    const { service, repository } = setup({ charge: waiting });
+    await service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', {
+      decision: 'rejected',
+      reason: 'No proof',
+    });
+    expect(repository.charges.update).toHaveBeenCalledWith(
+      { id: 'c-1', status: 'pending_admin' },
+      expect.objectContaining({ status: 'rejected', rejectionReason: 'No proof' }),
+    );
+  });
+
+  it('refuses a charge already with the shipper', async () => {
+    const { service } = setup({ charge: { ...waiting, status: 'raised' } });
+    await expect(
+      service.decideChargeAsAdmin('admin-1', LOAD_ID, 'c-1', { decision: 'approved' }),
+    ).rejects.toThrow(/already with the shipper/);
   });
 });
 
-describe('Loadsmart charges: an approved loading charge and the carrier advance', () => {
+describe('Loadsmart charges: a loading charge the shipper approved, and the carrier advance', () => {
   it('re-raises a waiting advance with the charge on it, as the member who raised it', async () => {
     for (const status of ['raised', 'on_hold']) {
       const { service } = setup({

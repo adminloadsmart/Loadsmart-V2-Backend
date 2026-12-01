@@ -480,6 +480,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.raiseCharge),
     asyncHandler(c.raiseCharge),
   );
+  // The first approval: Super Admin, before the charge goes to the shipper.
+  router.post(
+    '/loads/:loadId/ls-charges/:chargeId/admin-decision',
+    team(LS_MONEY_APPROVE),
+    validate(v.chargeAdminDecision),
+    asyncHandler(c.decideChargeAsAdmin),
+  );
   router.post(
     '/loads/:loadId/ls-charges/:chargeId/reply',
     team(LS_TRACKING),

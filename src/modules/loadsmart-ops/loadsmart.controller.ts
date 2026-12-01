@@ -224,6 +224,17 @@ export class LoadsmartOpsController {
       await this.tracking.raiseCharge(actorOf(req), req.params.loadId, req.body),
       201,
     );
+  decideChargeAsAdmin = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.tracking.decideChargeAsAdmin(
+        req.user!.id,
+        req.params.loadId,
+        req.params.chargeId!,
+        req.body,
+      ),
+    );
   replyToChargeQuery = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
