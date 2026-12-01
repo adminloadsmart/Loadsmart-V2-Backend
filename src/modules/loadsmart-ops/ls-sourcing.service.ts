@@ -643,6 +643,11 @@ export class LsSourcingService extends LsServiceBase {
           "This load is priced per tonne but has no weight, so the broker's trip rate can't be used",
         );
       }
+      // A truck already on a live trip (any tenant) can't be offered — refused here, before the
+      // history row and the VAHAN call, rather than only later when the driver is named.
+      if (response === 'bid' && vehicleNumber) {
+        await this.memoService.assertTruckFree(sourcing.load, vehicleNumber);
+      }
       // Every response goes in the broker's history ("older offers remain in broker history").
       const history = await this.repository.partnerBidResponses.save(
         this.repository.partnerBidResponses.create({

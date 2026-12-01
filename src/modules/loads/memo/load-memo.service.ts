@@ -252,32 +252,9 @@ export class LoadMemoService {
       this.loadRepository.findOnRoadByVehicleNumberAnyTenant(vehicleNumber, load.id),
       this.loadRepository.findOnRoadByDriverAnyTenant(driver, load.id),
     ]);
-    const where = (clash: LoadEntity) => {
-      const stage = humanizeStatus(clash.status);
-      return {
-        text:
-          clash.tenantId === load.tenantId
-            ? `on load ${clash.code} (${stage})`
-            : `on another active trip (${stage})`,
-        details: {
-          clashStatus: stage,
-          ...(clash.tenantId === load.tenantId ? { clashLoadCode: clash.code } : {}),
-        },
-      };
-    };
-    if (truckClash) {
-      const { text, details } = where(truckClash);
-      throw new ConflictError(
-        `Truck ${vehicleNumber} is already ${text}. Name a different truck — the same truck can't be on two trips at once.`,
-        {
-          reason: NAME_DRIVER_REFUSALS.vehicleInUse,
-          vehicleNumber,
-          ...details,
-        } satisfies NameDriverRefusalDetails,
-      );
-    }
+    if (truckClash) throw this.truckInUseError(load, vehicleNumber, truckClash);
     if (driverClash) {
-      const { text, details } = where(driverClash);
+      const { text, details } = this.clashWhere(load, driverClash);
       throw new ConflictError(
         `Driver ${driver.name} (${driver.mobile}) is already ${text}. Name a different driver — the same driver can't be on two trips at once.`,
         {
@@ -287,6 +264,46 @@ export class LoadMemoService {
         } satisfies NameDriverRefusalDetails,
       );
     }
+  }
+
+  /**
+   * The truck half of assertTruckAndDriverFree: a truck already on a live trip in ANY tenant
+   * can't be offered or named on this load. Placement calls it when a partner bid comes with a
+   * truck number, so a busy truck is refused at the bid rather than at the memo.
+   */
+  async assertTruckFree(load: LoadEntity, vehicleNumber: string): Promise<void> {
+    const clash = await this.loadRepository.findOnRoadByVehicleNumberAnyTenant(
+      vehicleNumber,
+      load.id,
+    );
+    if (clash) throw this.truckInUseError(load, vehicleNumber, clash);
+  }
+
+  private truckInUseError(load: LoadEntity, vehicleNumber: string, clash: LoadEntity) {
+    const { text, details } = this.clashWhere(load, clash);
+    return new ConflictError(
+      `Truck ${vehicleNumber} is already ${text}. Name a different truck — the same truck can't be on two trips at once.`,
+      {
+        reason: NAME_DRIVER_REFUSALS.vehicleInUse,
+        vehicleNumber,
+        ...details,
+      } satisfies NameDriverRefusalDetails,
+    );
+  }
+
+  /** Where a clashing load is — its code only when it is in this load's tenant. */
+  private clashWhere(load: LoadEntity, clash: LoadEntity) {
+    const stage = humanizeStatus(clash.status);
+    return {
+      text:
+        clash.tenantId === load.tenantId
+          ? `on load ${clash.code} (${stage})`
+          : `on another active trip (${stage})`,
+      details: {
+        clashStatus: stage,
+        ...(clash.tenantId === load.tenantId ? { clashLoadCode: clash.code } : {}),
+      },
+    };
   }
 
   /**
