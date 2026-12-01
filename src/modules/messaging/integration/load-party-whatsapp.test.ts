@@ -95,6 +95,12 @@ class FakeStore implements LoadNoticeStore {
   async findUser(userId: string) {
     return this.users[userId] ?? null;
   }
+  async missingDispatchItems() {
+    return [];
+  }
+  async lastSentAt() {
+    return null;
+  }
   async latestMemoId() {
     return null;
   }
