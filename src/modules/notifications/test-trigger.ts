@@ -209,6 +209,8 @@ const ALL_SHEET_IDS: Partial<Record<NotificationTypeKey, string>> = {
   'load.load_posted': 'LS_N_0066',
   'load.memo_to_accept': 'LS_N_0069',
   'load.memo_expiring': 'LS_N_0069 reminder',
+  'load.memo_timed_out': 'LS_N_0070',
+  'load.memo_truck_unavailable': 'MEMO-01 Not available',
   'call.reminder': 'Call reminder',
   'load.vehicle_in_transit': 'LS_N_0026',
   'load.vehicle_halted': 'LS_N_0027',
@@ -395,6 +397,8 @@ export function allSampleContexts(
       dlNo: 'HR0619850034761',
       price: '₹45,000',
     },
+    'load.memo_timed_out': { ...sampleLoad, memoId: SAMPLE_ID },
+    'load.memo_truck_unavailable': { ...sampleLoad, memoId: SAMPLE_ID },
     'load.load_posted': {
       ...sampleLoad,
       postedAt: new Date().toISOString(),

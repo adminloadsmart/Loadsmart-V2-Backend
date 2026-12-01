@@ -28,6 +28,18 @@ export const TRUCK_CLEARED: UpdateLoadData = {
 /** The route change logged when a rejected memo opens an indent to the market (LS_N_0069). */
 export const MEMO_REJECTED_ROUTE_CHANGE_REASON = 'Load memo rejected by the shipper';
 
+/** The route change logged when the truck on an expired memo is no longer free (MEMO-01 Not
+ *  available) and an indent opens to the market. */
+export const TRUCK_UNAVAILABLE_ROUTE_CHANGE_REASON =
+  'The truck on the expired load memo is no longer available';
+
+/** The delayed job that expires a memo version when its hour runs out (LS_N_0070), on the
+ *  load-reminders queue. One per memo version. */
+export const MEMO_EXPIRY_JOB = 'memo-expiry';
+export const MEMO_EXPIRY_JOB_ID_PREFIX = 'memo-expiry__';
+/** A little after the expiry, so the memo reads as expired when the job runs. */
+export const MEMO_EXPIRY_JOB_GRACE_MS = 5 * 1000;
+
 /** Accepting a bid rejects the load's other live bids in the same request: a rejected bid
  *  decided by the same actor within this window of the award was rejected by it, and comes back
  *  when the memo is rejected. */

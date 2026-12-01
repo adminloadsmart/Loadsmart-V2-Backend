@@ -102,6 +102,18 @@ export const REPLY_TEXTS = {
   // A tap on a memo already accepted or rejected (in the app or on WhatsApp).
   memoAlreadyAnswered: (loadRef: string, status: 'accepted' | 'rejected') =>
     `${loadRef}: This memo is already ${status}.`,
+  // LS_N_0070 I still want the truck (load-flow spec wording).
+  memoResendRequested: (loadRef: string) =>
+    `${loadRef}: Request sent. We'll send a new memo if the truck is still free.`,
+  memoResendAlreadyRequested: (loadRef: string) =>
+    `${loadRef}: You've already asked. We'll send a new memo if the truck is still free.`,
+  memoStillOpen: (loadRef: string) =>
+    `${loadRef}: The memo hasn't expired yet. Please accept or reject it.`,
+  // MEMO-01 Yes, truck available / Not available (load-flow spec wording).
+  truckPlacedAgain: (vehicleNumber: string, shipperName: string) =>
+    `Done. We've placed truck ${vehicleNumber} with ${shipperName} again. We'll tell you once they confirm.`,
+  truckUnavailableNoted: 'Noted. Thanks for letting us know.',
+  truckCheckClosed: (loadRef: string) => `${loadRef}: This request is no longer open.`,
   loadClosed: (loadRef: string) => `${loadRef} is no longer open, so this reply was not recorded.`,
   // Why a reply couldn't be taken, when we know — instead of the general wrongStage / notRecorded.
   truckInUse: (loadRef: string, truckNumber: string) =>

@@ -1,4 +1,4 @@
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { LoadMemoEntity } from './load-memo.entity';
 import { CreateLoadMemoData } from '../utils/load-memo.interface';
@@ -58,13 +58,28 @@ export class LoadMemoRepository {
     return result.affected === 1;
   }
 
-  async markExpired(memo: LoadMemoEntity): Promise<void> {
-    await this.memos.update(
+  /** True when this call moved it from `sent` to `expired`. */
+  async markExpired(memo: LoadMemoEntity): Promise<boolean> {
+    const result = await this.memos.update(
       { id: memo.id, tenantId: memo.tenantId, status: 'sent' },
       {
         status: 'expired',
       },
     );
+    return result.affected === 1;
+  }
+
+  findById(tenantId: string, memoId: string): Promise<LoadMemoEntity | null> {
+    return this.memos.findOneBy({ id: memoId, tenantId });
+  }
+
+  /** "I still want the truck" (LS_N_0070): once per expired memo — false when already asked. */
+  async markResendRequested(memo: LoadMemoEntity, requestedBy: string, at: Date): Promise<boolean> {
+    const result = await this.memos.update(
+      { id: memo.id, tenantId: memo.tenantId, status: 'expired', resendRequestedAt: IsNull() },
+      { resendRequestedAt: at, resendRequestedBy: requestedBy },
+    );
+    return result.affected === 1;
   }
 
   /** Accepts the memo only while it is still `sent` — the race guard against a double accept. */

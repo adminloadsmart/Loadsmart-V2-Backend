@@ -277,6 +277,59 @@ export const TEMPLATE_REGISTRY = {
   },
   // MEMO-02 — the shipper rejected the memo: the broker (Loadsmart load) or transporter whose truck
   // was on it is told (MSG91 memo_02_load_not_available, named parameters). Information only.
+  // LS_N_0104 — the contracted transporter rejected the indent; the load is open to others (MSG91
+  // ls_n_0104_indent_rejected, named parameters, no button). Replaces the old ls_n_0104.
+  LS_N_0104: {
+    audience: ['shipper_user'],
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'transporter_name'],
+    catalogParameterNames: true,
+    body:
+      '❌ *Indent rejected*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚚 Transporter: {{transporter_name}}\n\n' +
+      "It's now open to other transporters. We'll message you as bids come in.",
+  },
+  // LS_N_0070 — the memo expired unanswered (MSG91 ls_n_0070_memo_timed_out, named parameters).
+  // I still want the truck asks the truck's broker / transporter (MEMO-01) whether it is free.
+  LS_N_0070: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'vehicle_no'],
+    catalogParameterNames: true,
+    body:
+      '⌛ *Truck confirmation timed out*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n\n' +
+      "You did not confirm this truck in time. Still want it? Tap below and we'll check it is free.",
+    buttons: [{ title: 'I still want the truck', action: 'accept' }],
+  },
+  // MEMO-01 — the shipper still wants the truck on an expired memo: is it still free? (MSG91
+  // memo_01_truck_still_available, named parameters.) Yes reissues the memo; Not available
+  // releases the truck. The word memo is never shown.
+  MEMO_01: {
+    audience: [...BROKER, ...TRANSPORTER],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['shipper_name', 'origin', 'destination', 'vehicle_no', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '🚛 *Is your truck still available?*\n\n' +
+      '🏢 {{shipper_name}} still wants this truck\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '💰 Agreed rate: *₹{{rate}}*\n\n' +
+      "Confirm and we'll place it with them again.",
+    buttons: [
+      { title: 'Yes, truck available', action: 'accept' },
+      { title: 'Not available', action: 'reject' },
+    ],
+  },
   MEMO_02: {
     audience: [...BROKER, ...TRANSPORTER],
     intent: 'update',

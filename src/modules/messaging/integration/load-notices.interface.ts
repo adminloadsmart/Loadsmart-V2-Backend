@@ -1,4 +1,8 @@
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
+import type {
+  MemoResendRequestResult,
+  TruckAvailabilityResult,
+} from '../../loads/utils/load-memo.interface';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadPaymentEntity } from '../../loads/entities/load-payment.entity';
 import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
@@ -69,6 +73,8 @@ export interface LoadNoticeStore {
   findUser(userId: string): Promise<(NoticeContact & { tenantId: string | null }) | null>;
   /** Every user on the shipper account with a phone number — LS_N_0069 goes to each of them. */
   listAccountUsersWithPhone(tenantId: string): Promise<NoticeContact[]>;
+  /** The load's newest memo version, or null. */
+  latestMemoId(tenantId: string, loadId: string): Promise<string | null>;
   shipperName(tenantId: string): Promise<string | null>;
   findBid(tenantId: string, bidId: string): Promise<LoadBidEntity | null>;
   findMemo(tenantId: string, memoId: string): Promise<LoadMemoEntity | null>;
@@ -181,7 +187,10 @@ export interface ShipperLoadStore {
   /** The user's latest answer (Accept / Counter / Reject) on this load. */
   latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null>;
   /** The memo version a sent LS_N_0069 message was for (its memo_id), or null. */
-  memoIdOfMessage(messageLogId: string): Promise<string | null>;
+  /** The memo a message was sent for (`memo_id` in its variables) and its template, or null. */
+  memoOfMessage(
+    messageLogId: string,
+  ): Promise<{ memoId: string; templateKey: string | null } | null>;
 }
 
 /** LoadMemoService satisfies this. */
@@ -197,6 +206,23 @@ export interface MemoGateway {
     input: AcceptMemoInput,
   ): Promise<unknown>;
   reject(tenantId: string, actorId: string | null, loadId: string): Promise<unknown>;
+  /** LS_N_0070 I still want the truck. */
+  requestNewMemo(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    memoId: string,
+  ): Promise<MemoResendRequestResult>;
+}
+
+/** MEMO-01 answers from the truck's broker / transporter (LoadMemoService). */
+export interface TruckAvailabilityGateway {
+  answerTruckAvailability(
+    tenantId: string,
+    loadId: string,
+    memoId: string,
+    available: boolean,
+  ): Promise<TruckAvailabilityResult>;
 }
 
 /** LoadBidService satisfies this — the shipper's own bid actions, as in the app. */
