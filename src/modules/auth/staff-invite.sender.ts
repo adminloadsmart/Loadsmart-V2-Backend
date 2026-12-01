@@ -1,4 +1,4 @@
-import { env } from '../../config/env';
+import { TemplatesRepository } from '../notifications/templates/templates.repository';
 import { Msg91Client } from '../../adapters/msg91.client';
 import { appUrl } from '../notifications/utils/app-url';
 import { FRONTEND_PATHS } from '../notifications/notifications.constants';
@@ -27,20 +27,27 @@ const LOADSMART_ORG_NAME = 'Loadsmart';
  * template isn't configured and a failure is logged, never thrown — the hire must stand either way.
  */
 export class StaffInviteSender {
-  constructor(private readonly msg91Client: Msg91Client) {}
+  constructor(
+    private readonly msg91Client: Msg91Client,
+    private readonly templateIds: TemplatesRepository,
+  ) {}
 
   async send(invite: StaffInvite): Promise<void> {
     const sends: Promise<void>[] = [];
-    if (env.msg91SmsTemplateTeamInvite) {
+    const [smsTemplateId, emailTemplateId] = await Promise.all([
+      this.templateIds.getTemplateId('MSG91_SMS_TEMPLATE_TEAM_INVITE'),
+      this.templateIds.getTemplateId('MSG91_EMAIL_TEMPLATE_TEAM_INVITE'),
+    ]);
+    if (smsTemplateId) {
       sends.push(
         this.msg91Client.sendTransactional(
           invite.phoneNumber,
           { var1: LOADSMART_ORG_NAME },
-          env.msg91SmsTemplateTeamInvite,
+          smsTemplateId,
         ),
       );
     }
-    if (invite.email && env.msg91EmailTemplateTeamInvite) {
+    if (invite.email && emailTemplateId) {
       sends.push(
         this.msg91Client.sendEmail(
           { email: invite.email, name: invite.fullName },
@@ -51,7 +58,7 @@ export class StaffInviteSender {
             capability_summary: invite.capabilitySummary,
             cta_url: appUrl(FRONTEND_PATHS.login),
           },
-          env.msg91EmailTemplateTeamInvite,
+          emailTemplateId,
         ),
       );
     }

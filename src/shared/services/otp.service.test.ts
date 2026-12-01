@@ -19,6 +19,15 @@ vi.mock('../../db/redis', () => ({
 }));
 
 import { env } from '../../config/env';
+import { TemplatesRepository } from '../../modules/notifications/templates/templates.repository';
+
+let templateIdValues: Record<string, string> = {};
+const templateIds = {
+  getTemplateId: async (key: string) => templateIdValues[key],
+} as unknown as TemplatesRepository;
+function setTemplateIdsForTest(entries: Record<string, string>): void {
+  templateIdValues = entries;
+}
 import { Msg91Client } from '../../adapters/msg91.client';
 import { OtpService } from './otp.service';
 import { OtpChannel } from '../../modules/auth/auth.constants';
@@ -26,14 +35,12 @@ import { OtpChannel } from '../../modules/auth/auth.constants';
 const PHONE = '6284333505';
 const original = {
   msg91AuthKey: env.msg91AuthKey,
-  msg91SmsTemplateOtp: env.msg91SmsTemplateOtp,
-  msg91WhatsappTemplateOtp: env.msg91WhatsappTemplateOtp,
 };
 
 function build() {
   const client = new Msg91Client();
   const sendTransactional = vi.spyOn(client, 'sendTransactional').mockResolvedValue(undefined);
-  return { service: new OtpService(client), sendTransactional };
+  return { service: new OtpService(client, templateIds), sendTransactional };
 }
 
 const request = (service: OtpService) =>
@@ -52,11 +59,8 @@ const verify = (service: OtpService, otp: string) =>
 describe('OtpService (MSG91 Flow SMS)', () => {
   beforeEach(() => {
     store.clear();
-    Object.assign(env, {
-      msg91AuthKey: 'auth-key',
-      msg91SmsTemplateOtp: 'tpl-otp',
-      msg91WhatsappTemplateOtp: undefined,
-    });
+    Object.assign(env, { msg91AuthKey: 'auth-key' });
+    setTemplateIdsForTest({ MSG91_SMS_TEMPLATE_OTP: 'tpl-otp' });
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
   });
 
@@ -103,7 +107,7 @@ describe('OtpService (MSG91 Flow SMS)', () => {
   });
 
   it('fails loudly when MSG91_SMS_TEMPLATE_OTP is not set', async () => {
-    env.msg91SmsTemplateOtp = undefined;
+    setTemplateIdsForTest({});
     const { service, sendTransactional } = build();
 
     await expect(request(service)).rejects.toThrow(`Failed to send OTP to ${PHONE}`);
@@ -114,10 +118,10 @@ describe('OtpService (MSG91 Flow SMS)', () => {
 describe('OtpService — channel the driver picked', () => {
   beforeEach(() => {
     store.clear();
-    Object.assign(env, {
-      msg91AuthKey: 'auth-key',
-      msg91SmsTemplateOtp: 'tpl-otp',
-      msg91WhatsappTemplateOtp: 'ls_n_0008',
+    Object.assign(env, { msg91AuthKey: 'auth-key' });
+    setTemplateIdsForTest({
+      MSG91_SMS_TEMPLATE_OTP: 'tpl-otp',
+      MSG91_WHATSAPP_TEMPLATE_OTP: 'ls_n_0008',
     });
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
   });
@@ -133,7 +137,11 @@ describe('OtpService — channel the driver picked', () => {
     const sendWhatsappAuthCode = vi
       .spyOn(client, 'sendWhatsappAuthCode')
       .mockResolvedValue(undefined);
-    return { service: new OtpService(client), sendTransactional, sendWhatsappAuthCode };
+    return {
+      service: new OtpService(client, templateIds),
+      sendTransactional,
+      sendWhatsappAuthCode,
+    };
   }
 
   const requestOn = (service: OtpService, channel?: OtpChannel) =>
@@ -177,7 +185,7 @@ describe('OtpService — channel the driver picked', () => {
   });
 
   it('fails loudly when MSG91_WHATSAPP_TEMPLATE_OTP is not set', async () => {
-    env.msg91WhatsappTemplateOtp = undefined;
+    setTemplateIdsForTest({ MSG91_SMS_TEMPLATE_OTP: 'tpl-otp' });
     const { service, sendWhatsappAuthCode } = buildWithWhatsapp();
 
     await expect(requestOn(service, 'whatsapp')).rejects.toThrow(`Failed to send OTP to ${PHONE}`);

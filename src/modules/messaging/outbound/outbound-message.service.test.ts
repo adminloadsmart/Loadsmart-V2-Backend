@@ -93,7 +93,7 @@ function service(
   return new OutboundMessageService(store, queue, consent, {
     provider,
     providerName: 'msg91',
-    templateNames,
+    templateNames: async () => templateNames,
     templateLanguage: 'en',
     now: () => NOW,
   });
@@ -401,7 +401,10 @@ describe('OutboundMessageService — channel rules', () => {
     const outbound = new OutboundMessageService(store, queue, optedIn, {
       provider: fakeProvider({ ok: true, providerMessageId: 'wamid.OUT', providerRequestId: null }),
       providerName: 'msg91',
-      templateNames: { LS_N_0069: 'ls_memo_v1', LS_N_0105_RATE_OFFER: 'ls_new_load_rate_v1' },
+      templateNames: async () => ({
+        LS_N_0069: 'ls_memo_v1',
+        LS_N_0105_RATE_OFFER: 'ls_new_load_rate_v1',
+      }),
       templateLanguage: 'en',
       now: () => NOW,
       loadFacts: { forLoad: async () => ({ hasMemoStep: true, memoSent: false }) },
@@ -435,7 +438,7 @@ describe('OutboundMessageService — channel rules', () => {
     const outbound = new OutboundMessageService(store, queue, optedIn, {
       provider: fakeProvider({ ok: true, providerMessageId: 'wamid.OUT', providerRequestId: null }),
       providerName: 'msg91',
-      templateNames: { LS_N_0067: 'ls_n_0067', LS_N_0103: 'ls_n_0103' },
+      templateNames: async () => ({ LS_N_0067: 'ls_n_0067', LS_N_0103: 'ls_n_0103' }),
       templateLanguage: 'en',
       now: () => NOW,
       loadFacts: { forLoad: async () => ({ hasMemoStep: true, memoSent: false }) },

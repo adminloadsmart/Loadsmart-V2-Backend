@@ -14,16 +14,17 @@ export interface NotificationRecipient {
   fullName: string | null;
 }
 
-/** Template ids/names are env-sourced and may be unset until provisioned on the MSG91 dashboard —
- *  the channel then fails that delivery with a clear "not configured" error. */
+/** `templateKey` names the row in notifications.notification_templates holding the MSG91 template id/name
+ *  (see templates/template-ids.ts). A key with no row isn't provisioned yet — the channel then
+ *  fails that delivery with a clear "not configured" error. */
 export interface NotificationTemplates {
   /** `variables`: metadata keys in the Meta-approved template's {{1}}, {{2}}... order. */
-  whatsapp?: { templateName: string | undefined; variables: string[] };
+  whatsapp?: { templateKey: string; variables: string[] };
   /** `variables`: MSG91 Flow template variable name → metadata key. */
-  sms?: { templateId: string | undefined; variables: Record<string, string> };
+  sms?: { templateKey: string; variables: Record<string, string> };
   /** `variables`: MSG91 email template variable name → metadata key. The subject lives in the
    *  MSG91 template itself. */
-  email?: { templateId: string | undefined; variables: Record<string, string> };
+  email?: { templateKey: string; variables: Record<string, string> };
 }
 
 /**
@@ -136,7 +137,7 @@ export interface NotificationTypeDefinition<TContext> {
    *  it's waiting don't restart the clock (unlike debounceMs) — e.g. LS_N_0012's "retry over 24
    *  hours before notifying". A relevance check then decides at send time if it's still needed. */
   delayMs?: number;
-  /** Per-type MSG91 templates, overriding the channel's env-level default template. Each channel
+  /** Per-type MSG91 templates, overriding the channel's default template. Each channel
    *  maps its template's variables from the notification's `metadata` by key; a type with no
    *  entry here keeps each channel's original behavior (see channels/*.channel.ts). */
   templates?: NotificationTemplates;

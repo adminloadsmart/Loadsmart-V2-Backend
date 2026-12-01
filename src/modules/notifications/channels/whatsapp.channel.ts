@@ -1,6 +1,7 @@
 import { Msg91Client } from '../../../adapters/msg91.client';
 import { NotificationEntity } from '../notifications.entity';
 import { NotificationChannel } from './notification-channel.interface';
+import { TemplatesRepository } from '../templates/templates.repository';
 import { getNotificationTemplates } from '../catalog/notification-catalog';
 
 /**
@@ -13,7 +14,10 @@ import { getNotificationTemplates } from '../catalog/notification-catalog';
  * template in the MSG91 dashboard must match this producer's metadata key order.
  */
 export class WhatsappChannel implements NotificationChannel {
-  constructor(private readonly msg91Client: Msg91Client) {}
+  constructor(
+    private readonly msg91Client: Msg91Client,
+    private readonly templateIds: TemplatesRepository,
+  ) {}
 
   async send(notification: NotificationEntity, destination: string): Promise<void> {
     const metadata = (notification.metadata ?? {}) as Record<string, string>;
@@ -21,18 +25,23 @@ export class WhatsappChannel implements NotificationChannel {
     // metadata keys fill {{1}}, {{2}}... — so metadata can carry extra keys (e.g. a CTA) too.
     const template = getNotificationTemplates(notification.type)?.whatsapp;
     if (template) {
-      if (!template.templateName) {
+      const name = await this.templateIds.getTemplateId(template.templateKey);
+      if (!name) {
         throw new Error(
-          `No WhatsApp template configured for notification type "${notification.type}" — set its MSG91_WHATSAPP_TEMPLATE_* env var`,
+          `No WhatsApp template configured for notification type "${notification.type}" — add ${template.templateKey} (key) to notifications.notification_templates`,
         );
       }
       await this.msg91Client.sendWhatsapp(
         destination,
         template.variables.map((key) => String(metadata[key] ?? '')),
-        template.templateName,
+        name,
       );
       return;
     }
-    await this.msg91Client.sendWhatsapp(destination, Object.values(metadata));
+    await this.msg91Client.sendWhatsapp(
+      destination,
+      Object.values(metadata),
+      await this.templateIds.getTemplateId('MSG91_WHATSAPP_TEMPLATE_NAME'),
+    );
   }
 }
