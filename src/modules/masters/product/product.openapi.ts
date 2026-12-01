@@ -83,6 +83,18 @@ export function registerProductOpenApi(registry: OpenAPIRegistry): void {
   });
   registry.registerPath({
     method: 'get',
+    path: `${BASE}/products/packagings`,
+    tags: [TAGS.MASTERS],
+    operationId: 'masters.listProductPackagings',
+    ...authenticated(
+      'Packaging options for the Add a Product / Post a Load pickers: the suggested ones ' +
+        "(suggested: true, fixed order), then every other packaging on this tenant's products " +
+        'and posted loads, A–Z. Any text up to 30 characters is accepted on save.',
+    ),
+    responses: { 200: { description: '{ items: [{ value, label, suggested }] }' } },
+  });
+  registry.registerPath({
+    method: 'get',
     path: `${BASE}/products/{productId}`,
     tags: [TAGS.MASTERS],
     operationId: 'masters.getProduct',

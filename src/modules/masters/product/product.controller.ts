@@ -22,6 +22,8 @@ export class ProductController {
         req.validatedQuery as Omit<ListProductsInput, 'page' | 'limit'>,
       ),
     );
+  listPackagings = async (req: Request, res: Response) =>
+    respond(res, await this.productService.packagings(requireTenantId(req)));
   getProduct = async (req: Request, res: Response) =>
     respond(res, await this.productService.get(requireTenantId(req), String(req.params.productId)));
   createProduct = async (req: Request, res: Response) =>

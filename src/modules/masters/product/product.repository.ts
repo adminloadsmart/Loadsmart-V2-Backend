@@ -5,6 +5,7 @@ import { ProductSubItemEntity } from './entities/product-sub-item.entity';
 import { ListProductsInput } from './product.interface';
 import { UserEntity } from '../../auth/entities/user.entity';
 import { LoadCargoItemEntity } from '../../loads/entities/load-cargo-item.entity';
+import { LoadPostingEntity } from '../../loads/load-posting/entities/load-posting.entity';
 
 /** A product plus its creator's name ("entered by Ritu · unverified"). */
 export type ProductWithCreator = ProductEntity & {
@@ -18,6 +19,28 @@ export class ProductRepository {
     this.products = dataSource.getRepository(ProductEntity);
     this.subItems = dataSource.getRepository(ProductSubItemEntity);
   }
+  /** Every packaging this tenant has used — on its live products and on its posted loads. */
+  async packagingsInUse(tenantId: string): Promise<string[]> {
+    const [products, postings] = await Promise.all([
+      this.products
+        .createQueryBuilder('product')
+        .select('product.packaging')
+        .distinct(true)
+        .where({ tenantId, deletedAt: IsNull(), packaging: Not(IsNull()) })
+        .getMany(),
+      this.dataSource
+        .getRepository(LoadPostingEntity)
+        .createQueryBuilder('posting')
+        .select('posting.packaging')
+        .distinct(true)
+        .where({ tenantId })
+        .getMany(),
+    ]);
+    return [...products, ...postings]
+      .map((row) => row.packaging)
+      .filter((packaging): packaging is string => Boolean(packaging));
+  }
+
   /** Bulk-upload duplicate check: same name (case-insensitive) and HSN (blank = none). */
   findByNameAndHsn(tenantId: string, productDetails: string, hsnCode?: string | null) {
     return this.products

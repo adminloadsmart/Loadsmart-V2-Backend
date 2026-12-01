@@ -1,3 +1,4 @@
+import { packagingOptions } from './product-packaging';
 import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
 import {
   hasPermission,
@@ -208,6 +209,15 @@ export class ProductService {
       rethrow(error, 'Failed to export products');
     }
   }
+  /** U56 · the packaging pickers' options: the suggested ones, then the shipper's own in use. */
+  async packagings(tenantId: string) {
+    try {
+      return { items: packagingOptions(await this.repository.packagingsInUse(tenantId)) };
+    } catch (error) {
+      rethrow(error, 'Failed to list packagings');
+    }
+  }
+
   async get(tenantId: string, id: string) {
     try {
       // Archived products stay readable — past loads link here.
