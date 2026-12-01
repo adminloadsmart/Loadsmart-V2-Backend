@@ -122,7 +122,7 @@ export class Msg91Client {
    * Generic transactional/notification SMS via MSG91's Flow API — used by the notifications
    * module's SmsChannel and OtpService (login/signup OTP, with MSG91_SMS_TEMPLATE_OTP). Requires
    * a DLT-approved Flow template
-   * (MSG91_NOTIFICATION_TEMPLATE_ID in notifications.template_ids) to be provisioned on the MSG91 dashboard first; the exact
+   * (MSG91_NOTIFICATION_TEMPLATE_ID in notifications.notification_templates) to be provisioned on the MSG91 dashboard first; the exact
    * variable names it expects are template-defined, so `variables`' keys here (currently `title`/
    * `body`) are provisional until a real template exists to verify against.
    */
@@ -157,7 +157,7 @@ export class Msg91Client {
    * WhatsApp Business template message via MSG91's WhatsApp API — used by the notifications
    * module's WhatsappChannel. Unlike sendTransactional above, the message copy itself is never
    * composed here: WhatsApp Business requires every template pre-approved by Meta, so the actual
-   * text lives on the MSG91/WhatsApp Business dashboard (MSG91_WHATSAPP_TEMPLATE_NAME in notifications.template_ids); this
+   * text lives on the MSG91/WhatsApp Business dashboard (MSG91_WHATSAPP_TEMPLATE_NAME in notifications.notification_templates); this
    * method only forwards the caller's variables, in template placeholder order ({{var_1}},
    * {{var_2}}, ...), as that template's body components.
    *

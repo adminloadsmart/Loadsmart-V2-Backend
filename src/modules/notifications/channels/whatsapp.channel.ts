@@ -1,7 +1,7 @@
 import { Msg91Client } from '../../../adapters/msg91.client';
 import { NotificationEntity } from '../notifications.entity';
 import { NotificationChannel } from './notification-channel.interface';
-import { TemplateIdsRepository } from '../templates/template-ids.repository';
+import { TemplatesRepository } from '../templates/templates.repository';
 import { getNotificationTemplates } from '../catalog/notification-catalog';
 
 /**
@@ -16,7 +16,7 @@ import { getNotificationTemplates } from '../catalog/notification-catalog';
 export class WhatsappChannel implements NotificationChannel {
   constructor(
     private readonly msg91Client: Msg91Client,
-    private readonly templateIds: TemplateIdsRepository,
+    private readonly templateIds: TemplatesRepository,
   ) {}
 
   async send(notification: NotificationEntity, destination: string): Promise<void> {
@@ -25,10 +25,10 @@ export class WhatsappChannel implements NotificationChannel {
     // metadata keys fill {{1}}, {{2}}... — so metadata can carry extra keys (e.g. a CTA) too.
     const template = getNotificationTemplates(notification.type)?.whatsapp;
     if (template) {
-      const name = await this.templateIds.get(template.templateKey);
+      const name = await this.templateIds.getTemplateId(template.templateKey);
       if (!name) {
         throw new Error(
-          `No WhatsApp template configured for notification type "${notification.type}" — add ${template.templateKey} to notifications.template_ids`,
+          `No WhatsApp template configured for notification type "${notification.type}" — add ${template.templateKey} (key) to notifications.notification_templates`,
         );
       }
       await this.msg91Client.sendWhatsapp(
@@ -41,7 +41,7 @@ export class WhatsappChannel implements NotificationChannel {
     await this.msg91Client.sendWhatsapp(
       destination,
       Object.values(metadata),
-      await this.templateIds.get('MSG91_WHATSAPP_TEMPLATE_NAME'),
+      await this.templateIds.getTemplateId('MSG91_WHATSAPP_TEMPLATE_NAME'),
     );
   }
 }

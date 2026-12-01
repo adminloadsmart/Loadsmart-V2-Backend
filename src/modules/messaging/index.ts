@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { Worker } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { env } from '../../config/env';
-import { TemplateIdsRepository } from '../notifications/templates/template-ids.repository';
+import { TemplatesRepository } from '../notifications/templates/templates.repository';
 import { redisManager } from '../../db/redis';
 import { createJobQueue } from '../../jobs/queue-registry';
 import {
@@ -173,7 +173,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
   pipeline.addStatusListener(new RequirementRecipientStatusListener(dataSource));
   const messageLogRepository = new MessageLogRepository(dataSource);
   const inboundRepository = new WhatsappInboundRepository(dataSource);
-  const templateIds = new TemplateIdsRepository(dataSource);
+  const templateIds = new TemplatesRepository(dataSource);
   const outbound = new OutboundMessageService(
     new RepositoryOutboundMessageStore(messageLogRepository, inboundRepository),
     createJobQueue(MESSAGING_QUEUES.outbound),

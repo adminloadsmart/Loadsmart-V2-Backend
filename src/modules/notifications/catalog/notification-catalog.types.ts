@@ -14,7 +14,7 @@ export interface NotificationRecipient {
   fullName: string | null;
 }
 
-/** `templateKey` names the row in notifications.template_ids holding the MSG91 template id/name
+/** `templateKey` names the row in notifications.notification_templates holding the MSG91 template id/name
  *  (see templates/template-ids.ts). A key with no row isn't provisioned yet — the channel then
  *  fails that delivery with a clear "not configured" error. */
 export interface NotificationTemplates {

@@ -85,24 +85,35 @@ const SEED: [string, string][] = [
 ];
 
 /**
- * Notification template ids/names move from .env to notifications.template_ids (read through
- * modules/notifications/templates/template-ids.ts). Any template var still in THIS environment's
- * .env is copied first (so an environment-specific id wins), then SEED fills the rest. Existing
- * rows are never overwritten. Remove the vars from .env once this has run.
+ * Notification template ids/names move from .env into the existing (until now unused)
+ * notifications.notification_templates table: a new unique `key` column holds the old env var
+ * name (e.g. MSG91_SMS_TEMPLATE_OTP) and `template_id` the MSG91 id/name; `body` becomes optional.
+ * Read through modules/notifications/templates/templates.repository.ts.
+ *
+ * Rows from the interim notifications.template_ids table (local DBs only) are carried over and
+ * that table dropped. Then any template var still in THIS environment's .env is copied (so an
+ * environment-specific id wins), and SEED fills the rest. Existing keys are never overwritten.
  */
 export class NotificationTemplateIds1795680000000 implements MigrationInterface {
   name = 'NotificationTemplateIds1795680000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`CREATE SCHEMA IF NOT EXISTS "notifications"`);
     await queryRunner.query(
-      `CREATE TABLE IF NOT EXISTS "notifications"."template_ids" (
-        "key" varchar(120) PRIMARY KEY,
-        "value" varchar(255) NOT NULL,
-        "description" text,
-        "updated_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
-      )`,
+      `ALTER TABLE "notifications"."notification_templates" ADD COLUMN IF NOT EXISTS "key" varchar(120)`,
     );
+    await queryRunner.query(
+      `ALTER TABLE "notifications"."notification_templates" ALTER COLUMN "body" DROP NOT NULL`,
+    );
+    await queryRunner.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "UQ_notification_templates_key" ON "notifications"."notification_templates" ("key")`,
+    );
+
+    const [{ exists }]: { exists: boolean }[] = await queryRunner.query(
+      `SELECT to_regclass('notifications.template_ids') IS NOT NULL AS "exists"`,
+    );
+    const interim: { key: string; value: string }[] = exists
+      ? await queryRunner.query(`SELECT "key", "value" FROM "notifications"."template_ids"`)
+      : [];
 
     const fromEnv = Object.entries(process.env)
       .filter(
@@ -111,16 +122,31 @@ export class NotificationTemplateIds1795680000000 implements MigrationInterface 
           Boolean(value?.trim()),
       )
       .map(([key, value]): [string, string] => [key, value!.trim()]);
-    for (const [key, value] of [...fromEnv, ...SEED]) {
+    const rows: [string, string][] = [
+      ...interim.map((row): [string, string] => [row.key, row.value]),
+      ...fromEnv,
+      ...SEED,
+    ];
+    for (const [key, value] of rows) {
       await queryRunner.query(
-        `INSERT INTO "notifications"."template_ids" ("key", "value") VALUES ($1, $2)
+        `INSERT INTO "notifications"."notification_templates" ("key", "template_id") VALUES ($1, $2)
          ON CONFLICT ("key") DO NOTHING`,
         [key, value],
       );
     }
+    await queryRunner.query(`DROP TABLE IF EXISTS "notifications"."template_ids"`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP TABLE IF EXISTS "notifications"."template_ids"`);
+    await queryRunner.query(
+      `DELETE FROM "notifications"."notification_templates" WHERE "key" IS NOT NULL`,
+    );
+    await queryRunner.query(`DROP INDEX IF EXISTS "notifications"."UQ_notification_templates_key"`);
+    await queryRunner.query(
+      `ALTER TABLE "notifications"."notification_templates" DROP COLUMN IF EXISTS "key"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "notifications"."notification_templates" ALTER COLUMN "body" SET NOT NULL`,
+    );
   }
 }

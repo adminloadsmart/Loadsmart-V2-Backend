@@ -124,7 +124,7 @@ export interface ContactConsent {
 export interface OutboundConfig {
   provider: WhatsappProvider | null;
   providerName: WhatsappProviderName;
-  /** Approved load-flow template names by registry key (notifications.template_ids), read per send. */
+  /** Approved load-flow template names by registry key (notifications.notification_templates), read per send. */
   templateNames: () => Promise<Record<string, string>>;
   templateLanguage: string;
   /** Load facts for the channel rules (no WhatsApp to a shipper before the load memo). */

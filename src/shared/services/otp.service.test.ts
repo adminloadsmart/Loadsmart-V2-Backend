@@ -19,12 +19,12 @@ vi.mock('../../db/redis', () => ({
 }));
 
 import { env } from '../../config/env';
-import { TemplateIdsRepository } from '../../modules/notifications/templates/template-ids.repository';
+import { TemplatesRepository } from '../../modules/notifications/templates/templates.repository';
 
 let templateIdValues: Record<string, string> = {};
 const templateIds = {
-  get: async (key: string) => templateIdValues[key],
-} as unknown as TemplateIdsRepository;
+  getTemplateId: async (key: string) => templateIdValues[key],
+} as unknown as TemplatesRepository;
 function setTemplateIdsForTest(entries: Record<string, string>): void {
   templateIdValues = entries;
 }

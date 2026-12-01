@@ -1,7 +1,7 @@
 import { Msg91Client } from '../../../adapters/msg91.client';
 import { NotificationEntity } from '../notifications.entity';
 import { NotificationChannel } from './notification-channel.interface';
-import { TemplateIdsRepository } from '../templates/template-ids.repository';
+import { TemplatesRepository } from '../templates/templates.repository';
 import { getNotificationTemplates, mapTemplateVariables } from '../catalog/notification-catalog';
 
 /** A type with its own `templates.sms` (see the notification catalog) sends through that DLT
@@ -10,16 +10,16 @@ import { getNotificationTemplates, mapTemplateVariables } from '../catalog/notif
 export class SmsChannel implements NotificationChannel {
   constructor(
     private readonly msg91Client: Msg91Client,
-    private readonly templateIds: TemplateIdsRepository,
+    private readonly templateIds: TemplatesRepository,
   ) {}
 
   async send(notification: NotificationEntity, destination: string): Promise<void> {
     const template = getNotificationTemplates(notification.type)?.sms;
     if (template) {
-      const id = await this.templateIds.get(template.templateKey);
+      const id = await this.templateIds.getTemplateId(template.templateKey);
       if (!id) {
         throw new Error(
-          `No SMS template configured for notification type "${notification.type}" — add ${template.templateKey} to notifications.template_ids`,
+          `No SMS template configured for notification type "${notification.type}" — add ${template.templateKey} (key) to notifications.notification_templates`,
         );
       }
       await this.msg91Client.sendTransactional(
@@ -32,7 +32,7 @@ export class SmsChannel implements NotificationChannel {
     await this.msg91Client.sendTransactional(
       destination,
       { title: notification.title, body: notification.body },
-      await this.templateIds.get('MSG91_NOTIFICATION_TEMPLATE_ID'),
+      await this.templateIds.getTemplateId('MSG91_NOTIFICATION_TEMPLATE_ID'),
     );
   }
 }

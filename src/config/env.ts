@@ -178,7 +178,7 @@ export const env = {
   // 88888…). Off unless set: every number gets everything. The login/signup OTP is sent either way.
   msg91SkipTestNumbers: process.env.MSG91_SKIP_TEST_NUMBERS === 'true',
   // Template ids/names (MSG91 SMS Flow, email, WhatsApp) are NOT env vars: they live in
-  // notifications.template_ids, keyed by their old env var names — see
+  // notifications.notification_templates, keyed by their old env var names — see
   // modules/notifications/templates/template-ids.ts.
   // MSG91's WhatsApp Business API (WhatsappChannel) — a Meta-approved template, provisioned on
   // the MSG91/WhatsApp Business dashboard, not composed in code (see Msg91Client.sendWhatsapp).

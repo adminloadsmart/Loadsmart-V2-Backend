@@ -1,7 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { RateLimitError, AuthenticationError, rethrow } from '../errors';
 import { env } from '../../config/env';
-import { TemplateIdsRepository } from '../../modules/notifications/templates/template-ids.repository';
+import { TemplatesRepository } from '../../modules/notifications/templates/templates.repository';
 import { normalizePhoneNumber } from '../utils/phone-number';
 import { redisManager } from '../../db/redis';
 import { Msg91Client } from '../../adapters/msg91.client';
@@ -30,7 +30,7 @@ const OTP_CODE_TTL_SECONDS = 10 * 60;
 export class OtpService {
   constructor(
     private readonly msg91Client: Msg91Client,
-    private readonly templateIds: TemplateIdsRepository,
+    private readonly templateIds: TemplatesRepository,
   ) {}
 
   async requestOtpCode(input: RequestOtpCodeInput): Promise<void> {
@@ -141,7 +141,7 @@ export class OtpService {
   }
 
   private async sendSmsCode(phoneNumber: string, otp: string): Promise<void> {
-    const smsTemplateId = await this.templateIds.get('MSG91_SMS_TEMPLATE_OTP');
+    const smsTemplateId = await this.templateIds.getTemplateId('MSG91_SMS_TEMPLATE_OTP');
     if (!smsTemplateId) {
       throw new Error('MSG91_SMS_TEMPLATE_OTP not configured — cannot send OTP SMS');
     }
@@ -151,7 +151,7 @@ export class OtpService {
   /** The code over WhatsApp only (the driver chose it) — awaited, so a failure fails the request:
    *  unlike sendWhatsappCopy there's no SMS behind it. */
   private async sendWhatsappCode(phoneNumber: string, otp: string): Promise<void> {
-    const whatsappTemplate = await this.templateIds.get('MSG91_WHATSAPP_TEMPLATE_OTP');
+    const whatsappTemplate = await this.templateIds.getTemplateId('MSG91_WHATSAPP_TEMPLATE_OTP');
     if (!whatsappTemplate) {
       throw new Error('MSG91_WHATSAPP_TEMPLATE_OTP not configured — cannot send OTP on WhatsApp');
     }
@@ -162,7 +162,7 @@ export class OtpService {
    *  by the request, and a failure never affects login (SMS is the primary channel). */
   private sendWhatsappCopy(phoneNumber: string, otp: string): void {
     this.templateIds
-      .get('MSG91_WHATSAPP_TEMPLATE_OTP')
+      .getTemplateId('MSG91_WHATSAPP_TEMPLATE_OTP')
       .then((whatsappTemplate) =>
         whatsappTemplate
           ? this.msg91Client.sendWhatsappAuthCode(phoneNumber, otp, whatsappTemplate)

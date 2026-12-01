@@ -1,4 +1,4 @@
-import { TemplateIdsRepository } from '../notifications/templates/template-ids.repository';
+import { TemplatesRepository } from '../notifications/templates/templates.repository';
 import { Msg91Client } from '../../adapters/msg91.client';
 import { appUrl } from '../notifications/utils/app-url';
 import { FRONTEND_PATHS } from '../notifications/notifications.constants';
@@ -29,14 +29,14 @@ const LOADSMART_ORG_NAME = 'Loadsmart';
 export class StaffInviteSender {
   constructor(
     private readonly msg91Client: Msg91Client,
-    private readonly templateIds: TemplateIdsRepository,
+    private readonly templateIds: TemplatesRepository,
   ) {}
 
   async send(invite: StaffInvite): Promise<void> {
     const sends: Promise<void>[] = [];
     const [smsTemplateId, emailTemplateId] = await Promise.all([
-      this.templateIds.get('MSG91_SMS_TEMPLATE_TEAM_INVITE'),
-      this.templateIds.get('MSG91_EMAIL_TEMPLATE_TEAM_INVITE'),
+      this.templateIds.getTemplateId('MSG91_SMS_TEMPLATE_TEAM_INVITE'),
+      this.templateIds.getTemplateId('MSG91_EMAIL_TEMPLATE_TEAM_INVITE'),
     ]);
     if (smsTemplateId) {
       sends.push(
