@@ -141,7 +141,9 @@ export function registerProductOpenApi(registry: OpenAPIRegistry): void {
     path: `${BASE}/products/{productId}/status`,
     tags: [TAGS.MASTERS],
     operationId: 'masters.setProductStatus',
-    ...write('Set a product active or inactive.'),
+    ...write(
+      'Set a product active or inactive. Making it inactive while a running load carries it → 409 with `activeLoads`.',
+    ),
     request: {
       params: productValidators.status.shape.params,
       body: json(productValidators.status.shape.body),

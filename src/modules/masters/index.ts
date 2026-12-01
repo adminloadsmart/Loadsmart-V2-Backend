@@ -132,6 +132,7 @@ export function createMastersModule(
     new ContractRepository(dataSource),
     transporterService,
     deps.auditService,
+    masterUsageRepository,
   );
   const contractController = new ContractController(
     contractService,

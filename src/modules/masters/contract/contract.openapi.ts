@@ -144,12 +144,14 @@ export function registerContractOpenApi(registry: OpenAPIRegistry): void {
     operationId: 'masters.deleteContract',
     ...permissionGated(
       [MASTERS_WRITE],
-      'Delete (soft) a contract — removes its rate and priority from active indenting.',
+      'Delete (soft) a contract — removes its rate and priority from active indenting. ' +
+        '409 with `activeLoads` while a load priced from it is still running.',
     ),
     request: { params: contractValidators.delete.shape.params },
     responses: {
       200: { description: 'Deleted', ...json(SuccessResponseSchema) },
       404: { description: 'Not found', ...errorContent },
+      409: { description: 'In use by a running load', ...errorContent },
     },
   });
 }
