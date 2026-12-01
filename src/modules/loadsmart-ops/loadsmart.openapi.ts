@@ -927,7 +927,7 @@ const ROWS: Row[] = [
     permissions: [LS_MONEY_APPROVE],
     schema: v.chargeApprovals,
     description:
-      "Charges Tracking raised (POST /loads/{loadId}/ls-charges), for Super Admin to approve or reject before the shipper sees them. Default `status`: pending_admin (waiting), oldest first; pass other statuses (raised, queried, approved, rejected) for history, and `loadId` for one load. Each item: type and label, amount, note, status, how long it has waited, who raised it, the proof file (`proof.url`, a download link), the load (id, code, status), the shipper and, once decided, Super Admin's decision. Paged (`page`, `limit` up to 200). Decide on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision: approved sends it to the shipper; rejected needs a reason.",
+      "Charges raised by Tracking (POST /loads/{loadId}/ls-charges), for Super Admin to approve or reject before the shipper sees them. Default `status`: pending_admin (waiting), oldest first; pass other statuses (raised, queried, approved, rejected) for history, and `loadId` for one load. Each item: type and label, amount, note, status, how long it has waited, who raised it, the proof file (`proof.url`, a download link), the load (id, code, status), the shipper and, once decided, Super Admin's decision. Paged (`page`, `limit` up to 200). Decide on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision: approved sends it to the shipper; rejected needs a reason.",
   },
   {
     method: 'get',
