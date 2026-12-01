@@ -38,6 +38,8 @@ export function createProductRoutes(
     validate(productValidators.export),
     asyncHandler(controller.exportProducts),
   );
+  // Before /products/:productId, which would otherwise match it.
+  router.get('/products/packagings', asyncHandler(controller.listPackagings));
   router.get(
     '/products/:productId',
     validate(productValidators.get),

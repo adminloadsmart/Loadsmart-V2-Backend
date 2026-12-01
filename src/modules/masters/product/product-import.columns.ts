@@ -60,10 +60,16 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
   column('hsnCode', 'HSN Code', 'text', '4 to 8 digits', '73089090', {
     aliases: ['hsn', 'hsnnumber'],
   }),
-  column('packaging', 'Packaging', 'enum', 'How the goods are packed', 'Bundles', {
-    options: enumOptions(PRODUCT_PACKAGINGS),
-    aliases: ['package', 'packagetype'],
-  }),
+  column(
+    'packaging',
+    'Packaging',
+    'text',
+    `How the goods are packed, up to 30 characters, e.g. ${PRODUCT_PACKAGINGS.join(', ')}`,
+    'Bundles',
+    {
+      aliases: ['package', 'packagetype'],
+    },
+  ),
   column('classification', 'Classification', 'enum', 'Default Non hazardous', 'Non hazardous', {
     options: enumOptions(PRODUCT_CLASSIFICATIONS),
     aliases: ['hazardclass', 'hazardous'],
