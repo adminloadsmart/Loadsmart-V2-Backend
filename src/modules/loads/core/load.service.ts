@@ -808,16 +808,7 @@ export class LoadService {
         auditAction: 'LOAD_LOADING_CONFIRMED',
         fields: { loadingConfirmedBy: actorId },
       });
-      // LS_N_0024 — vehicle loaded (documents and e-way bill folded into one card).
-      const { expiresAt: ewayBillExpiresAt } = this.getEwayBillExpiry(loaded);
-      await this.onLoadEvent?.({
-        kind: 'loading_confirmed',
-        tenantId,
-        loadId: load.id,
-        at: loaded.loadingConfirmedAt ?? new Date(),
-        confirmedBy: driverOwnerId ? { driverId: actorId } : { userId: actorId },
-        ewayBillExpiresAt: ewayBillExpiresAt ? new Date(ewayBillExpiresAt) : null,
-      });
+      // LS_N_0077 "Truck loaded" goes from the stage move (load-alerts.ts, stage_changed → loaded).
       return loaded;
     } catch (error) {
       if (error instanceof ConflictError) return this.assertExists(tenantId, load.id);
@@ -847,15 +838,6 @@ export class LoadService {
           load,
           auditAction: 'LOAD_LOADING_CONFIRMED',
           fields: { loadingConfirmedBy: actorId },
-        });
-        const { expiresAt: ewayBillExpiresAt } = this.getEwayBillExpiry(load);
-        await this.onLoadEvent?.({
-          kind: 'loading_confirmed',
-          tenantId,
-          loadId,
-          at: load.loadingConfirmedAt ?? new Date(),
-          confirmedBy: { userId: actorId },
-          ewayBillExpiresAt: ewayBillExpiresAt ? new Date(ewayBillExpiresAt) : null,
         });
       }
       return await this.stageService.transition({

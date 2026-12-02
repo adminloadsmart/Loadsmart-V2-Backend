@@ -31,22 +31,42 @@ describe('renderDriverMessage', () => {
     });
   });
 
-  it('keeps the English load-assigned text as it was before translation', () => {
-    expect(renderDriverMessage({ type: 'load.assigned', params: oneLoad }, 'en')).toEqual({
-      title: 'New load assigned',
-      body: 'Load LOAD-0552 has been assigned to you: Jaipur → Delhi · Pickup 3 Nov, 11:00 am · Truck RJ14 AB 1234. Fleet owner: Sharma Logistics (9876543210)',
+  it('renders one load as LS_N_0128 "New trip" in English', () => {
+    expect(
+      renderDriverMessage(
+        {
+          type: 'load.assigned',
+          params: {
+            ...oneLoad,
+            loadingPoint: 'Plant 2, Jaipur',
+            loadingContact: 'Ramesh, 9812345678',
+          },
+        },
+        'en',
+      ),
+    ).toEqual({
+      title: 'New trip: Jaipur to Delhi',
+      body: 'Report at Plant 2, Jaipur by 3 Nov, 11:00 am. Contact Ramesh, 9812345678.',
     });
   });
 
-  it('renders load-assigned in Hindi, with the pickup time in hi-IN', () => {
-    const { title, body } = renderDriverMessage({ type: 'load.assigned', params: oneLoad }, 'hi');
-    expect(title).toBe('नया लोड असाइन हुआ');
-    expect(body).toMatch(
-      /^लोड LOAD-0552 आपको असाइन किया गया है: Jaipur → Delhi · पिकअप .+ · ट्रक RJ14 AB 1234। फ्लीट मालिक: Sharma Logistics \(9876543210\)$/,
+  it('renders "New trip" in Hindi, with the reporting time in hi-IN', () => {
+    const { title, body } = renderDriverMessage(
+      {
+        type: 'load.assigned',
+        params: {
+          ...oneLoad,
+          loadingPoint: 'Plant 2, Jaipur',
+          loadingContact: 'Ramesh, 9812345678',
+        },
+      },
+      'hi',
     );
+    expect(title).toBe('नई ट्रिप: Jaipur से Delhi');
+    expect(body).toMatch(/^.+ तक Plant 2, Jaipur पर पहुँचें। संपर्क: Ramesh, 9812345678।$/);
   });
 
-  it('drops missing load-assigned parts and counts several loads', () => {
+  it('drops missing "New trip" parts and counts several loads', () => {
     const bare = {
       ...oneLoad,
       from: null,
@@ -55,9 +75,16 @@ describe('renderDriverMessage', () => {
       vehicleNumber: null,
       fleetOwnerPhone: null,
     };
-    expect(renderDriverMessage({ type: 'load.assigned', params: bare }, 'en').body).toBe(
-      'Load LOAD-0552 has been assigned to you',
-    );
+    expect(renderDriverMessage({ type: 'load.assigned', params: bare }, 'en')).toEqual({
+      title: 'New trip',
+      body: 'Load LOAD-0552 has been assigned to you.',
+    });
+    expect(
+      renderDriverMessage(
+        { type: 'load.assigned', params: { ...bare, loadingPoint: 'Plant 2, Jaipur' } },
+        'en',
+      ).body,
+    ).toBe('Report at Plant 2, Jaipur.');
     const many = {
       ...bare,
       loadCount: 3,

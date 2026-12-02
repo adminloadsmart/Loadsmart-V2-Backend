@@ -1,3 +1,4 @@
+import type { StageActorType } from '../loads/core/stage-rules';
 import { PaginationInput } from '../../shared/utils/pagination';
 import {
   LoadStageHandoffStage,
@@ -165,16 +166,6 @@ export type LoadEvent =
   /** LS_N_0022 — the vehicle reached the loading point: the manual "At plant" step (driver app or
    *  staff) or tracking's geofence entry, whichever came first. */
   | { kind: 'at_plant'; tenantId: string; loadId: string; at: Date }
-  /** LS_N_0024 — loading confirmed (all mandatory documents in). `confirmedBy` is the assigned
-   *  driver (driver app) or a staff user. */
-  | {
-      kind: 'loading_confirmed';
-      tenantId: string;
-      loadId: string;
-      at: Date;
-      confirmedBy: LoadPersonRef;
-      ewayBillExpiresAt: Date | null;
-    }
   /** LS_N_0016 — a vehicle (and driver) went onto the load: market Load Assignment, own-fleet
    *  Dispatch Planning or own-fleet Post a load. Whether the masters had the vehicle / driver to
    *  check comes from the assignment-time compliance check. */
@@ -189,7 +180,15 @@ export type LoadEvent =
   | AssignmentBlockedEvent
   /** Every stage move (LoadStageService.transition) — load.stage_changed for the stages that have
    *  no notification of their own (STAGE_CHANGED_CARD_LABELS). */
-  | { kind: 'stage_changed'; tenantId: string; loadId: string; to: LoadStatus; at: Date }
+  | {
+      kind: 'stage_changed';
+      tenantId: string;
+      loadId: string;
+      to: LoadStatus;
+      at: Date;
+      /** Who moved it — LS_N_0072 isn't sent when the shipper marked the trip started himself. */
+      actorType: StageActorType;
+    }
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */
   | { kind: 'loadsmart_bid_accepted'; tenantId: string; loadId: string; bidId: string; at: Date }
@@ -313,6 +312,8 @@ export interface LoadAlertSnapshot {
   /** Master points the trip's geofences link to (LS_N_0027): the pickup loading point, and the
    *  drop — a customer delivery point, or a loading point for a posted load. */
   originLoadingPointId: string | null;
+  /** The loading point's name ("Plant 2"), else the posted pickup address's label (LS_N_0072). */
+  originPointName: string | null;
   destinationDeliveryPointId: string | null;
   destinationLoadingPointId: string | null;
   /** The delivery point's coordinates and geofence — a halt inside it is not alerted (LS_N_0027). */

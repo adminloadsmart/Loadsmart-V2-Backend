@@ -109,6 +109,15 @@ export interface DriverPodReminderMessageParams {
   vehicleNumber: string | null;
 }
 
+/** LS_N_0129 "Photo not accepted": a paper the driver sent, or the POD, was rejected. */
+export interface DriverDocumentRejectedMessageParams {
+  loadId: string;
+  loadCode: string;
+  /** The load document type (pod_front for the POD) — named per language. */
+  docType: string;
+  rejectReason: string;
+}
+
 export interface DriverLoadAssignedMessageParams {
   /** More than one = the count-only body ("3 loads have been assigned to you"). */
   loadCount: number;
@@ -119,7 +128,11 @@ export interface DriverLoadAssignedMessageParams {
   pickupAt: string | null;
   pickupDate: string | null;
   vehicleNumber: string | null;
-  /** Null name with a phone = "Fleet owner" in the reader's language. */
+  /** LS_N_0128 "New trip": where the truck reports ("Plant 2, Gurugram") and who meets it there
+   *  ("Ramesh, 9876543210"). Optional: cards saved before LS_N_0128 don't carry them. */
+  loadingPoint?: string | null;
+  loadingContact?: string | null;
+  /** Null name with a phone = "Fleet owner" in the reader's language (the many-loads card). */
   fleetOwnerName: string | null;
   fleetOwnerPhone: string | null;
 }
@@ -142,6 +155,7 @@ export interface DriverMessageParamsByType {
   'driver.account.join_approved': DriverTenantMessageParams;
   'driver.account.join_rejected': DriverTenantMessageParams;
   'driver.trip.pod_reminder': DriverPodReminderMessageParams;
+  'driver.trip.document_rejected': DriverDocumentRejectedMessageParams;
   'load.assigned': DriverLoadAssignedMessageParams;
   'load.loading_contact_changed': DriverLoadingContactMessageParams;
   'load.loading_point_changed': DriverLoadingPointMessageParams;

@@ -11,6 +11,7 @@ import { LoadDocumentRepository } from './load-document.repository';
 import {
   DOCUMENT_COLUMNS,
   DocumentActor,
+  DocumentRejectionNotifier,
   DocumentReviewDecision,
   ExtraDocument,
   LoadDocumentView,
@@ -24,6 +25,8 @@ import {
  * so the register always agrees with the load and nothing uploaded is ever lost to a re-upload.
  */
 export class LoadDocumentService {
+  private onRejected?: DocumentRejectionNotifier;
+
   constructor(
     private readonly repository: LoadDocumentRepository,
     private readonly loadRepository: LoadRepository,
@@ -32,6 +35,11 @@ export class LoadDocumentService {
     private readonly auditService: AuditService,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  /** LS_N_0129 — the driver is asked again for a rejected paper they sent, or the POD. */
+  setRejectionNotifier(notifier: DocumentRejectionNotifier): void {
+    this.onRejected = notifier;
+  }
 
   /** Writes `fields` to the load and records every document they (and `extras`) change. Returns
    *  the updated load. The load row is updated first, which locks it — two uploads to one load
@@ -158,6 +166,9 @@ export class LoadDocumentService {
         oldData: { id: documentId, reviewStatus: doc.reviewStatus },
         newData: { id: documentId, loadId, docType: doc.docType, ...fields },
       });
+      if (decision === 'rejected') {
+        await this.onRejected?.(tenantId, { ...doc, ...fields }, fields.rejectionReason!);
+      }
       return this.toView({ ...doc, ...fields }, tenantId, actorRole);
     } catch (error) {
       rethrow(error, 'Failed to review the document');
@@ -172,12 +183,21 @@ export class LoadDocumentService {
     decision: DocumentReviewDecision,
     reason: string | null,
   ): Promise<void> {
-    await this.repository.decideCurrent(tenantId, loadId, POD_DOCUMENT_TYPES, {
+    const fields = {
       reviewStatus: decision,
       rejectionReason: decision === 'rejected' ? reason : null,
       reviewedBy: actorId,
       reviewedAt: this.now(),
-    });
+    };
+    await this.repository.decideCurrent(tenantId, loadId, POD_DOCUMENT_TYPES, fields);
+    if (decision !== 'rejected') return;
+    // LS_N_0129 — one message for the POD, named by its front.
+    const podFront = (await this.repository.list(tenantId, loadId, false)).find(
+      (doc) => doc.docType === 'pod_front',
+    );
+    if (podFront) {
+      await this.onRejected?.(tenantId, { ...podFront, ...fields }, reason ?? '-');
+    }
   }
 
   private async assertLoad(tenantId: string, loadId: string): Promise<LoadEntity> {

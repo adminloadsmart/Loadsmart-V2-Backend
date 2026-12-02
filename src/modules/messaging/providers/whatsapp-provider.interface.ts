@@ -32,6 +32,7 @@ export interface TemplateMessage {
    *  tapped message (replyMsgId) and the button text. */
   quickReplyPayloads?: string[];
   headerDocument?: { link: string; filename: string };
+  headerImage?: TemplateHeaderImage;
   /** The dynamic part of the template's URL buttons; `position` is the button's 1-based place. */
   urlButtons?: { position: number; value: string }[];
   /** The template's WhatsApp Flow buttons, by 1-based place. */
@@ -90,6 +91,11 @@ export interface WhatsappProvider {
 }
 
 // ---------------------------------------------------------------- inbound
+
+/** An image header (LS_N_0126's _img version): a link the provider can fetch. */
+export interface TemplateHeaderImage {
+  link: string;
+}
 
 export interface NormalizedMedia {
   /** Where to download the file (MSG91 gives a URL; links expire, plan note 15). */
