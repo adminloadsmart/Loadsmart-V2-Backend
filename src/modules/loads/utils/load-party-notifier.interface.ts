@@ -1,3 +1,5 @@
+import type { LoadDocumentType } from '../documents/load-document.types';
+
 /**
  * Load moments the other side of a load is told about on WhatsApp (modules/messaging): the
  * shipper (load memo), the Loadsmart partner (payments, original POD) and the shipper's own
@@ -30,7 +32,18 @@ export type LoadPartyNotice =
    *  or the transporter (own transporter, indent) is asked for another. One per failed check. */
   | { kind: 'check_failed'; tenantId: string; loadId: string; failures: FailedCheck[] }
   /** LS_N_0117 — Payables marked the partner's original POD received. */
-  | { kind: 'original_pod_received'; tenantId: string; loadId: string };
+  | { kind: 'original_pod_received'; tenantId: string; loadId: string }
+  /** LS_N_0129 — a paper the driver sent, or the POD, was rejected: the driver is asked for it
+   *  again (WhatsApp when not on the driver app; the app gets a push). One per rejection. */
+  | {
+      kind: 'document_rejected';
+      tenantId: string;
+      loadId: string;
+      /** The rejected document — the POD's front for a POD rejection. */
+      documentId: string;
+      docType: LoadDocumentType;
+      reason: string;
+    };
 
 /** One failed check: "truck HR55AB1234" / "driver Ramesh Kumar", and why in plain words.
  *  `kind` picks the template — LS_N_0108 (truck) or LS_N_0108B (driver). */

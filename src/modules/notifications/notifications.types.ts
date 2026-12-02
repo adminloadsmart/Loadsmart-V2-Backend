@@ -109,6 +109,15 @@ export interface DriverPodReminderMessageParams {
   vehicleNumber: string | null;
 }
 
+/** LS_N_0129 "Photo not accepted": a paper the driver sent, or the POD, was rejected. */
+export interface DriverDocumentRejectedMessageParams {
+  loadId: string;
+  loadCode: string;
+  /** The load document type (pod_front for the POD) — named per language. */
+  docType: string;
+  rejectReason: string;
+}
+
 export interface DriverLoadAssignedMessageParams {
   /** More than one = the count-only body ("3 loads have been assigned to you"). */
   loadCount: number;
@@ -146,6 +155,7 @@ export interface DriverMessageParamsByType {
   'driver.account.join_approved': DriverTenantMessageParams;
   'driver.account.join_rejected': DriverTenantMessageParams;
   'driver.trip.pod_reminder': DriverPodReminderMessageParams;
+  'driver.trip.document_rejected': DriverDocumentRejectedMessageParams;
   'load.assigned': DriverLoadAssignedMessageParams;
   'load.loading_contact_changed': DriverLoadingContactMessageParams;
   'load.loading_point_changed': DriverLoadingPointMessageParams;

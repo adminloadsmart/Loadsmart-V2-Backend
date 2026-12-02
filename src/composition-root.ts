@@ -662,12 +662,15 @@ export function buildContainer(dataSource: DataSource): Container {
     partnerBoard: loadsmart.sourcingService,
     memos: loads.loadMemoService,
     shipperBids: loads.loadBidService,
+    driverDocuments: loads.whatsappResubmissionService,
   });
   loads.loadMemoService.setPartyNotifier(loadNotices.notify);
   // BID-T9 Remind (POST /loads/:loadId/details-reminder).
   loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);
   loads.loadPaymentService.setPartyNotifier(loadNotices.notify);
   loads.loadBidService.setPartyNotifier(loadNotices.notify);
+  // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
+  loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
     .schedule()
     .catch((error) => console.error('Failed to register the WhatsApp follow-up schedule', error));

@@ -31,6 +31,9 @@ import {
   ORIGINAL_POD_REMINDER_DAYS_BEFORE_DUE,
   PARTNER_PAYMENT_HEADS,
   POD_ISSUE_LABELS,
+  DOCUMENT_ID_VARIABLE,
+  DRIVER_DOCUMENT_NAMES,
+  PDF_FILE_PATTERN,
   TEMPLATE_VALUE_NOT_GIVEN,
   TRACKING_CODE_PENDING,
   WHATSAPP_ANSWERABLE_LOAD_STATUSES,
@@ -562,6 +565,14 @@ export class LoadPartyWhatsapp {
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
+      case 'document_rejected':
+        return this.photoNotAccepted(
+          notice.tenantId,
+          notice.loadId,
+          notice.documentId,
+          notice.docType,
+          notice.reason,
+        );
       case 'original_pod_received':
         return this.originalPodReceived(notice.tenantId, notice.loadId);
       case 'bid_received':
@@ -906,7 +917,10 @@ export class LoadPartyWhatsapp {
     );
   }
 
-  /** LS_N_0126: the shipper recorded a payment to its own transporter, with the proof. */
+  /** LS_N_0126: the shipper recorded the advance or the final payment to its own transporter.
+   *  One message per payment, in the version that fits the proof: a PDF goes as the document
+   *  header (_pdf), a photo or screenshot as the image header (_img), none → UTR and payment
+   *  details only. */
   private async transporterPaid(
     tenantId: string,
     loadId: string,
@@ -917,27 +931,64 @@ export class LoadPartyWhatsapp {
     if (!notice || !payment?.transporterId || isLoadsmartLoad(notice.load)) return;
     const transporter = await this.store.findTransporter(tenantId, payment.transporterId);
     if (!transporter) return;
-    const headerDocument = await this.proofDocument(
+    const variables = {
+      lr_no: valueOr(notice.load.elrNumber),
+      shipper_name: await this.shipperNameOf(notice),
+      vehicle_no: valueOr(notice.load.vehicleNumber),
+      amount: formatRupees(payment.amount),
+      utr: valueOr(payment.utrReference),
+    };
+    const recipient = this.transporterRecipient(transporter);
+    const proof = await this.proofDocument(
       payment.proofFileKey,
       `${notice.load.code} payment proof`,
     );
-    if (!headerDocument) {
-      this.logger.warn(
-        `[messaging] LS_N_0126 not sent for ${notice.load.code}: the payment has no proof to attach`,
-      );
+    if (!proof) {
+      await this.send(notice, 'LS_N_0126', recipient, variables);
       return;
     }
+    if (PDF_FILE_PATTERN.test(payment.proofFileKey ?? '')) {
+      await this.send(notice, 'LS_N_0126_PDF', recipient, variables, { headerDocument: proof });
+      return;
+    }
+    await this.send(notice, 'LS_N_0126_IMG', recipient, variables, {
+      headerImage: { link: proof.link },
+    });
+  }
+
+  /** LS_N_0129: a paper the driver sent, or the POD, was rejected — the driver is asked to send
+   *  it again. WhatsApp only when the driver isn't on the driver app (the app gets the push). One
+   *  per rejection; the message names the document, so a photo reply replaces that one. */
+  private async photoNotAccepted(
+    tenantId: string,
+    loadId: string,
+    documentId: string,
+    docType: string,
+    reason: string,
+  ): Promise<void> {
+    const [notice, trip] = await Promise.all([
+      this.store.findLoad(tenantId, loadId),
+      this.store.findNewTrip(tenantId, loadId),
+    ]);
+    if (!notice || !trip?.driverPhone) return;
+    const { load } = notice;
     await this.send(
       notice,
-      'LS_N_0126',
-      this.transporterRecipient(transporter),
+      'LS_N_0129',
       {
-        shipper_name: await this.shipperNameOf(notice),
-        amount: formatRupees(payment.amount),
-        vehicle_no: valueOr(notice.load.vehicleNumber),
-        utr: valueOr(payment.utrReference),
+        kind: 'driver',
+        refId: load.driverId ?? trip.driverPhone,
+        name: trip.driverName,
+        phone: trip.driverPhone,
       },
-      { headerDocument },
+      {
+        vehicle_no: valueOr(load.vehicleNumber),
+        doc_type: DRIVER_DOCUMENT_NAMES[docType] ?? docType,
+        reject_reason: valueOr(reason),
+        // Not in the template: the rejected document a reply to this message replaces.
+        [DOCUMENT_ID_VARIABLE]: documentId,
+      },
+      { driverHasApp: await this.store.driverHasApp(trip.driverPhone) },
     );
   }
 
@@ -981,6 +1032,7 @@ export class LoadPartyWhatsapp {
       variables,
       actor: MESSAGING_ACTORS.loadNotices,
       ...(options.headerDocument ? { headerDocument: options.headerDocument } : {}),
+      ...(options.headerImage ? { headerImage: options.headerImage } : {}),
       ...(options.driverHasApp !== undefined ? { driverHasApp: options.driverHasApp } : {}),
     });
   }

@@ -1,6 +1,6 @@
 import { formatDate } from '../../shared/i18n/format';
 import { Locale } from '../../shared/i18n/locales';
-import { t } from '../../shared/i18n/translate';
+import { isMessageKey, t } from '../../shared/i18n/translate';
 import { DRIVER_MESSAGE_PARAMS_KEY } from './notifications.constants';
 import {
   DriverLoadAssignedMessageParams,
@@ -75,7 +75,24 @@ function loadAssignedText(
   return { title: t(locale, 'driverNotifications.loadAssigned.title'), body };
 }
 
+/** A load document's name in the driver's language ("POD", "signed LR"); the raw type when it
+ *  has no name. */
+function documentNameOf(docType: string, locale: Locale): string {
+  const key = `driverNotifications.documentNames.${docType}`;
+  return isMessageKey(key) ? t(locale, key) : docType;
+}
+
 const RENDERERS: DriverMessageRenderers = {
+  // LS_N_0129 — title `Send the {{doc_type}} again`, body `The photo wasn't accepted:
+  // {{reject_reason}}.`; the app's Upload again opens the document on the load.
+  'driver.trip.document_rejected': (params, locale) => ({
+    title: t(locale, 'driverNotifications.documentRejected.title', {
+      docType: documentNameOf(params.docType, locale),
+    }),
+    body: t(locale, 'driverNotifications.documentRejected.body', {
+      rejectReason: params.rejectReason,
+    }),
+  }),
   'driver.account.invited': (params, locale) => ({
     title: t(locale, 'driverNotifications.invited.title'),
     body: t(locale, 'driverNotifications.invited.body', { ...params }),

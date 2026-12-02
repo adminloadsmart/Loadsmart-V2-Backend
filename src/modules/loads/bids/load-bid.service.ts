@@ -1161,6 +1161,11 @@ export class LoadBidService {
         tenantId,
         loadId,
         trigger: 'indent_rejected',
+        // No actorId = the transporter's own Reject on WhatsApp (no user signed in); `system`
+        // (the default without an actorId) may not reject an indent — same as indent_accepted.
+        ...(actorId === null
+          ? { actorType: 'transporter' as const, channel: 'whatsapp' as const }
+          : {}),
         actorId,
         load,
         auditAction: 'LOAD_INDENT_REJECTED',

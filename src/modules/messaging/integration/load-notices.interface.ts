@@ -1,3 +1,4 @@
+import type { TemplateHeaderImage } from '../providers/whatsapp-provider.interface';
 import type { NewTripDetails } from '../../loads/utils/new-trip.interface';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import type {
@@ -168,6 +169,7 @@ export interface NoticeSendOptions {
   /** Send only if this template never went to this recipient for this load. */
   once?: boolean;
   headerDocument?: { link: string; filename: string };
+  headerImage?: TemplateHeaderImage;
   driverHasApp?: boolean;
 }
 

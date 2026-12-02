@@ -476,11 +476,12 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
       loadId: 'load-1',
       paymentId: 'p-1',
     });
+    // A screenshot proof → the _img version, with the proof as the image header.
     expect(requests[0]).toMatchObject({
-      templateKey: 'LS_N_0126',
+      templateKey: 'LS_N_0126_IMG',
       variables: { shipper_name: 'ABC Steels', amount: '20,000', utr: 'UTR9' },
-      headerDocument: { filename: 'LD-1001 payment proof.png' },
     });
+    expect(requests[0].headerImage?.link).toBeTruthy();
     await notices.notify({ kind: 'original_pod_received', tenantId: TENANT, loadId: 'load-1' });
     expect(requests[1]).toMatchObject({
       templateKey: 'LS_N_0117',

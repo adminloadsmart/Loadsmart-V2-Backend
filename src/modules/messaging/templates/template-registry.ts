@@ -50,6 +50,8 @@ export interface TemplateDefinition {
   body: string;
   buttons?: readonly TemplateButton[];
   headerDocument?: boolean;
+  /** The template's header is an image (LS_N_0126's _img version). */
+  headerImage?: boolean;
   /** A shipper message that may go on WhatsApp before the load memo (an exception to the "no
    *  WhatsApp to the shipper before the memo" rule). None today: user decision 23 Nov — the memo
    *  (LS_N_0069) is the shipper's first WhatsApp; LS_N_0067 / LS_N_0103 are held (logged as
@@ -62,6 +64,20 @@ export interface TemplateDefinition {
 }
 
 const BROKER: MessageRecipientKind[] = ['partner'];
+/** LS_N_0126's variables, the same in its three versions. */
+const PAYMENT_RECORDED_VARIABLES = ['lr_no', 'shipper_name', 'vehicle_no', 'amount', 'utr'];
+/** LS_N_0126's body; only the last line differs between the versions. */
+function paymentRecordedBody(lastLine: string): string {
+  return (
+    '💸 *Payment recorded*\n\n' +
+    '🧾 LR: *{{lr_no}}*\n' +
+    '🏢 By: {{shipper_name}}\n' +
+    '🚛 Truck: {{vehicle_no}}\n' +
+    '💰 Amount: *₹{{amount}}*\n' +
+    '🔢 UTR: {{utr}}\n\n' +
+    lastLine
+  );
+}
 const TRANSPORTER: MessageRecipientKind[] = ['transporter'];
 const OFFER_REPLIES = [
   { title: 'Accept', action: 'accept' },
@@ -500,14 +516,56 @@ export const TEMPLATE_REGISTRY = {
     body: 'Payment sent for load {{load_id}}, truck {{vehicle_no}}. {{payment_head}}: ₹{{net_amount}} after ₹{{tds_amount}} TDS. UTR {{utr}}. The payment proof is attached.',
     headerDocument: true,
   },
+  // LS_N_0126 — the shipper recorded the advance or the final payment to its own transporter
+  // (indent too). Three approved versions, picked by the proof the shipper attached (named
+  // parameters; they replace the old ls_n_0126): none → ls_n_0126_payment_recorded_transporter,
+  // a PDF → _pdf (document header), a photo or screenshot → _img (image header).
   LS_N_0126: {
     audience: TRANSPORTER,
     intent: 'update',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['shipper_name', 'amount', 'vehicle_no', 'utr'],
-    body: 'Payment recorded by {{shipper_name}}: ₹{{amount}} for truck {{vehicle_no}}, UTR {{utr}}. The proof is attached.',
+    variables: PAYMENT_RECORDED_VARIABLES,
+    catalogParameterNames: true,
+    body: paymentRecordedBody('Please check it in your bank account.'),
+  },
+  LS_N_0126_PDF: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: PAYMENT_RECORDED_VARIABLES,
+    catalogParameterNames: true,
+    body: paymentRecordedBody('The payment proof is attached.'),
     headerDocument: true,
+  },
+  LS_N_0126_IMG: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: PAYMENT_RECORDED_VARIABLES,
+    catalogParameterNames: true,
+    body: paymentRecordedBody('The payment proof is attached.'),
+    headerImage: true,
+  },
+  // LS_N_0129 — Tracking (or the shipper) rejected a paper the driver sent, or the POD (MSG91
+  // ls_n_0129_photo_not_accepted, named parameters; replaces the old ls_n_0129). Only when the
+  // driver isn't on the driver app (the app gets the push). The driver's photo reply to it is the
+  // new version (VALUE_ASKED_BY_TEMPLATE: a slip).
+  LS_N_0129: {
+    audience: ['driver'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['vehicle_no', 'doc_type', 'reject_reason'],
+    catalogParameterNames: true,
+    body:
+      '📷 *Photo not accepted*\n\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📄 Document: *{{doc_type}}*\n' +
+      '📝 Reason: {{reject_reason}}\n\n' +
+      'Please send it again here.',
   },
   LS_N_0115: {
     audience: BROKER,

@@ -97,6 +97,22 @@ export const en = {
       title: 'Request declined',
       body: 'Your request to join {tenantName} was declined.',
     },
+    documentRejected: {
+      title: 'Send the {docType} again',
+      body: "The photo wasn't accepted: {rejectReason}.",
+    },
+    // LS_N_0129's {{doc_type}}: the load documents a driver sends.
+    documentNames: {
+      invoice: 'goods invoice',
+      eway_bill: 'e-way bill',
+      signed_lr: 'signed LR',
+      loading_photo: 'loading photo',
+      weighing_slip: 'weighing slip',
+      pod_front: 'POD',
+      pod_back: 'POD back',
+      stamped_invoice: 'stamped invoice',
+      damage_photo: 'damage photo',
+    },
     podReminder: {
       title: 'Upload the E-POD',
       body: 'Load {loadCode} is at the unloading point. Upload the POD front and back once unloading is done.',
