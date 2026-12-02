@@ -39,6 +39,10 @@ import {
   MemoTimedOutContext,
   IndentTransporterContext,
   TruckAssignedContext,
+  LoadClosedContext,
+  RecordPaymentContext,
+  UploadInvoiceContext,
+  UploadPodContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -58,7 +62,12 @@ import {
   TRIP_COMPLETED_FALLBACK_MS,
   MEMO_EXPIRING_ALERT_LEAD_MS,
   MS_PER_MINUTE,
+  RECORD_PAYMENT_REMINDER_DELAY_MS,
+  SHIPPER_PAYS_ROUTES,
+  POD_UPLOAD_REMINDER_DELAY_MS,
+  SHIPPER_UPLOADS_POD_ROUTES,
   STAGE_CHANGED_CARD_LABELS,
+  UPLOAD_INVOICE_REMINDER_DELAY_MS,
   VEHICLE_HALT_SAME_SPOT_M,
   VEHICLE_HALT_SAME_SPOT_SIM_M,
 } from './notifications.constants';
@@ -105,6 +114,57 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           });
           return;
         case 'stage_changed':
+          // LS_N_0086 — the truck reached the unloading point (own routes): "Upload the POD" on
+          // arrival, and again after 6 hours if there is still no POD. It sits beside LS_N_0031
+          // ('reached_delivery_point', an update), so this does not return.
+          if (
+            event.to === 'reached_unloading' &&
+            event.loadRoute &&
+            SHIPPER_UPLOADS_POD_ROUTES.includes(event.loadRoute)
+          ) {
+            const context = { loadId, arrivedAt: event.at.toISOString() };
+            await triggers.enqueue('load.upload_pod', tenantId, context);
+            await triggers.enqueue('load.upload_pod_reminder', tenantId, context, {
+              delayMs: POD_UPLOAD_REMINDER_DELAY_MS,
+            });
+            return;
+          }
+          // LS_N_0096 — Delivered without issues (own transporter / indent): "Upload the
+          // transporter's invoice" now, and again after 3 days if still not uploaded.
+          if (
+            event.to === 'delivered_ok' &&
+            event.loadRoute &&
+            SHIPPER_PAYS_ROUTES.includes(event.loadRoute)
+          ) {
+            const context = { loadId, deliveredAt: event.at.toISOString() };
+            await triggers.enqueue('load.upload_transporter_invoice', tenantId, context);
+            await triggers.enqueue('load.upload_transporter_invoice_reminder', tenantId, context, {
+              delayMs: UPLOAD_INVOICE_REMINDER_DELAY_MS,
+            });
+            return;
+          }
+          // LS_N_0097 — the transporter's invoice is up (own transporter / indent): "Record
+          // payment" now, and again after 3 days if still unpaid. Replaces the generic card there.
+          if (
+            event.to === 'invoice_generated' &&
+            event.loadRoute &&
+            SHIPPER_PAYS_ROUTES.includes(event.loadRoute)
+          ) {
+            const context = { loadId, invoiceAt: event.at.toISOString() };
+            await triggers.enqueue('load.record_payment', tenantId, context);
+            await triggers.enqueue('load.record_payment_reminder', tenantId, context, {
+              delayMs: RECORD_PAYMENT_REMINDER_DELAY_MS,
+            });
+            return;
+          }
+          // LS_N_0098 — Closed has its own notification (once per load), not the generic card.
+          if (event.to === 'closed') {
+            await triggers.enqueue('load.closed', tenantId, {
+              loadId,
+              closedAt: event.at.toISOString(),
+            });
+            return;
+          }
           if (!STAGE_CHANGED_CARD_LABELS[event.to]) return;
           await triggers.enqueue('load.stage_changed', tenantId, {
             loadId,
@@ -417,6 +477,66 @@ export function createLoadAlertResolvers(
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
       if (!snapshot || snapshot.status !== context.stage) return null;
       return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0086 (and its reminder) — null once a POD is in (any upload, from the driver app or
+     *  the shipper) or the load moved past the unloading point. A rejected POD is LS_N_0040's. */
+    uploadPod: async (
+      tenantId: string,
+      context: UploadPodContext,
+    ): Promise<UploadPodContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'reached_unloading' || snapshot.podStatus) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0096 (and its reminder) — null once the invoice is uploaded (the load left
+     *  Delivered) or the load is gone. */
+    uploadTransporterInvoice: async (
+      tenantId: string,
+      context: UploadInvoiceContext,
+    ): Promise<UploadInvoiceContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'delivered_ok') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0097 (and its reminder) — null once the payment is recorded (the load left Invoice
+     *  generated) or the load is gone. */
+    recordPayment: async (
+      tenantId: string,
+      context: RecordPaymentContext,
+    ): Promise<RecordPaymentContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'invoice_generated') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0098 — the load's code and route plus the poster; null unless the load is still
+     *  Closed (it was reopened or is gone). */
+    loadClosed: async (
+      tenantId: string,
+      context: LoadClosedContext,
+    ): Promise<LoadClosedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'closed') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
     },
 
     /** LS_N_0068 — the load's code and route; null once the load is gone. */

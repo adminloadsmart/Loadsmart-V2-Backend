@@ -189,7 +189,16 @@ export type LoadEvent =
   | AssignmentBlockedEvent
   /** Every stage move (LoadStageService.transition) — load.stage_changed for the stages that have
    *  no notification of their own (STAGE_CHANGED_CARD_LABELS). */
-  | { kind: 'stage_changed'; tenantId: string; loadId: string; to: LoadStatus; at: Date }
+  | {
+      kind: 'stage_changed';
+      tenantId: string;
+      loadId: string;
+      to: LoadStatus;
+      at: Date;
+      /** The load's route (own_transporter, indent, loadsmart, own_fleet) — LS_N_0097 is for the
+       *  own-transporter and indent routes only. */
+      loadRoute?: string;
+    }
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */
   | { kind: 'loadsmart_bid_accepted'; tenantId: string; loadId: string; bidId: string; at: Date }

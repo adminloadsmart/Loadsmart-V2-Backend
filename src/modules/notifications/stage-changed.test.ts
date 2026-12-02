@@ -22,7 +22,6 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
       'in_transit_loading',
       'invoice_generated',
       'payment',
-      'closed',
     ] as const) {
       await notify({ kind: 'stage_changed', tenantId: 'tenant-1', loadId: 'load-1', to, at });
     }
@@ -31,9 +30,153 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
       'in_transit_loading',
       'invoice_generated',
       'payment',
-      'closed',
     ]);
     expect(enqueued.every((item) => item.type === 'load.stage_changed')).toBe(true);
+  });
+
+  it('Closed gets its own LS_N_0098 notification, not the generic card', async () => {
+    const { notify, enqueued } = notifier();
+    await notify({
+      kind: 'stage_changed',
+      tenantId: 'tenant-1',
+      loadId: 'load-1',
+      to: 'closed',
+      at,
+    });
+    expect(enqueued).toEqual([
+      { type: 'load.closed', context: { loadId: 'load-1', closedAt: at.toISOString() } },
+    ]);
+    const definition = NOTIFICATION_CATALOG['load.closed'];
+    expect(definition.channels).toEqual([]);
+    expect(definition.severity).toBe('p3_info');
+    expect(definition.dedupeKey({ loadId: 'load-1', closedAt: at.toISOString() })).toBe('load-1');
+    const content = definition.buildContent({
+      loadId: 'load-1',
+      loadCode: 'LOAD-0042',
+      closedAt: at.toISOString(),
+    });
+    expect(content.title).toBe('Load closed: LOAD-0042');
+    expect(content.metadata?.cta_label).toBe('Download files');
+    expect(content.metadata?.download_path).toBe('/v1/loads/loads/load-1/documents-bundle/zip');
+  });
+
+  it('LS_N_0097: invoice generated on an own route sends Record payment + a 3-day reminder, no generic card', async () => {
+    const opts: unknown[] = [];
+    const enqueued: { type: string; context: unknown }[] = [];
+    const triggers = {
+      enqueue: vi.fn(async (type: string, _t: string, context: unknown, options?: unknown) => {
+        enqueued.push({ type, context });
+        opts.push(options);
+      }),
+    } as unknown as NotificationTriggers;
+    const notify = createLoadEventNotifier(triggers);
+    const base = {
+      kind: 'stage_changed',
+      tenantId: 't',
+      loadId: 'load-1',
+      to: 'invoice_generated',
+      at,
+    } as const;
+    await notify({ ...base, loadRoute: 'indent' });
+    expect(enqueued.map((item) => item.type)).toEqual([
+      'load.record_payment',
+      'load.record_payment_reminder',
+    ]);
+    expect(opts[1]).toEqual({ delayMs: 3 * 24 * 60 * 60 * 1000 });
+
+    // A Loadsmart load keeps the generic card.
+    enqueued.length = 0;
+    await notify({ ...base, loadRoute: 'loadsmart' });
+    expect(enqueued.map((item) => item.type)).toEqual(['load.stage_changed']);
+
+    const content = NOTIFICATION_CATALOG['load.record_payment'].buildContent({
+      loadId: 'load-1',
+      loadCode: 'LOAD-0042',
+      transporterName: 'Shree Transport',
+      invoiceAt: at.toISOString(),
+    });
+    expect(content.title).toBe('Record payment to Shree Transport');
+    expect(content.metadata?.cta_label).toBe('Record payment');
+    expect(content.metadata?.cta_action).toBe('record_payment');
+  });
+
+  it('LS_N_0096: Delivered on an own route sends Upload invoice + a 3-day reminder', async () => {
+    const opts: unknown[] = [];
+    const enqueued: string[] = [];
+    const triggers = {
+      enqueue: vi.fn(async (type: string, _t: string, _c: unknown, options?: unknown) => {
+        enqueued.push(type);
+        opts.push(options);
+      }),
+    } as unknown as NotificationTriggers;
+    const notify = createLoadEventNotifier(triggers);
+    const base = {
+      kind: 'stage_changed',
+      tenantId: 't',
+      loadId: 'load-1',
+      to: 'delivered_ok',
+      at,
+    } as const;
+    await notify({ ...base, loadRoute: 'own_transporter' });
+    expect(enqueued).toEqual([
+      'load.upload_transporter_invoice',
+      'load.upload_transporter_invoice_reminder',
+    ]);
+    expect(opts[1]).toEqual({ delayMs: 3 * 24 * 60 * 60 * 1000 });
+
+    enqueued.length = 0;
+    await notify({ ...base, loadRoute: 'loadsmart' });
+    await notify({ ...base, loadRoute: 'own_fleet' });
+    expect(enqueued).toEqual([]);
+
+    const content = NOTIFICATION_CATALOG['load.upload_transporter_invoice'].buildContent({
+      loadId: 'load-1',
+      loadCode: 'LOAD-0042',
+      transporterName: 'Shree Transport',
+      deliveredAt: at.toISOString(),
+    });
+    expect(content.title).toBe("Upload Shree Transport's invoice");
+    expect(content.body).toBe('Add the invoice they sent for LOAD-0042 to move to payment.');
+    expect(content.metadata?.cta_label).toBe('Upload invoice');
+  });
+
+  it('LS_N_0086: reaching the unloading point on an own route sends Upload POD + a 6-hour reminder', async () => {
+    const opts: unknown[] = [];
+    const enqueued: string[] = [];
+    const triggers = {
+      enqueue: vi.fn(async (type: string, _t: string, _c: unknown, options?: unknown) => {
+        enqueued.push(type);
+        opts.push(options);
+      }),
+    } as unknown as NotificationTriggers;
+    const notify = createLoadEventNotifier(triggers);
+    const base = {
+      kind: 'stage_changed',
+      tenantId: 't',
+      loadId: 'load-1',
+      to: 'reached_unloading',
+      at,
+    } as const;
+    for (const loadRoute of ['own_transporter', 'indent', 'own_fleet']) {
+      enqueued.length = 0;
+      await notify({ ...base, loadRoute });
+      expect(enqueued).toEqual(['load.upload_pod', 'load.upload_pod_reminder']);
+    }
+    expect(opts[1]).toEqual({ delayMs: 6 * 60 * 60 * 1000 });
+
+    enqueued.length = 0;
+    await notify({ ...base, loadRoute: 'loadsmart' });
+    expect(enqueued).toEqual([]);
+
+    const content = NOTIFICATION_CATALOG['load.upload_pod'].buildContent({
+      loadId: 'load-1',
+      loadCode: 'LOAD-0042',
+      arrivedAt: at.toISOString(),
+    });
+    expect(content.title).toBe('Upload the POD for LOAD-0042');
+    expect(content.body).toBe('Front and back. Add a remark, even if nothing is noted.');
+    expect(content.metadata?.cta_label).toBe('Upload POD');
+    expect(content.metadata?.cta_action).toBe('upload_pod');
   });
 
   it('skips stages that already have their own notification (no double cards)', async () => {
