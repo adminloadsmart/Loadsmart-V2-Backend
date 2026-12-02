@@ -20,6 +20,7 @@ import { partnerAdvanceWithCharges } from './loadsmart-rules';
 import { LsServiceBase } from './ls-base';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LS_MONEY_APPROVE, LS_PAYABLES, LS_TRACKING } from '../../shared/constants/permissions';
+import { PLATFORM_ADMIN_ROLE } from '../../shared/constants/roles';
 import { ChargeQueryReplyInput, LoadsmartActor, PartnerPayInput } from './loadsmart.interface';
 import type { NotificationTriggers } from '../notifications/notifications.interface';
 import { attachPaymentProof } from './ls-payment-proof';
@@ -84,7 +85,8 @@ export function chargeNeedsAdmin(loadCode: string, charge: LoadChargeEntity, hea
 
 /**
  * Loadsmart's Tracking team on a load it won:
- * - charges (proof optional) — Tracking raises, platform admin (Super Admin) approves or rejects,
+ * - charges (proof optional) — Tracking raises, platform admin (Super Admin) approves or rejects
+ *   (a charge platform admin raises themselves is approved on creation),
  *   then the shipper approves (final), rejects or queries — a head the shipper's terms pre-approve
  *   still goes to them. Only the shipper's approval makes it count; Tracking answers a query, and
  *   an approved loading-side charge joins a carrier advance still waiting;
@@ -144,7 +146,9 @@ export class LsTrackingService extends LsServiceBase {
       const terms = await this.repository.terms.findOneBy({ tenantId: sourcing.tenantId });
       const preapproved = isPreapproved(terms?.preapprovedCharges ?? [], input.head, input.amount);
       // Platform admin approves first, then the shipper — a head their terms pre-approve is only
-      // marked as such. It counts once the shipper approves it.
+      // marked as such. It counts once the shipper approves it. A charge platform admin raises
+      // is approved by them on creation and goes straight to the shipper.
+      const byAdmin = actor.role === PLATFORM_ADMIN_ROLE;
       const charge = await this.repository.charges.save(
         this.repository.charges.create({
           tenantId: sourcing.tenantId,
@@ -153,10 +157,11 @@ export class LsTrackingService extends LsServiceBase {
           amount: String(input.amount),
           note: remark,
           proofFileKey: input.proofFileKey ?? null,
-          status: 'pending_admin',
+          status: byAdmin ? 'raised' : 'pending_admin',
           preapproved,
           raisedByParty: 'loadsmart',
           raisedBy: actor.id,
+          ...(byAdmin ? { adminDecidedBy: actor.id, adminDecidedAt: this.now() } : {}),
         }),
       );
       if (input.proofFileKey) {
@@ -172,12 +177,15 @@ export class LsTrackingService extends LsServiceBase {
         chargeId: charge.id,
         amount: charge.amount,
         preapproved,
+        ...(byAdmin ? { adminApproved: true } : {}),
       });
-      await this.notifier.notifyPermission(
-        [LS_MONEY_APPROVE],
-        chargeNeedsAdmin(load.code, charge, input.head),
-        actor.id,
-      );
+      if (!byAdmin) {
+        await this.notifier.notifyPermission(
+          [LS_MONEY_APPROVE],
+          chargeNeedsAdmin(load.code, charge, input.head),
+          actor.id,
+        );
+      }
       return charge;
     } catch (error) {
       rethrow(error, 'Failed to raise the charge');
