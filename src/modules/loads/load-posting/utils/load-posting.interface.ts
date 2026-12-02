@@ -199,6 +199,10 @@ export interface EditPostingDetailsInput {
   pickupAt?: string;
   pickupArea?: AddressAreaInput;
   dropArea?: AddressAreaInput;
+  /** Another pickup — a saved loading point or a new address — in the posted city and state. */
+  pickup?: PickupInput;
+  /** Another drop — a saved point or a new address — in the posted city and state. */
+  drop?: DropInput;
 }
 
 /** An own-fleet truck and driver that can take the trip (LoadPostingService's availability

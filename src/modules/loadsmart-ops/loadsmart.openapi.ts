@@ -1207,7 +1207,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.editLoadDetails,
     description:
-      "Edits a load on Tracking's desk: the reporting time (pickupAt, on the hour or half hour) and the pickup / drop area (address line, locality, PIN, coordinates). The city and state stay. Same stage limits as the shipper's edit after a truck is awarded.",
+      "Edits a load on Tracking's desk: the reporting time (pickupAt, on the hour or half hour) and the pickup / drop area (address line, locality, PIN, coordinates), or another pickup / drop (`pickup`, `drop`: a saved point or a `newAddress`, as on Post a load) in the same city and state. The city and state stay. Same stage limits as the shipper's edit after a truck is awarded.",
   },
   {
     method: 'patch',
