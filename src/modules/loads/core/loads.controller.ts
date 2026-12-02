@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
-import { AddTransporterChargeInput, LoadChargeService } from '../money/load-charge.service';
+import {
+  AddTransporterChargeInput,
+  LoadChargeService,
+  UpdateTransporterChargeInput,
+} from '../money/load-charge.service';
 import { respond } from '../../../shared/responses/respond';
 import { requireTenantId } from '../../../shared/middleware/require-tenant.middleware';
 import { RequisitionService } from '../requisitions/requisition.service';
@@ -30,7 +34,11 @@ import {
   UpdateLoadStatusInput,
   UploadPodInput,
 } from '../utils/load.interface';
-import { RecordAdvanceInput, RecordBalanceInput } from '../utils/load-payment.interface';
+import {
+  RecordAdvanceInput,
+  RecordBalanceInput,
+  UpdatePaymentInput,
+} from '../utils/load-payment.interface';
 
 export class LoadsController {
   constructor(
@@ -327,6 +335,41 @@ export class LoadsController {
         req.body as AddTransporterChargeInput,
       ),
       201,
+    );
+
+  moneyLedger = async (req: Request<LoadParams>, res: Response) =>
+    respond(
+      res,
+      await this.loadPaymentService.ledger(requireTenantId(req), req.user!.role, req.params.loadId),
+    );
+
+  updateLoadPayment = async (req: Request<LoadParams & { paymentId: string }>, res: Response) =>
+    respond(
+      res,
+      await this.loadPaymentService.updatePayment(
+        requireTenantId(req),
+        req.user!.id,
+        req.user!.role,
+        req.params.loadId,
+        req.params.paymentId,
+        req.body as UpdatePaymentInput,
+      ),
+    );
+
+  updateTransporterCharge = async (
+    req: Request<LoadParams & { chargeId: string }>,
+    res: Response,
+  ) =>
+    respond(
+      res,
+      await this.loadChargeService.update(
+        requireTenantId(req),
+        req.user!.id,
+        req.user!.role,
+        req.params.loadId,
+        req.params.chargeId,
+        req.body as UpdateTransporterChargeInput,
+      ),
     );
 
   recordAdvancePayment = async (req: Request<LoadParams>, res: Response) => {

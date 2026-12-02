@@ -1,5 +1,5 @@
 import { GstVerificationEntity } from '../gst/entities/gst-verification.entity';
-import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
+import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../../shared/errors';
 import { AuditService } from '../../audit/audit.service';
 import { paginate } from '../../../shared/utils/pagination';
 import { IdfyClient, toBankVerificationColumns } from '../../../adapters/idfy.client';
@@ -219,6 +219,21 @@ export function nameMismatchTransporterGstColumns(
   };
 }
 
+/** B66: with a verified GSTIN the transporter's name is the GST register's — its legal name (or
+ *  trade name). The message the save is refused with when another name is sent. */
+export function lockedNameError(
+  gstin: string | null | undefined,
+  registry: { legalName: string | null; tradeName: string | null },
+): string {
+  const legal = registry.legalName ?? registry.tradeName;
+  const trade =
+    registry.tradeName && registry.tradeName !== legal
+      ? ` or its trade name "${registry.tradeName}"`
+      : '';
+  const of = gstin ? ` for GSTIN ${gstin}` : '';
+  return `The name is locked to the GST legal name "${legal}"${trade}${of}. To use another name, change the GSTIN.`;
+}
+
 /** Lost the race on transporters_tenant_gstin_active_unique (two saves of one GSTIN at once). */
 const isGstinTaken = (error: unknown) =>
   isUniqueViolation(error) &&
@@ -237,7 +252,9 @@ export class TransporterService {
     private readonly gstinOwners?: GstinOwnerLookup,
   ) {}
   /** GST bookkeeping: verified only when backed by a verified lookup row. A verified lookup also
-   *  fills PAN/constitution/company type and, where the form left them blank, the base address. */
+   *  fills PAN/constitution/company type and, where the form left them blank, the base address.
+   *  B66: a verified GSTIN locks the name — one that isn't its legal or trade name is refused,
+   *  so no record shows "GST verified · name matched" under another company's GSTIN. */
   private async gstColumns(
     tenantId: string,
     gstin: string | null | undefined,
@@ -263,6 +280,9 @@ export class TransporterService {
         gstNameMatched: null,
         gstVerificationError: null,
       };
+    }
+    if (gstNameMatches(name, verified) === false) {
+      throw new ValidationError(lockedNameError(gstin, verified));
     }
     return { ...base, ...verifiedTransporterGstColumns(verified, name, current) };
   }
@@ -509,12 +529,23 @@ export class TransporterService {
         (existing.gstVerificationStatus === 'verified' ||
           (existing.gstVerificationStatus === 'failed' && existing.gstNameMatched === false))
       ) {
-        // Renamed with the GSTIN unchanged: re-check the name against the stored register name,
-        // so a mismatch is flagged and fixing the name clears it.
+        // Renamed with the GSTIN unchanged: re-check the name against the stored register name.
         const matched = gstNameMatches(name, {
           legalName: existing.gstRegistryName,
           tradeName: null,
         });
+        // B66: a verified transporter's name is locked to the register — it can't be renamed to
+        // something else while it keeps the GSTIN.
+        if (matched === false && existing.gstVerificationStatus === 'verified') {
+          throw new ValidationError(
+            lockedNameError(existing.gstin, {
+              legalName: existing.gstRegistryName,
+              tradeName: null,
+            }),
+          );
+        }
+        // A record already flagged as mismatched (saved before the lock) can still be fixed: the
+        // right name clears the flag; another wrong one keeps it.
         Object.assign(
           extra,
           matched === false

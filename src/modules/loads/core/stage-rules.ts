@@ -283,18 +283,17 @@ export const STAGE_RULES: readonly StageRule[] = [
 
   // --- Cancelled (outside the 13) -------------------------------------------------------------
   {
-    // The shipper cancels with a reason code, any time before Loaded. A load Loadsmart has won
-    // (even before the memo makes the route loadsmart) waits for Super Admin instead.
+    // The shipper cancels with a reason code, any time before Loaded, on any route — a load
+    // Loadsmart has won included: no Loadsmart approval (U107, decided 30 Nov).
     trigger: 'load_cancelled',
     from: LOAD_CANCELLABLE_STAGES,
     to: 'cancelled',
-    routes: ['unrouted', 'own_transporter', 'indent', 'own_fleet'],
+    routes: ['unrouted', ...ALL_ROUTES],
     actors: ['shipper'],
-    before: (load) =>
-      need([load.awardedParty !== 'loadsmart', "Super Admin's approval (Loadsmart has the load)"]),
     requires: (load) => need([!!load.cancelledAt, 'the cancellation']),
   },
   {
+    // Loadsmart's admin cancels a Loadsmart load from the console.
     trigger: 'load_cancelled',
     from: LOAD_CANCELLABLE_STAGES,
     to: 'cancelled',

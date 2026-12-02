@@ -197,6 +197,7 @@ const row = (overrides: Partial<AllLoadsRow>): AllLoadsRow => ({
   advanceStatus: 'paid',
   balanceStatus: null,
   lastStageAt: null,
+  cancelledByActor: null,
   updatedAt: new Date(),
   ...overrides,
 });

@@ -818,6 +818,17 @@ export const loadsmartValidators = {
       .strict(),
   }),
 
+  // Super Admin cancels a Loadsmart load from the console: a reason code from Settings.
+  cancelLoad: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        reasonCode: z.string().trim().min(2).max(50),
+        note: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict(),
+  }),
+
   // Super Admin on a shipper's cancellation of a Loadsmart load (a reason to reject).
   decideCancellation: z.object({
     params: z.object({ cancellationId: uuid }),

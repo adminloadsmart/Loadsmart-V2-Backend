@@ -140,7 +140,7 @@ describe('renaming a transporter with a checked GSTIN', () => {
     expect(JSON.stringify(update.mock.calls[0])).toContain('"gstNameMatched":true');
   });
 
-  it('flags a verified transporter renamed away from its GST legal name', async () => {
+  it('refuses to rename a verified transporter away from its GST legal name (B66)', async () => {
     const { svc, update } = service({
       ...checked,
       name: 'BSE Limited',
@@ -150,8 +150,55 @@ describe('renaming a transporter with a checked GSTIN', () => {
 
     await expect(
       svc.update(TENANT, 'actor', { permissions: [] } as never, 't-1', { name: 'Other Carriers' }),
+    ).rejects.toThrow('The name is locked to the GST legal name "BSE LIMITED"');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('still lets a verified transporter use the same name written differently', async () => {
+    const { svc, update } = service({
+      ...checked,
+      name: 'BSE LIMITED',
+      gstVerificationStatus: 'verified',
+      gstNameMatched: true,
+    });
+
+    await expect(
+      svc.update(TENANT, 'actor', { permissions: [] } as never, 't-1', { name: 'BSE Ltd' }),
     ).rejects.toThrow('stop');
-    expect(JSON.stringify(update.mock.calls[0])).toContain('"gstVerificationStatus":"failed"');
-    expect(JSON.stringify(update.mock.calls[0])).toContain('"gstNameMatched":false');
+    expect(JSON.stringify(update.mock.calls[0])).toContain('"gstNameMatched":true');
+  });
+});
+
+describe('adding a transporter with a verified GSTIN (B66)', () => {
+  function service() {
+    const create = vi.fn();
+    const svc = new TransporterService(
+      {
+        findByPhone: vi.fn().mockResolvedValue(null),
+        findByGstin: vi.fn().mockResolvedValue(null),
+        create,
+      } as unknown as TransporterRepository,
+      { log: vi.fn() } as unknown as AuditService,
+      {} as CodeSequenceRepository,
+      {
+        resolveVerified: vi.fn().mockResolvedValue(lookup('PARKASH CHAND')),
+      } as unknown as GstVerificationService,
+      {} as MasterUsageRepository,
+      {} as IdfyClient,
+    );
+    return { svc, create };
+  }
+
+  it("refuses a name that isn't the GSTIN's legal name — nothing is saved", async () => {
+    const { svc, create } = service();
+    await expect(
+      svc.create(TENANT, 'actor', { permissions: [] } as never, {
+        name: 'Anantra Pvt Lmt',
+        phone: '9876543210',
+        gstin: GSTIN,
+        gstVerificationId: 'gv-1',
+      }),
+    ).rejects.toThrow('The name is locked to the GST legal name "PARKASH CHAND"');
+    expect(create).not.toHaveBeenCalled();
   });
 });

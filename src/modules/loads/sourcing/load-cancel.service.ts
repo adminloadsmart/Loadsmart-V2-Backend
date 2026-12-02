@@ -15,7 +15,6 @@ import {
   WITHDRAW_DEFAULT_REASON,
 } from '../money/money-rules';
 import type { WithdrawLoadInput } from '../utils/load.interface';
-import { isLoadsmartLoad } from '../utils/load-stages';
 
 export interface CancelLoadInput {
   /** An active reason code from Super Admin → Settings (e.g. shipper_cancelled). */
@@ -24,24 +23,35 @@ export interface CancelLoadInput {
 }
 
 export interface CancelLoadResult {
-  /** `cancelled`: done; `pending`: a Loadsmart load waiting for Super Admin. */
+  /** `cancelled`: done; `pending`: an older request still waiting for Super Admin (decide()). */
   outcome: 'cancelled' | 'pending';
   load: LoadEntity;
   cancellation: LoadCancellationEntity;
 }
 
+/** Who cancelled the load: the shipper on its portal, or Loadsmart's admin on the console. */
+export type LoadCancelledBy = 'shipper' | 'loadsmart';
+
+/** Runs after a load is cancelled (the Loadsmart module tells its staff). */
+export type LoadCancelledHook = (
+  load: LoadEntity,
+  by: LoadCancelledBy,
+  cancellation: LoadCancellationEntity,
+) => Promise<void>;
+
 /**
  * Cancelling a whole load, any time before Loaded ("cancellations do happen even after
- * confirmation"), with a reason code from Settings:
- *  - own transporter, indent, own fleet, and market loads nobody has won yet: cancelled at once;
- *  - a load Loadsmart has won (its bid accepted, or its memo accepted): a request Super Admin
- *    approves or rejects on the ops console — the broker may already have a truck on the way.
- * Cancelling rejects every open bid and withdraws an open memo; the Loadsmart module's stage hook
- * closes its own side (the sourcing). The load moves to Cancelled, outside the 13 stages, and the
- * cancellation with its reason stays in load_cancellations.
+ * confirmation"), with a reason code from Settings. It takes effect at once on every route — a
+ * shipper's cancellation needs no Loadsmart approval, even on a load Loadsmart has won (U107,
+ * decided 30 Nov) — and Loadsmart's admin can cancel a load from the console too.
+ * Cancelling rejects every open bid and withdraws an open memo; the stage move tells the brokers,
+ * transporters and driver on WhatsApp, and the Loadsmart module's stage hook closes its own side
+ * (the sourcing). The load moves to Cancelled, outside the 13 stages, and the cancellation with
+ * its reason stays in load_cancellations.
  */
 export class LoadCancelService {
   private readonly cancellations: Repository<LoadCancellationEntity>;
+  private cancelledHook?: LoadCancelledHook;
 
   constructor(
     dataSource: DataSource,
@@ -57,7 +67,11 @@ export class LoadCancelService {
     this.cancellations = dataSource.getRepository(LoadCancellationEntity);
   }
 
-  /** The shipper cancels (or asks to, on a Loadsmart load). */
+  setCancelledHook(hook: LoadCancelledHook): void {
+    this.cancelledHook = hook;
+  }
+
+  /** The shipper cancels — at once, on any route, until Loaded. */
   async cancel(
     tenantId: string,
     actorId: string,
@@ -65,65 +79,103 @@ export class LoadCancelService {
     input: CancelLoadInput,
   ): Promise<CancelLoadResult> {
     try {
-      const load = await this.loadRepository.findById(tenantId, loadId);
-      if (!load) throw new NotFoundError(`Load ${loadId} not found`);
-      this.assertCancellable(load);
-      const reason = await this.assertReason(load, input.reasonCode);
-      const pending = await this.cancellations.findOneBy({
-        tenantId,
-        loadId,
-        kind: 'load',
-        status: 'pending',
-      });
-      if (pending) throw new ConflictError('A cancellation is already waiting for Super Admin');
-
-      const row = this.cancellations.create({
-        tenantId,
-        loadId,
-        kind: 'load',
-        reasonCode: reason.code,
-        note: input.note?.trim() || null,
-        nextStep: null,
-        fromStage: load.status,
-        transporterId: load.transporterId,
-        vehicleNumber: load.vehicleNumber,
-        driverName: load.driverName,
-        driverMobile: load.driverNumber,
-        cancelledBy: actorId,
-      });
-
-      if (isLoadsmartLoad(load)) {
-        const cancellation = await this.cancellations.save({ ...row, status: 'pending' });
-        await this.loadActivityService.record(
-          tenantId,
-          loadId,
-          actorId,
-          'LOAD_CANCEL_REQUESTED',
-          load.status,
-          null,
-          { cancellationId: cancellation.id, reasonCode: reason.code, reason: reason.label },
-        );
-        await this.auditService.log({
-          tenantId,
-          userId: actorId,
-          action: 'LOAD_CANCEL_REQUESTED',
-          resourceType: 'load',
-          newData: { id: loadId, cancellationId: cancellation.id, reasonCode: reason.code },
-        });
-        return { outcome: 'pending', load, cancellation };
-      }
-
-      const updated = await this.cancelNow(load, actorId, 'shipper', reason.code);
-      const cancellation = await this.cancellations.save({ ...row, status: 'approved' });
-      return { outcome: 'cancelled', load: updated, cancellation };
+      return await this.cancelAs('shipper', tenantId, actorId, loadId, input);
     } catch (error) {
       rethrow(error, 'Failed to cancel the load');
     }
   }
 
+  /** Loadsmart's admin cancels the load from the console — at once, until Loaded. */
+  async cancelByLoadsmart(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    input: CancelLoadInput,
+  ): Promise<CancelLoadResult> {
+    try {
+      return await this.cancelAs('loadsmart', tenantId, actorId, loadId, input);
+    } catch (error) {
+      rethrow(error, 'Failed to cancel the load');
+    }
+  }
+
+  private async cancelAs(
+    by: LoadCancelledBy,
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    input: CancelLoadInput,
+  ): Promise<CancelLoadResult> {
+    const load = await this.loadRepository.findById(tenantId, loadId);
+    if (!load) throw new NotFoundError(`Load ${loadId} not found`);
+    this.assertCancellable(load);
+    const reason = await this.assertReason(load, input.reasonCode);
+    const note = input.note?.trim() || null;
+
+    const updated = await this.cancelNow(
+      load,
+      actorId,
+      by === 'shipper' ? 'shipper' : 'ls_team',
+      reason.code,
+    );
+    // A request made under the old approval flow and still waiting is closed by this cancellation
+    // rather than left in Super Admin's queue.
+    const pending = await this.cancellations.findOneBy({
+      tenantId,
+      loadId,
+      kind: 'load',
+      status: 'pending',
+    });
+    const decided = by === 'loadsmart' ? { decidedBy: actorId, decidedAt: this.now() } : {};
+    let cancellation: LoadCancellationEntity;
+    if (pending) {
+      await this.cancellations.update(
+        { id: pending.id },
+        {
+          status: 'approved',
+          reasonCode: reason.code,
+          note: note ?? pending.note,
+          cancelledBy: actorId,
+          decidedBy: actorId,
+          decidedAt: this.now(),
+          decisionNote: by === 'shipper' ? 'Cancelled by the shipper' : 'Cancelled by Loadsmart',
+        },
+      );
+      cancellation = (await this.cancellations.findOneBy({ id: pending.id }))!;
+    } else {
+      cancellation = await this.cancellations.save(
+        this.cancellations.create({
+          tenantId,
+          loadId,
+          kind: 'load',
+          status: 'approved',
+          reasonCode: reason.code,
+          note,
+          nextStep: null,
+          fromStage: load.status,
+          transporterId: load.transporterId,
+          vehicleNumber: load.vehicleNumber,
+          driverName: load.driverName,
+          driverMobile: load.driverNumber,
+          cancelledBy: actorId,
+          ...decided,
+        }),
+      );
+    }
+
+    if (this.cancelledHook) {
+      try {
+        await this.cancelledHook(updated, by, cancellation);
+      } catch (error) {
+        console.warn(`[loads] cancelled hook failed for load ${loadId}`, error);
+      }
+    }
+    return { outcome: 'cancelled', load: updated, cancellation };
+  }
+
   /** "Withdraw load" — "you can withdraw the load until you accept the load memo". The same
-   *  write as a cancellation (open bids rejected, an open memo withdrawn, a Loadsmart load waits
-   *  for Super Admin), allowed only before the memo is accepted. */
+   *  write as a cancellation (open bids rejected, an open memo withdrawn), allowed only before
+   *  the memo is accepted. */
   async withdraw(
     tenantId: string,
     actorId: string,
@@ -149,9 +201,10 @@ export class LoadCancelService {
     }
   }
 
-  /** What the cancel form needs: whether this load can be cancelled now (and why not), whether
-   *  it waits for Super Admin, a request already waiting, the latest decision, and the active
-   *  reason codes from the settings the load was posted under (also used to cancel a truck). */
+  /** What the cancel form needs: whether this load can be cancelled now (and why not), the
+   *  latest cancellation, and the active reason codes from the settings the load was posted
+   *  under (also used to cancel a truck). A cancellation never waits for Loadsmart now, so
+   *  `needsLoadsmartApproval` is always false (kept for older clients). */
   async options(tenantId: string, loadId: string) {
     try {
       const load = await this.loadRepository.findById(tenantId, loadId);
@@ -166,15 +219,13 @@ export class LoadCancelService {
       ]);
       const cancellable = LOAD_CANCELLABLE_STAGES.includes(load.status);
       return {
-        canCancel: cancellable && !pending,
-        blocker: pending
-          ? 'A cancellation is already waiting for Loadsmart'
-          : cancellable
-            ? null
-            : load.status === 'cancelled'
-              ? 'This load is already cancelled'
-              : 'A load can be cancelled only before it is Loaded',
-        needsLoadsmartApproval: isLoadsmartLoad(load),
+        canCancel: cancellable,
+        blocker: cancellable
+          ? null
+          : load.status === 'cancelled'
+            ? 'This load is already cancelled'
+            : 'A load can be cancelled only before it is Loaded',
+        needsLoadsmartApproval: false,
         pending,
         latest,
         cancelledAt: load.cancelledAt,
@@ -188,7 +239,8 @@ export class LoadCancelService {
     }
   }
 
-  /** Super Admin's queue: load cancellations waiting on Loadsmart loads, oldest first. */
+  /** Super Admin's queue: requests made under the old approval flow still waiting, oldest first.
+   *  New cancellations never land here (they take effect at once). */
   listPending(): Promise<LoadCancellationEntity[]> {
     return this.cancellations.find({
       where: { kind: 'load', status: 'pending' },
@@ -243,10 +295,16 @@ export class LoadCancelService {
         resourceType: 'load',
         newData: { id: row.loadId, cancellationId: row.id, decision: input.decision, note },
       });
+      const cancellation = (await this.cancellations.findOneBy({ id: row.id }))!;
+      if (input.decision === 'approved' && this.cancelledHook) {
+        await this.cancelledHook(updated, 'loadsmart', cancellation).catch((error) =>
+          console.warn(`[loads] cancelled hook failed for load ${row.loadId}`, error),
+        );
+      }
       return {
         outcome: input.decision === 'approved' ? 'cancelled' : 'pending',
         load: updated,
-        cancellation: (await this.cancellations.findOneBy({ id: row.id }))!,
+        cancellation,
       };
     } catch (error) {
       rethrow(error, 'Failed to decide the cancellation');

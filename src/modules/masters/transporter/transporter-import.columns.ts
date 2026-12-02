@@ -67,10 +67,12 @@ const contacts = repeatGroup(CONTACT_GROUPS, 'contacts', 'Contact', [
     options: YES_NO_OPTIONS,
   },
 ]).map((column) =>
-  // The export writes the first contact as POC Name / POC Phone / POC Email.
+  // The export writes the first contact as POC Name / POC Phone / POC Email. The first contact is
+  // the primary POC: its phone is mandatory, as on the form (U46).
   'group' in column.target && column.target.index === 0
     ? {
         ...column,
+        ...(column.target.field === 'phone' ? { required: 'yes' as const } : {}),
         aliases: { fullName: ['pocname'], phone: ['pocphone'], email: ['pocemail'] }[
           column.target.field
         ],
@@ -224,7 +226,7 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
     field: 'bodyType',
     header: 'Truck Body',
     kind: 'enum',
-    required: 'no',
+    required: 'yes',
     format: 'Open or Closed',
     example: 'Open',
     options: enumOptions(PICKER_BODIES),
@@ -243,7 +245,7 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
     field: 'capacityTons',
     header: 'Truck Capacity (T)',
     kind: 'number',
-    required: 'no',
+    required: 'yes',
     format: 'Tonnes, up to 100',
     example: 16,
   }),

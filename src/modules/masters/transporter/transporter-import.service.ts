@@ -18,7 +18,29 @@ import { parseTransporterSheet, ParsedTransporterSheet } from './transporter-imp
 import { IMPORT_COLUMNS } from './transporter-import.columns';
 import { TransporterGstVerificationService } from './transporter-gst-verification.service';
 
-/** Settings → Transporters "Bulk Upload". Rows are validated like POST /masters/transporters,
+/**
+ * U46: what the Add Transporter form makes mandatory beyond the API's own rules (name and phone):
+ * the primary point of contact's mobile and the truck type (body and capacity). GSTIN and the POC's
+ * name are optional on the form (U15, U21). A bulk row is held to exactly the same, so the upload
+ * never saves a transporter the form would refuse. Returns the template headers that are missing.
+ */
+export function missingFormFields(input: CreateTransporterInput): string[] {
+  const missing: string[] = [];
+  if (!input.contacts?.[0]?.phone?.trim()) missing.push('Contact 1 Phone');
+  if (!input.truckType?.bodyType) missing.push('Truck Body');
+  if (input.truckType?.capacityTons == null) missing.push('Truck Capacity (T)');
+  return missing;
+}
+
+/** "A", "A and B", "A, B and C". */
+function joinFields(fields: string[]): string {
+  return fields.length > 1
+    ? `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`
+    : fields[0];
+}
+
+/** Settings → Transporters "Bulk Upload". Rows are validated like POST /masters/transporters
+ *  plus the form's own mandatory fields (missingFormFields),
  *  deduped on phone and GSTIN (in the file and against existing transporters) and created one by one, so a
  *  bad row never stops the rest. GSTIN rows are queued for background GST verification. */
 export class TransporterImportService {
@@ -50,6 +72,15 @@ export class TransporterImportService {
         continue;
       }
       const input = result.data.body as CreateTransporterInput;
+      const missing = missingFormFields(input);
+      if (missing.length) {
+        errors.push({
+          row: item.row,
+          field: missing[0],
+          message: `Not added: ${joinFields(missing)} ${missing.length > 1 ? 'are' : 'is'} missing (mandatory on the Add Transporter form)`,
+        });
+        continue;
+      }
       if (phones.has(input.phone)) {
         errors.push({
           row: item.row,

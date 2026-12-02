@@ -26,7 +26,8 @@ export function buildTransporterImportSample(): Promise<Buffer> {
     columns: TEMPLATE_COLUMNS,
     notes: [
       'Phone must be unique — rows repeating a phone in the file, or matching an existing transporter, are reported and skipped.',
-      'Contacts 1–2 and Lanes 1–3 are optional groups: leave a group blank, or fill at least its required columns. Add more in the app after upload.',
+      'Mandatory, as on the Add Transporter form: Name, Phone, Contact 1 Phone (the primary POC), Truck Body and Truck Capacity (T). A row missing any of them is not added, and the report says which. GSTIN is optional.',
+      'Contact 2 and Lanes 1–3 are optional groups: leave a group blank, or fill at least its required columns. Add more in the app after upload.',
       'Transporters with a GSTIN are verified against the GST register in the background (one lookup every 2 minutes) and show Pending until then.',
       'Bank accounts are saved unverified; the penny-drop check runs when the transporter is next edited.',
     ],

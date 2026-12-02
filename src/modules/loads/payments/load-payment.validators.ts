@@ -16,6 +16,7 @@ const advanceBody = z
     account: z.string().trim().min(1).max(100),
     transactionId: reference.optional(),
     proofFileKey: z.string().trim().min(1).optional(),
+    paidBy: z.string().trim().min(1).max(150).optional(),
     paymentDate: isoDateSchema,
   })
   .strict();
@@ -31,13 +32,37 @@ const balanceBody = z
     heads: z.partialRecord(z.enum(PAYMENT_HEADS), amount).optional(),
     /** Required when paying less than what is owed — the gap is recorded as a deduction. */
     shortfallReason: z.string().trim().min(1).max(500).optional(),
+    paidBy: z.string().trim().min(1).max(150).optional(),
     paymentDate: isoDateSchema,
   })
   .strict();
+
+/** U94: a correction from the ledger — any of the payment's details; null clears one. */
+const updateBody = z
+  .object({
+    paymentDate: isoDateSchema.optional(),
+    paymentMode: z.enum(PAYMENT_MODES).nullable().optional(),
+    utrReference: reference.nullable().optional(),
+    transactionId: reference.nullable().optional(),
+    account: z.string().trim().min(1).max(100).nullable().optional(),
+    paidBy: z.string().trim().min(1).max(150).nullable().optional(),
+    proofFileKey: z.string().trim().min(1).nullable().optional(),
+    amount: amount.positive().optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict()
+  .refine((body) => Object.keys(body).some((key) => key !== 'reason'), {
+    message: 'Change at least one detail',
+  });
 
 export const loadPaymentValidators = {
   recordAdvance: z.object({ params, body: advanceBody }),
   recordBalance: z.object({ params, body: balanceBody }),
   list: z.object({ params }),
   summary: z.object({ params }),
+  ledger: z.object({ params }),
+  updatePayment: z.object({
+    params: z.object({ loadId: uuid, paymentId: uuid }),
+    body: updateBody,
+  }),
 };

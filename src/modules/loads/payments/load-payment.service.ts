@@ -2,7 +2,7 @@ import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../..
 import { StorageService } from '../../storage/storage.service';
 import { LoadDocumentService } from '../documents/load-document.service';
 import { assertConfirmedUpload } from '../documents/upload-check';
-import { LoadChargeService } from '../money/load-charge.service';
+import { chargeLockedReason, LoadChargeService } from '../money/load-charge.service';
 import {
   freightTotalOf,
   MONEY_TOLERANCE,
@@ -29,6 +29,7 @@ import {
   RecordAdvanceInput,
   RecordBalanceInput,
   LoadsmartBilling,
+  UpdatePaymentInput,
 } from '../utils/load-payment.interface';
 import { LoadPartyNotifier } from '../utils/load-party-notifier.interface';
 
@@ -134,6 +135,7 @@ export class LoadPaymentService {
         proofFileKey: input.proofFileKey ?? null,
         paymentMode: input.paymentMode,
         account: input.account.trim(),
+        paidBy: input.paidBy?.trim() || null,
         paymentDate: input.paymentDate,
         recordedBy: actorId,
       });
@@ -263,6 +265,7 @@ export class LoadPaymentService {
         proofFileKey: input.proofFileKey ?? null,
         paymentMode: input.paymentMode ?? null,
         account: input.account?.trim() || null,
+        paidBy: input.paidBy?.trim() || null,
         verificationStatus: null,
         paymentDate: input.paymentDate,
         dueDate,
@@ -494,6 +497,7 @@ export class LoadPaymentService {
         proofFileKey: input.proofFileKey ?? null,
         paymentMode: input.paymentMode ?? null,
         account: input.account?.trim() || null,
+        paidBy: input.paidBy?.trim() || null,
         paymentDate: input.paymentDate,
         recordedBy: actorId,
       });
@@ -514,6 +518,7 @@ export class LoadPaymentService {
       proofFileKey: input.proofFileKey ?? null,
       paymentMode: input.paymentMode ?? null,
       account: input.account?.trim() || null,
+      paidBy: input.paidBy?.trim() || null,
       paymentDate: input.paymentDate,
       recordedBy: actorId,
       verificationStatus: 'pending',
@@ -551,6 +556,216 @@ export class LoadPaymentService {
       newData: { id: payment.id, loadId: load.id, paymentType: 'balance', amount },
     });
     return payment;
+  }
+
+  // --- The money ledger (U94) ---------------------------------------------------------------
+
+  /** Can this payment still be corrected? Null when it can, else why not. */
+  private static paymentLockedReason(payment: LoadPaymentEntity): string | null {
+    return payment.verificationStatus === 'verified'
+      ? 'Loadsmart has matched this payment against its bank — it can no longer change'
+      : null;
+  }
+
+  /** A file's signed link, or null when it is gone or the caller can't read it. */
+  private async proofOf(tenantId: string, role: string, key: string | null) {
+    if (!key) return null;
+    try {
+      const file = await this.storageService.getByKey({ tenantId, role }, key);
+      return { fileKey: key, name: key.split('/').pop() ?? key, url: file.downloadUrl };
+    } catch {
+      return { fileKey: key, name: key.split('/').pop() ?? key, url: null };
+    }
+  }
+
+  /**
+   * U94 "Anything entered must be retrievable": every payment and charge on the load, oldest
+   * first — date, amount, mode, UTR / transaction ID, the account it was paid from, who paid it,
+   * the proof, who recorded it and when — each with whether it can still be edited (and why not).
+   * The totals are the same money summary the price card shows.
+   */
+  async ledger(tenantId: string, actorRole: string, loadId: string) {
+    try {
+      const load = await this.assertLoad(tenantId, loadId);
+      const [payments, allCharges] = await Promise.all([
+        this.repository.listByLoad(tenantId, loadId),
+        this.charges.listForLoad(tenantId, loadId),
+      ]);
+      // A charge Loadsmart raised is not shown before Super Admin approves it.
+      const charges = allCharges.filter(shownToShipper);
+      const names = await this.loadActivityService.namesOf([
+        ...payments.map((payment) => payment.recordedBy),
+        ...charges.map((charge) => charge.raisedBy),
+      ]);
+      const person = (id: string | null) => (id ? { id, name: names.get(id) ?? null } : null);
+      const paymentRows = await Promise.all(
+        payments.map(async (payment) => {
+          const locked = LoadPaymentService.paymentLockedReason(payment);
+          return {
+            kind: 'payment' as const,
+            id: payment.id,
+            type: payment.paymentType,
+            date: payment.paymentDate,
+            amount: Number(payment.amount),
+            mode: payment.paymentMode,
+            utrReference: payment.utrReference,
+            transactionId: payment.transactionId,
+            paidFrom: payment.account,
+            paidBy: payment.paidBy,
+            heads: payment.heads,
+            deduction: payment.deductionAmount === null ? null : Number(payment.deductionAmount),
+            dueDate: payment.dueDate,
+            status: payment.verificationStatus ?? 'recorded',
+            rejectionReason: payment.rejectionReason,
+            proof: await this.proofOf(tenantId, actorRole, payment.proofFileKey),
+            recordedBy: person(payment.recordedBy),
+            recordedAt: payment.createdAt,
+            updatedAt: payment.updatedAt,
+            editable: !locked,
+            lockedReason: locked,
+          };
+        }),
+      );
+      const chargeRows = await Promise.all(
+        charges.map(async (charge) => {
+          const locked = chargeLockedReason(charge, load);
+          return {
+            kind: 'charge' as const,
+            id: charge.id,
+            type: charge.chargeType,
+            date: toDateString(charge.decidedAt ?? charge.createdAt),
+            amount: Number(charge.amount),
+            note: charge.note,
+            status: charge.status,
+            raisedByParty: charge.raisedByParty,
+            proof: await this.proofOf(tenantId, actorRole, charge.proofFileKey),
+            recordedBy: person(charge.raisedBy),
+            recordedAt: charge.createdAt,
+            editable: !locked,
+            lockedReason: locked,
+          };
+        }),
+      );
+      const entries = [...paymentRows, ...chargeRows].sort(
+        (a, b) => a.date.localeCompare(b.date) || a.recordedAt.getTime() - b.recordedAt.getTime(),
+      );
+      return {
+        loadId,
+        route: load.route,
+        totals: moneySummary(load, payments, allCharges),
+        entries,
+      };
+    } catch (error) {
+      rethrow(error, 'Failed to read the money ledger');
+    }
+  }
+
+  /**
+   * U94: correct a recorded payment — its date, mode, UTR / transaction ID, the account it was
+   * paid from, who paid it, or the proof; the amount too on an own-transporter / indent advance.
+   * A payment Loadsmart has matched against its bank can't change. The change (before → after,
+   * with the reason) is on the load's timeline and in the audit log.
+   */
+  async updatePayment(
+    tenantId: string,
+    actorId: string,
+    actorRole: string,
+    loadId: string,
+    paymentId: string,
+    input: UpdatePaymentInput,
+  ): Promise<LoadPaymentEntity> {
+    try {
+      const load = await this.assertLoad(tenantId, loadId);
+      const payment = await this.repository.findById(tenantId, loadId, paymentId);
+      if (!payment) throw new NotFoundError(`Payment ${paymentId} not found`);
+      const locked = LoadPaymentService.paymentLockedReason(payment);
+      if (locked) throw new ConflictError(locked);
+
+      const fields: Parameters<LoadPaymentRepository['update']>[2] = {};
+      if (input.paymentDate !== undefined) fields.paymentDate = input.paymentDate;
+      if (input.paymentMode !== undefined) fields.paymentMode = input.paymentMode;
+      if (input.utrReference !== undefined)
+        fields.utrReference = input.utrReference?.trim() || null;
+      if (input.transactionId !== undefined)
+        fields.transactionId = input.transactionId?.trim() || null;
+      if (input.account !== undefined) fields.account = input.account?.trim() || null;
+      if (input.paidBy !== undefined) fields.paidBy = input.paidBy?.trim() || null;
+      if (input.proofFileKey !== undefined) fields.proofFileKey = input.proofFileKey;
+
+      if (input.amount !== undefined) {
+        if (payment.paymentType !== 'advance' || load.route === 'loadsmart') {
+          throw new ConflictError(
+            payment.paymentType === 'advance'
+              ? "A Loadsmart advance is what Loadsmart's terms set — its amount can't be edited"
+              : 'The balance is worked out from the heads and the deduction — its amount can’t be edited',
+          );
+        }
+        const freightTotal = freightTotalOf(load);
+        if (freightTotal !== null && input.amount > freightTotal + MONEY_TOLERANCE) {
+          throw new ConflictError(
+            `The advance can't be more than the agreed freight of ₹${freightTotal.toFixed(2)}`,
+          );
+        }
+        fields.amount = input.amount.toFixed(2);
+      }
+
+      // The advance needs its UTR, account and mode; a balance needs at least one proof.
+      const merged = { ...payment, ...fields };
+      if (payment.paymentType === 'advance') {
+        if (!merged.utrReference) throw new ValidationError('The advance needs its UTR');
+        if (!merged.account) throw new ValidationError('Say which account it was paid from');
+        if (!merged.paymentMode) throw new ValidationError('Say how it was paid');
+      } else if (load.route === 'loadsmart') {
+        if (!merged.utrReference && !merged.proofFileKey) {
+          throw new ValidationError(
+            "Add the UTR of the payment to Loadsmart's invoice, or a screenshot",
+          );
+        }
+      } else {
+        const proofError = paymentProofError({
+          utrReference: merged.utrReference ?? undefined,
+          transactionId: merged.transactionId ?? undefined,
+          proofFileKey: merged.proofFileKey ?? undefined,
+        });
+        if (proofError) throw new ValidationError(proofError);
+      }
+      if (input.proofFileKey) {
+        await assertConfirmedUpload(
+          this.storageService,
+          tenantId,
+          actorRole,
+          input.proofFileKey,
+          'loads/payment-proof',
+        );
+      }
+
+      const before = Object.fromEntries(
+        Object.keys(fields).map((key) => [key, payment[key as keyof typeof fields] ?? null]),
+      );
+      const updated = await this.repository.update(tenantId, payment.id, fields);
+      if (!updated) throw new NotFoundError(`Payment ${paymentId} not found`);
+      if (input.proofFileKey) await this.fileProof(tenantId, load, actorId, input.proofFileKey);
+      await this.loadActivityService.record(
+        tenantId,
+        loadId,
+        actorId,
+        'PAYMENT_UPDATED',
+        null,
+        payment.paymentType,
+        { paymentId, before, after: fields, reason: input.reason ?? null },
+      );
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'LOAD_PAYMENT_UPDATED',
+        resourceType: 'load_payment',
+        oldData: { id: paymentId, ...before },
+        newData: { id: paymentId, ...fields, reason: input.reason ?? null },
+      });
+      return updated;
+    } catch (error) {
+      rethrow(error, 'Failed to update the payment');
+    }
   }
 
   async listByLoad(tenantId: string, loadId: string): Promise<LoadPaymentEntity[]> {

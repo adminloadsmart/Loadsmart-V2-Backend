@@ -379,8 +379,8 @@ export class LoadPartyWhatsapp {
     );
   }
 
-  /** The shipper cancelled or withdrew the load (or Super Admin approved it on a Loadsmart load):
-   *  every transporter and broker we messaged about it is told (free text). */
+  /** The shipper (or Loadsmart's admin) cancelled or withdrew the load: every transporter and
+   *  broker we messaged about it, and the driver on it, are told (free text). */
   private async loadCancelled(tenantId: string, loadId: string): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
     if (!notice) return;
@@ -392,6 +392,20 @@ export class LoadPartyWhatsapp {
         recipient.kind === 'partner'
           ? this.partnerRecipient(recipient)
           : this.transporterRecipient(recipient),
+        text,
+      );
+    }
+    // The driver on the load (a truck was already assigned) is told too.
+    const { load } = notice;
+    if (load.driverNumber) {
+      await this.sendText(
+        notice,
+        {
+          kind: 'driver',
+          refId: load.driverId ?? load.driverNumber,
+          name: load.driverName,
+          phone: load.driverNumber,
+        },
         text,
       );
     }

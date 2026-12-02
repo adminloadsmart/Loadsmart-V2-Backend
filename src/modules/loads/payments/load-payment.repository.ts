@@ -14,6 +14,7 @@ export interface CreateLoadPaymentData {
   proofFileKey?: string | null;
   paymentMode?: PaymentMode | null;
   account?: string | null;
+  paidBy?: string | null;
   heads?: PaymentHeads | null;
   deductionAmount?: string | null;
   /** `pending`: a Loadsmart shipper's reported payment, until Receivables matches it. */
@@ -53,6 +54,28 @@ export class LoadPaymentRepository {
     return this.payments.findOneBy({ tenantId, loadId, id });
   }
 
+  /** A correction from the ledger (U94). */
+  async update(
+    tenantId: string,
+    id: string,
+    fields: Partial<
+      Pick<
+        LoadPaymentEntity,
+        | 'paymentDate'
+        | 'paymentMode'
+        | 'utrReference'
+        | 'transactionId'
+        | 'account'
+        | 'paidBy'
+        | 'proofFileKey'
+        | 'amount'
+      >
+    >,
+  ): Promise<LoadPaymentEntity | null> {
+    await this.payments.update({ tenantId, id }, fields);
+    return this.payments.findOneBy({ tenantId, id });
+  }
+
   /** The shipper sends a payment again after Receivables rejected the first — a load holds one
    *  balance payment (a unique row per load and type), so the rejected one is reused, back to
    *  pending with the new UTR and proof. */
@@ -64,6 +87,7 @@ export class LoadPaymentRepository {
       proofFileKey: string | null;
       paymentMode: PaymentMode | null;
       account: string | null;
+      paidBy?: string | null;
       paymentDate: string;
       recordedBy: string | null;
     },

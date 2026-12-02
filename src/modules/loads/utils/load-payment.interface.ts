@@ -11,6 +11,8 @@ export interface RecordAdvanceInput {
   transactionId?: string;
   /** Payment advice or screenshot — uploaded for purpose loads/payment-proof. */
   proofFileKey?: string;
+  /** Who paid it (the person or company). */
+  paidBy?: string;
   paymentDate: string;
 }
 
@@ -26,7 +28,24 @@ export interface RecordBalanceInput {
   heads?: PaymentHeads;
   /** Why less than what is owed is paid — required then; the gap is recorded as a deduction. */
   shortfallReason?: string;
+  /** Who paid it (the person or company). */
+  paidBy?: string;
   paymentDate: string;
+}
+
+/** U94: correcting a recorded payment from the ledger. Null clears an optional field. */
+export interface UpdatePaymentInput {
+  paymentDate?: string;
+  paymentMode?: PaymentMode | null;
+  utrReference?: string | null;
+  transactionId?: string | null;
+  account?: string | null;
+  paidBy?: string | null;
+  proofFileKey?: string | null;
+  /** The advance on an own-transporter / indent load only. */
+  amount?: number;
+  /** Why it was changed — kept with the edit. */
+  reason?: string;
 }
 
 /** Loadsmart's invoice lookup — set by the Loadsmart ops module, which owns the invoices. */

@@ -37,6 +37,14 @@ export class LoadActivityService {
     }
   }
 
+  /** Display names for user ids (who recorded a payment, who added a charge) — one lookup. */
+  async namesOf(userIds: (string | null | undefined)[]): Promise<Map<string, string | null>> {
+    const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
+    if (!ids.length) return new Map();
+    const users = await this.authService.getUsersByIds(ids);
+    return new Map(users.map((user) => [user.id, user.fullName ?? null]));
+  }
+
   /** Resolves each row's actorId to a display name/role via one batched lookup — fixed at 2
    *  queries total (activities + one `IN` lookup for every distinct actor) regardless of how
    *  long the timeline is. Backs both this module's GET /loads/:loadId/activities and the

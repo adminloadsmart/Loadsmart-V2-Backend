@@ -161,6 +161,29 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadCancelService,
   );
   consoleViews.setStorage(deps.storageService);
+  // A cancelled Loadsmart load: the people running it on the console are told who cancelled it.
+  deps.loadCancelService.setCancelledHook(async (load, by, cancellation) => {
+    const found = await repository.sourcings.findOne({
+      where: { loadId: load.id },
+      select: { id: true, placementOwnerId: true, trackingOwnerId: true },
+    });
+    if (!found) return; // not a Loadsmart load
+    const who = by === 'shipper' ? 'the shipper' : 'Loadsmart';
+    const notice = {
+      type: 'load.cancelled',
+      title: `Cancelled by ${by === 'shipper' ? 'shipper' : 'Loadsmart'} — ${load.code}`,
+      body: `${load.code} was cancelled by ${who} at ${cancellation.fromStage.replace(/_/g, ' ')} (reason: ${cancellation.reasonCode}). The brokers, transporters and driver have been told.`,
+      loadId: load.id,
+      metadata: { cancellationId: cancellation.id, cancelledBy: by, sourcingId: found.id },
+    };
+    const owners = await staffNotifier.notifyUsers(
+      [found.placementOwnerId, found.trackingOwnerId].filter(
+        (id) => id !== cancellation.cancelledBy,
+      ),
+      notice,
+    );
+    if (!owners && by === 'shipper') await staffNotifier.notifyPermission([LS_PLACEMENT], notice);
+  });
 
   // Hooks into the loads module: a market post (or a rejected indent) opens a sourcing, which goes
   // to the next Placement member on duty.
@@ -226,8 +249,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     if (to === 'truck_assigned' && load.route !== 'loadsmart') {
       await sourcing.markLostIfAssignedElsewhere(load);
     }
-    // The shipper cancelled the load (Super Admin approved, if Loadsmart had won it): Loadsmart's
-    // side closes too.
+    // The load was cancelled (by the shipper, or Loadsmart's admin): Loadsmart's side closes too.
     if (to === 'cancelled') await sourcing.markCancelled(load);
   });
 

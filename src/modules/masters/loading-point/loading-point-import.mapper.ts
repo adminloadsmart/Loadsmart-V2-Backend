@@ -24,7 +24,7 @@ export function buildLoadingPointImportSample(): Promise<Buffer> {
     columns: TEMPLATE_COLUMNS,
     notes: [
       'A loading point with the same Title and PIN as an earlier row, or an existing loading point, is reported and skipped.',
-      'Latitude and Longitude are optional; without them the point is saved as a manual address. Pin it on the map in the app later for geofencing.',
+      'Latitude and Longitude are optional; without them the point is pinned from its address (city, state, PIN). A row whose Latitude/Longitude fall more than 50 km from its City and PIN is rejected.',
     ],
   });
 }

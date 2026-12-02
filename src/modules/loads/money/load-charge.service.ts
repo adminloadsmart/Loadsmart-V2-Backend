@@ -20,6 +20,27 @@ export interface AddTransporterChargeInput {
   proofFileKey: string;
 }
 
+export interface UpdateTransporterChargeInput {
+  head?: TransporterChargeHead;
+  amount?: number;
+  remark?: string | null;
+  proofFileKey?: string;
+  reason?: string;
+}
+
+/** Can the shipper's team still change this charge? Null when it can, else why not. */
+export function chargeLockedReason(
+  charge: Pick<LoadChargeEntity, 'raisedByParty' | 'status'>,
+  load: Pick<LoadEntity, 'balancePaidAt'>,
+): string | null {
+  if (charge.raisedByParty !== 'shipper') {
+    return 'Loadsmart raised this charge — ask about it instead of editing it';
+  }
+  if (charge.status !== 'approved') return `This charge is ${charge.status}`;
+  if (load.balancePaidAt) return 'The balance is paid — the charge can no longer change';
+  return null;
+}
+
 /**
  * Charges on an own-transporter or indent load: "the shipper adds charges with proof — a photo or
  * document with each charge". The shipper pays them to the transporter with the balance, so a
@@ -39,6 +60,83 @@ export class LoadChargeService {
     private readonly now: () => Date = () => new Date(),
   ) {
     this.charges = dataSource.getRepository(LoadChargeEntity);
+  }
+
+  /** U94: the shipper's team corrects a charge it added (head, amount, remark, proof) until the
+   *  balance is paid. Every change is on the load's timeline and in the audit log. */
+  async update(
+    tenantId: string,
+    actorId: string,
+    actorRole: string,
+    loadId: string,
+    chargeId: string,
+    input: UpdateTransporterChargeInput,
+  ): Promise<LoadChargeEntity> {
+    try {
+      const load = await this.loadRepository.findById(tenantId, loadId);
+      if (!load) throw new NotFoundError(`Load ${loadId} not found`);
+      const charge = await this.charges.findOneBy({ id: chargeId, tenantId, loadId });
+      if (!charge) throw new NotFoundError(`Charge ${chargeId} not found`);
+      const locked = chargeLockedReason(charge, load);
+      if (locked) throw new ConflictError(locked);
+      const head = input.head ?? charge.chargeType;
+      const remark = input.remark === undefined ? charge.note : input.remark?.trim() || null;
+      if (head === 'other' && !remark) {
+        throw new ValidationError('Add a remark for a charge under "other"');
+      }
+      if (input.proofFileKey) {
+        await assertConfirmedUpload(
+          this.storageService,
+          tenantId,
+          actorRole,
+          input.proofFileKey,
+          'loads/charge-proof',
+        );
+      }
+      const changes: Partial<LoadChargeEntity> = {
+        chargeType: head,
+        note: remark,
+        ...(input.amount !== undefined ? { amount: String(input.amount) } : {}),
+        ...(input.proofFileKey ? { proofFileKey: input.proofFileKey } : {}),
+      };
+      const before = {
+        head: charge.chargeType,
+        amount: charge.amount,
+        remark: charge.note,
+        proofFileKey: charge.proofFileKey,
+      };
+      await this.charges.update({ id: charge.id }, changes);
+      if (input.proofFileKey) {
+        await this.documents.save(
+          tenantId,
+          load,
+          { updatedBy: actorId },
+          { userId: actorId, source: 'web' },
+          [{ docType: 'charge_proof', fileKey: input.proofFileKey }],
+        );
+      }
+      const after = { ...before, ...input, head, remark };
+      await this.loadActivityService.record(
+        tenantId,
+        loadId,
+        actorId,
+        'CHARGE_UPDATED',
+        null,
+        head,
+        { chargeId, before, after, reason: input.reason ?? null },
+      );
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'LOAD_CHARGE_UPDATED',
+        resourceType: 'load_charge',
+        oldData: { id: chargeId, ...before },
+        newData: { id: chargeId, ...after },
+      });
+      return (await this.charges.findOneBy({ id: chargeId }))!;
+    } catch (error) {
+      rethrow(error, 'Failed to update the charge');
+    }
   }
 
   listForLoad(tenantId: string, loadId: string): Promise<LoadChargeEntity[]> {
