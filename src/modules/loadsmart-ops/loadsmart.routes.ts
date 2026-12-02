@@ -480,7 +480,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.raiseCharge),
     asyncHandler(c.raiseCharge),
   );
-  // The second approval: Super Admin, after the shipper has approved the charge.
+  // The first approval: Super Admin, before the charge goes to the shipper.
   router.post(
     '/loads/:loadId/ls-charges/:chargeId/admin-decision',
     team(LS_MONEY_APPROVE),
@@ -726,6 +726,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
   router.get('/all-loads', anyTeam, validate(v.allLoads), asyncHandler(c.allLoads));
   router.get('/all-loads/:loadId', anyTeam, validate(v.load), asyncHandler(c.loadPanel));
   router.get('/approvals', team(LS_MONEY_APPROVE), asyncHandler(c.approvals));
+  // Charges Tracking raised (with proof), waiting for Super Admin before the shipper sees them.
+  router.get(
+    '/charge-approvals',
+    team(LS_MONEY_APPROVE),
+    validate(v.chargeApprovals),
+    asyncHandler(c.chargeApprovals),
+  );
   // A shipper's cancellation of a load Loadsmart has won waits for Super Admin.
   router.get(
     '/cancellation-requests',

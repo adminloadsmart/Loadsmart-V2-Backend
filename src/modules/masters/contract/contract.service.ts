@@ -4,6 +4,7 @@ import { toIstDateString } from '../../../shared/utils/ist-time';
 import { buildCsv, CSV_EXPORT_MAX_ROWS, CsvColumn } from '../../../shared/utils/csv';
 import { AuditService } from '../../audit/audit.service';
 import { TransporterService } from '../transporter/transporter.service';
+import { MasterUsageRepository } from '../masters.usage';
 import { MasterRecordSource } from '../transporter/transporter.types';
 import { TransporterContractEntity } from './entities/transporter-contract.entity';
 import { ContractRepository } from './contract.repository';
@@ -96,7 +97,18 @@ export class ContractService {
     private readonly repository: ContractRepository,
     private readonly transporterService: TransporterService,
     private readonly audit: AuditService,
+    private readonly usage: MasterUsageRepository,
   ) {}
+
+  /** Delete guard — blocked while a load priced from this contract is still running. */
+  private async assertNotInUse(tenantId: string, id: string) {
+    const activeLoads = await this.usage.activeLoads(tenantId, { kind: 'contract', id });
+    if (activeLoads.length)
+      throw new ConflictError(
+        `Contract is in use right now — ${activeLoads[0].code} is still running, so it cannot be deleted`,
+        { activeLoads },
+      );
+  }
 
   private async assertTransporterUsable(tenantId: string, transporterId: string) {
     const transporter = await this.transporterService.getTransporter(tenantId, transporterId);
@@ -292,6 +304,7 @@ export class ContractService {
     try {
       const existing = await this.repository.findById(tenantId, id);
       if (!existing) throw new NotFoundError(`Contract ${id} not found`);
+      await this.assertNotInUse(tenantId, id);
       await this.repository.softDelete(tenantId, id, actorId);
       await this.audit.log({
         tenantId,

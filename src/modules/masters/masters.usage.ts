@@ -16,6 +16,7 @@ export type MasterUsageTarget =
   | { kind: 'transporter'; id: string }
   | { kind: 'loading_point'; id: string }
   | { kind: 'product'; id: string }
+  | { kind: 'contract'; id: string }
   | { kind: 'delivery_points'; ids: string[] };
 
 export interface ActiveLoadRef {
@@ -101,6 +102,9 @@ export class MasterUsageRepository {
           { targetId: target.id },
         );
       }
+      case 'contract':
+        // Indent postings carry the contract they were priced from.
+        return query.andWhere('usagePosting.contract_id = :targetId', { targetId: target.id });
       case 'delivery_points':
         return query.andWhere(
           new Brackets((qb) =>

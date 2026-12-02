@@ -35,8 +35,9 @@ export const TRANSPORTER_CHARGE_HEADS = CHARGE_HEADS.filter(
 export type TransporterChargeHead = (typeof TRANSPORTER_CHARGE_HEADS)[number];
 
 /** `queried`: the shipper asked about it (with a reason); Loadsmart's reply puts it back to
- *  `raised`. `pending_admin`: a Loadsmart-raised charge the shipper approved (or pre-approved) that
- *  now waits for Super Admin — only `approved` counts toward the invoice and the carrier's pay. */
+ *  `raised`. `pending_admin`: a Loadsmart-raised charge waiting for Super Admin (platform admin), before
+ *  the shipper sees it; approved, it goes to the shipper as `raised`. The shipper's approval is
+ *  final — only `approved` counts toward the invoice and the carrier's pay. */
 export const CHARGE_STATUSES = [
   'raised',
   'queried',

@@ -24,7 +24,7 @@ import { LoadPaymentEntity } from '../entities/load-payment.entity';
 import type { AmountDue } from '../utils/trip-view';
 import { MONEY_LOAD_STATUSES } from '../utils/loads.types';
 import { ShipperAction, shipperActionFor } from '../utils/shipper-action';
-import { shipperAdvanceCharges } from '../money/charge-paid-with';
+import { shipperAdvanceCharges, shownToShipper } from '../money/charge-paid-with';
 import {
   RecordAdvanceInput,
   RecordBalanceInput,
@@ -409,7 +409,8 @@ export class LoadPaymentService {
         route: load.route,
         ...moneySummary(load, payments, charges),
         payments,
-        chargeItems: charges,
+        // A charge Loadsmart raised is not shown before Super Admin approves it.
+        chargeItems: charges.filter(shownToShipper),
       };
     } catch (error) {
       rethrow(error, 'Failed to read the load money');

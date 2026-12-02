@@ -25,6 +25,21 @@ export const PRODUCT_PACKAGINGS = [
   'coils',
 ] as const;
 
+export type ProductPackaging = (typeof PRODUCT_PACKAGINGS)[number];
+
+/** How each suggested packaging reads in the pickers (GET /masters/products/packagings). */
+export const PRODUCT_PACKAGING_LABELS: Record<ProductPackaging, string> = {
+  bags: 'Bags',
+  drums: 'Drums',
+  pallets: 'Pallets',
+  pieces: 'Pieces',
+  boxes: 'Boxes',
+  cartons: 'Cartons',
+  tonnes: 'Loose (by tonne)',
+  bundles: 'Bundles',
+  coils: 'Coils',
+};
+
 /** Suggested "Unit" values (stored in billing_unit, which stays free text for older rows). */
 export const PRODUCT_UNITS = ['MT', 'KG', 'QTL', 'PCS', 'LTR', 'CBM'] as const;
 

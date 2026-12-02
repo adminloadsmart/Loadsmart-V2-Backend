@@ -10,29 +10,39 @@ const loading = (overrides: Record<string, unknown> = {}) =>
     chargeType: 'loading',
     status: 'approved',
     amount: '500.00',
-    adminDecidedAt: before,
+    decidedAt: before,
     partnerPaymentId: null,
     ...overrides,
   }) as never;
 
 describe('what the shipper pays a charge with', () => {
-  it('a loading charge goes with the advance while it is unpaid', () => {
-    expect(
-      shipperPaidWith(loading({ status: 'raised', adminDecidedAt: null }), { advancePaidAt: null }),
-    ).toBe('advance');
+  it('nothing is promised before the charge is approved', () => {
+    for (const status of ['pending_admin', 'raised', 'queried', 'rejected']) {
+      expect(
+        shipperPaidWith(loading({ status, decidedAt: null }), { advancePaidAt: null }),
+      ).toBeNull();
+      expect(carrierPaidWith(loading({ status }), null)).toBeNull();
+    }
+  });
+
+  it('an approved loading charge goes with the advance while it is unpaid', () => {
     expect(shipperPaidWith(loading(), { advancePaidAt: null })).toBe('advance');
+  });
+
+  it('the reported case: advance paid before the final approval — balance, everywhere', () => {
+    expect(shipperPaidWith(loading({ decidedAt: after }), { advancePaidAt: paidAt })).toBe(
+      'balance',
+    );
+    expect(shipperAdvanceCharges([loading({ decidedAt: after })], { advancePaidAt: paidAt })).toBe(
+      0,
+    );
   });
 
   it('approved before the advance was paid: with the advance; after: with the balance', () => {
     expect(shipperPaidWith(loading(), { advancePaidAt: paidAt })).toBe('advance');
-    expect(shipperPaidWith(loading({ adminDecidedAt: after }), { advancePaidAt: paidAt })).toBe(
+    expect(shipperPaidWith(loading({ decidedAt: after }), { advancePaidAt: paidAt })).toBe(
       'balance',
     );
-    expect(
-      shipperPaidWith(loading({ status: 'pending_admin', adminDecidedAt: null }), {
-        advancePaidAt: paidAt,
-      }),
-    ).toBe('balance');
   });
 
   it('unloading-side charges go with the balance; rejected ones with nothing', () => {
@@ -45,7 +55,7 @@ describe('what the shipper pays a charge with', () => {
   it('the advance carries only the approved charges that go with it, in full', () => {
     const charges = [
       loading(),
-      loading({ amount: '200.00', adminDecidedAt: after }),
+      loading({ amount: '200.00', decidedAt: after }),
       loading({ chargeType: 'toll', amount: '300.00' }),
       loading({ status: 'pending_admin', amount: '900.00' }),
     ];

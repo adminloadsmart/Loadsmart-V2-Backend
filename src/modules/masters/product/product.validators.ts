@@ -6,10 +6,10 @@ import {
   PRODUCT_CLASSIFICATIONS,
   PRODUCT_CONVERSION_MODELS,
   PRODUCT_DIMENSION_UNITS,
-  PRODUCT_PACKAGINGS,
   PRODUCT_STATUSES,
 } from './product.types';
 import { archivedQuery } from '../../../shared/archive/archive-filter';
+import { packagingSchema } from './product-packaging';
 
 const uuid = z.string().uuid();
 const fields = {
@@ -18,7 +18,7 @@ const fields = {
     .string()
     .trim()
     .regex(/^\d{4,8}$/, 'HSN code must contain 4 to 8 digits'),
-  packaging: z.enum(PRODUCT_PACKAGINGS),
+  packaging: packagingSchema,
   invoiceValue: z.number().nonnegative(),
   standardRate: z.number().nonnegative(),
   billingUnit: z.string().trim().max(30),

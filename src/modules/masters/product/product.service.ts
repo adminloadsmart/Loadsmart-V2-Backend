@@ -1,3 +1,4 @@
+import { packagingOptions } from './product-packaging';
 import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
 import {
   hasPermission,
@@ -208,6 +209,15 @@ export class ProductService {
       rethrow(error, 'Failed to export products');
     }
   }
+  /** U56 · the packaging pickers' options: the suggested ones, then the shipper's own in use. */
+  async packagings(tenantId: string) {
+    try {
+      return { items: packagingOptions(await this.repository.packagingsInUse(tenantId)) };
+    } catch (error) {
+      rethrow(error, 'Failed to list packagings');
+    }
+  }
+
   async get(tenantId: string, id: string) {
     try {
       // Archived products stay readable — past loads link here.
@@ -229,6 +239,8 @@ export class ProductService {
       if (!existing) throw new NotFoundError(`Product ${id} not found`);
       if (input.status === 'active' && existing.approvalStatus !== 'approved')
         throw new ConflictError('Only approved products can be activated');
+      if (input.status === 'inactive' && existing.status !== 'inactive')
+        await this.assertNotInUse(tenantId, id, 'made inactive');
       const { subItems, ...fields } = input;
       const data = Object.fromEntries(
         Object.entries(fields).filter(([, value]) => value !== undefined),
@@ -348,13 +360,13 @@ export class ProductService {
       rethrow(error, 'Failed to transition product');
     }
   }
-  /** Delete guard — blocked while a load carrying this product is still running. Once every such
-   *  load is closed it is soft-deleted, so past loads keep showing it but new ones cannot pick it. */
-  private async assertNotInUse(tenantId: string, id: string) {
+  /** Delete / make-inactive guard — blocked while a load carrying this product is still running.
+   *  Once every such load is closed it can be retired; past loads keep showing it. */
+  private async assertNotInUse(tenantId: string, id: string, action: string) {
     const activeLoads = await this.usage.activeLoads(tenantId, { kind: 'product', id });
     if (activeLoads.length)
       throw new ConflictError(
-        `Product is in use right now — ${activeLoads[0].code} is still running, so it cannot be deleted`,
+        `Product is in use right now — ${activeLoads[0].code} is still running, so it cannot be ${action}`,
         { activeLoads },
       );
   }
@@ -362,7 +374,7 @@ export class ProductService {
     try {
       const existing = await this.repository.findById(tenantId, id);
       if (!existing) throw new NotFoundError(`Product ${id} not found`);
-      await this.assertNotInUse(tenantId, id);
+      await this.assertNotInUse(tenantId, id, 'deleted');
       await this.repository.softDelete(tenantId, id, actorId);
       await this.auditService.log({
         tenantId,
@@ -402,6 +414,8 @@ export class ProductService {
       if (!existing) throw new NotFoundError(`Product ${id} not found`);
       if (status === 'active' && existing.approvalStatus !== 'approved')
         throw new ConflictError('Only approved products can be activated');
+      if (status === 'inactive' && existing.status !== 'inactive')
+        await this.assertNotInUse(tenantId, id, 'made inactive');
       const value = await this.repository.update(tenantId, id, { status }, {}, id);
       if (!value) throw new NotFoundError(`Product ${id} not found`);
       await this.auditService.log({

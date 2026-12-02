@@ -22,6 +22,9 @@ const TENANT = 'tenant-1';
 const ARCHIVED_AT = new Date('2026-11-01T10:00:00.000Z');
 const audit = () =>
   ({ log: vi.fn() }) as unknown as AuditService & { log: ReturnType<typeof vi.fn> };
+const usageWith = (activeLoads: unknown[]) =>
+  ({ activeLoads: vi.fn().mockResolvedValue(activeLoads) }) as unknown as MasterUsageRepository;
+const RUNNING = [{ id: 'l-1', code: 'LOAD-1049', status: 'in_transit_unloading' }];
 
 describe('loading point archive / restore', () => {
   const point = { id: 'lp-1', tenantId: TENANT, title: 'Plant A', status: 'active' };
@@ -109,6 +112,7 @@ describe('contract restore', () => {
       } as unknown as ContractRepository,
       activeTransporter,
       audit(),
+      usageWith([]),
     );
     await expect(svc.restore(TENANT, 'actor', 'ct-1')).rejects.toThrow(/P1 on this lane/);
     expect(restore).not.toHaveBeenCalled();
@@ -126,6 +130,7 @@ describe('contract restore', () => {
       } as unknown as ContractRepository,
       activeTransporter,
       auditService,
+      usageWith([]),
     );
     const view = await svc.restore(TENANT, 'actor', 'ct-1');
     expect(restore).toHaveBeenCalledWith(TENANT, 'ct-1', 'actor');
@@ -133,6 +138,71 @@ describe('contract restore', () => {
     expect(auditService.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'TRANSPORTER_CONTRACT_RESTORED' }),
     );
+  });
+});
+
+describe('contract delete while a load is running', () => {
+  const live = { id: 'ct-1', tenantId: TENANT, transporterId: 'tr-1', deletedAt: null };
+  function contractService(activeLoads: unknown[]) {
+    const softDelete = vi.fn();
+    const svc = new ContractService(
+      {
+        findById: vi.fn().mockResolvedValue(live),
+        softDelete,
+      } as unknown as ContractRepository,
+      {} as RealTransporterService,
+      audit(),
+      usageWith(activeLoads),
+    );
+    return { svc, softDelete };
+  }
+
+  it('is blocked while a load priced from it is still running', async () => {
+    const { svc, softDelete } = contractService(RUNNING);
+    await expect(svc.delete(TENANT, 'actor', 'ct-1')).rejects.toBeInstanceOf(ConflictError);
+    await expect(svc.delete(TENANT, 'actor', 'ct-1')).rejects.toThrow(/LOAD-1049/);
+    expect(softDelete).not.toHaveBeenCalled();
+  });
+
+  it('archives once no running load uses it', async () => {
+    const { svc, softDelete } = contractService([]);
+    await svc.delete(TENANT, 'actor', 'ct-1');
+    expect(softDelete).toHaveBeenCalledWith(TENANT, 'ct-1', 'actor');
+  });
+});
+
+describe('product make inactive while a load is running', () => {
+  const product = { id: 'p-1', status: 'active', approvalStatus: 'approved' };
+  function productService(activeLoads: unknown[]) {
+    const update = vi.fn().mockResolvedValue({ ...product, status: 'inactive' });
+    const svc = new ProductService(
+      { findById: vi.fn().mockResolvedValue(product), update } as unknown as ProductRepository,
+      audit(),
+      usageWith(activeLoads),
+    );
+    return { svc, update };
+  }
+
+  it('blocks the status toggle while a running load carries it', async () => {
+    const { svc, update } = productService(RUNNING);
+    await expect(svc.setStatus(TENANT, 'actor', 'p-1', 'inactive')).rejects.toThrow(
+      /LOAD-1049 is still running, so it cannot be made inactive/,
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('blocks status inactive sent through the edit endpoint too', async () => {
+    const { svc, update } = productService(RUNNING);
+    await expect(svc.update(TENANT, 'actor', 'p-1', { status: 'inactive' })).rejects.toThrow(
+      /LOAD-1049/,
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('makes it inactive once no running load carries it', async () => {
+    const { svc, update } = productService([]);
+    await svc.setStatus(TENANT, 'actor', 'p-1', 'inactive');
+    expect(update).toHaveBeenCalled();
   });
 });
 

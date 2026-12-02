@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isoDateSchema } from '../../../shared/utils/date';
 import { humanName } from '../../../shared/validators/name';
+import { packagingSchema } from '../../masters/product/product-packaging';
 import {
   BALANCE_PAID_BY,
   NOTE_MAX_LENGTH,
@@ -22,7 +23,8 @@ const transporterPhone = z
   .trim()
   .transform((value) => value.replace(/[\s-]/g, ''))
   .refine((value) => /^\d{10,15}$/.test(value), 'Expected a 10-15 digit mobile number');
-const packaging = z.enum(['bags', 'drums', 'pallets', 'pieces', 'boxes', 'cartons', 'tonnes']);
+// One of the suggested packagings or the shipper's own ("+ Add packaging").
+const packaging = packagingSchema;
 const dateTime = z.string().datetime({ offset: true });
 
 /** The IST calendar day of a moment, YYYY-MM-DD. */

@@ -170,6 +170,12 @@ export function createDocsRouter(): Router {
   // trade-off — every real API route keeps the strict default untouched.
   router.use((_req, res, next) => {
     res.removeHeader('Content-Security-Policy');
+    // Never cache the docs: Cloudflare otherwise keeps swagger-ui-init.js at the edge for hours,
+    // so staging's Swagger page showed the API as it was before a deploy. The CDN headers survive
+    // express.static (which rewrites Cache-Control on the UI bundle files).
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
     next();
   });
 
@@ -177,11 +183,14 @@ export function createDocsRouter(): Router {
     res.json(document);
   });
 
+  // The page fetches the live spec from /docs/openapi.json rather than embedding it (1.3 MB) in
+  // swagger-ui-init.js — what it shows is always what this server serves.
   router.use(
     '/',
     swaggerUi.serve,
-    swaggerUi.setup(document, {
+    swaggerUi.setup(undefined, {
       customSiteTitle: 'Loadsmart API Docs',
+      swaggerUrl: '/docs/openapi.json',
       swaggerOptions: { persistAuthorization: true },
     }),
   );
