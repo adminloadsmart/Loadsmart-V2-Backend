@@ -592,7 +592,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.raiseCharge,
     description:
-      "Tracking raises a charge (type, amount, optional remark; the proof file is optional). The shipper approves, rejects or queries it first (a head the shipper pre-approved skips this step), then Super Admin decides — only an admin-approved charge reaches the invoice and the carrier's pay.",
+      'Tracking raises a charge (type, amount, optional remark; the proof file is optional). Raised by Tracking, it waits for platform admin (`pending_admin`) to approve or reject it on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision; raised by platform admin, it is admin-approved on creation (`raised`) and goes straight to the shipper. The shipper then approves (final), rejects or queries it.',
   },
   {
     method: 'post',
