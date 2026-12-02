@@ -43,7 +43,16 @@ const trip = z
     vehicleNumber: z.string().regex(/^[A-Z0-9]{6,12}$/),
     driverPhone: z.string().regex(/^[6-9]\d{9}$/),
     lrNumber: z.string().trim().max(50).optional(),
-    vahanStatus: z.enum(['verified', 'non_compliant']).optional(),
+    vahanStatus: z
+      .enum(['verified', 'non_compliant', 'not_found', 'manual_review', 'unavailable'])
+      .optional(),
+    /** The RC photo uploaded on the review screen; required when VAHAN couldn't verify. */
+    rcKey: z
+      .string()
+      .trim()
+      .max(500)
+      .refine((key) => key.startsWith('masters/vehicle/') && !key.includes('..'), 'Upload the RC')
+      .optional(),
     loading: z.object({ reportingAt: isoDateTime.optional() }).optional(),
     delivery: z
       .discriminatedUnion('mode', [
@@ -75,6 +84,12 @@ const trip = z
       .object({ number: z.string().trim().min(1).max(30), validTill: isoDateTime.optional() })
       .optional(),
   })
+  .refine(
+    (value) =>
+      !['not_found', 'manual_review', 'unavailable'].includes(value.vahanStatus ?? '') ||
+      !!value.rcKey,
+    { message: "Upload the RC: VAHAN couldn't verify this truck", path: ['rcKey'] },
+  )
   .refine((value) => value.destination.kind !== 'customer_address' || !!value.customerId, {
     message: "A customer delivery point needs the trip's customer",
     path: ['destination'],

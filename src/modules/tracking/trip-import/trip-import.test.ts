@@ -5,6 +5,7 @@ import type { TripImportRepository } from './trip-import.repository';
 import { checkTripRow } from './trip-import.rules';
 import { TripImportDeps, TripImportService } from './trip-import.service';
 import type { TripImportMasterPlace, TripImportTrip } from './trip-import.types';
+import { tripImportValidators } from './trip-import.validators';
 
 const TENANT = 'tenant-1';
 const NOW = new Date('2026-12-02T10:00:00+05:30');
@@ -132,7 +133,7 @@ describe('trip import preview', () => {
     );
   });
 
-  it('sends a truck VAHAN cannot find to Create trip, and only warns on expired papers', async () => {
+  it('asks for the RC of a truck VAHAN cannot find, and only warns on expired papers', async () => {
     const checkVahan = vi
       .fn()
       .mockResolvedValueOnce({ status: 'not_found', registrationNumber: 'MH04AB1234', papers: {} })
@@ -146,18 +147,21 @@ describe('trip import preview', () => {
       ',Jamshedpur Plant,,Bhiwandi Warehouse,,MH04AB1234,9876543210,,',
       ',Jamshedpur Plant,,Bhiwandi Warehouse,,MH04AB9999,9876543211,,',
     );
-    expect(result.rows[0].status).toBe('invalid');
-    expect(result.rows[0].errors[0].message).toMatch(/Not found on VAHAN/);
-    expect(result.rows[1].status).toBe('warning');
+    expect(result.rows[0]).toMatchObject({ status: 'warning', needsRc: true, errors: [] });
+    expect(result.rows[0].warnings[0].message).toMatch(/Not found on VAHAN — upload the RC/);
+    expect(result.rows[0].trip?.vahanStatus).toBe('not_found');
+    expect(result.rows[1]).toMatchObject({ status: 'warning', needsRc: false });
     expect(result.rows[1].trip?.vahanStatus).toBe('non_compliant');
   });
 
-  it('flags VAHAN being down on the row instead of failing the file', async () => {
+  it('asks for the RC when VAHAN is down, instead of failing the file', async () => {
     const { preview } = fixture({
       vahan: { checkVahan: vi.fn().mockRejectedValue(new ServiceUnavailableError('down')) },
     });
     const result = await preview(',Jamshedpur Plant,,Bhiwandi,,MH04AB1234,9876543210,,');
-    expect(result.rows[0].errors[0].message).toMatch(/VAHAN couldn't be reached/);
+    expect(result.rows[0].needsRc).toBe(true);
+    expect(result.rows[0].trip?.vahanStatus).toBe('unavailable');
+    expect(result.rows[0].warnings[0].message).toMatch(/VAHAN couldn't be reached/);
   });
 
   it('allows one running trip per truck in the file', async () => {
@@ -252,6 +256,32 @@ describe('trip import', () => {
       status: 'failed',
       message: 'MH04AB9999 is already on trip TRP-0002',
     });
+  });
+
+  it("sends an RC-checked trip on, but not with another organization's RC", async () => {
+    const { service, deps } = fixture();
+    vi.mocked(deps.trips.createTrip).mockResolvedValue({ ok: true, tripId: 't-1', code: 'T-1' });
+    const actor = { id: 'user-1', permissions: [] };
+    const own = `masters/vehicle/${TENANT}/rc.jpg`;
+    const report = await service.import(TENANT, actor, [
+      { ...trip('MH04AB1234'), vahanStatus: 'not_found', rcKey: own },
+      { ...trip('MH04AB9999'), vahanStatus: 'not_found', rcKey: 'masters/vehicle/other/rc.jpg' },
+    ]);
+    expect(deps.trips.createTrip).toHaveBeenCalledTimes(1);
+    expect(deps.trips.createTrip).toHaveBeenCalledWith(
+      TENANT,
+      actor,
+      expect.objectContaining({ vahanStatus: 'not_found', rcKey: own }),
+    );
+    expect(report.results[1]).toMatchObject({ status: 'failed' });
+  });
+
+  it('needs the RC when the trip says VAHAN could not verify the truck', () => {
+    const source = { ...plant, id: '00000000-0000-4000-8000-000000000001' };
+    const body = { trips: [{ ...trip('MH04AB1234'), source, vahanStatus: 'not_found' }] };
+    expect(tripImportValidators.importTrips.safeParse({ body }).success).toBe(false);
+    body.trips[0] = { ...body.trips[0], rcKey: 'masters/vehicle/t/rc.jpg' } as never;
+    expect(tripImportValidators.importTrips.safeParse({ body }).success).toBe(true);
   });
 
   it('fails a row whose master was removed since the preview', async () => {
