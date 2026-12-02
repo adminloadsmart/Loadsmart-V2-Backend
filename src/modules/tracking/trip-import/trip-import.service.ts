@@ -137,7 +137,7 @@ export class TripImportService {
         `Up to ${TRIP_IMPORT_MAX_ROWS} trips per file. Upload shows a preview first; nothing is saved until you confirm.`,
         "Source and Destination: a name saved in your masters is used as it is. Anything else is searched on Google, and on import it is added to your masters (Loading points, or the customer's delivery points) with its map pin and a 2 km geofence. Add the PIN to help Google find the right place.",
         "With a Customer, the Destination is one of that customer's delivery points; without one, it is a Loading point.",
-        'Every truck is checked on VAHAN and every licence (with a date of birth) on SARATHI. A truck VAHAN cannot verify, or a licence SARATHI cannot confirm, needs photos: add that trip from Create trip instead.',
+        'Every truck is checked on VAHAN and every licence (with a date of birth) on SARATHI. For a truck VAHAN cannot verify, upload its RC on the review screen and the trip goes for a manual check. A licence SARATHI cannot confirm needs photos: add that trip from Create trip instead.',
         'Dates are DD-MM-YYYY and times 24-hour HH:MM, India time. Give either a delivery reporting date and time or an appointment, not both.',
         'One running trip per truck and per driver: a truck already on a trip is reported when you import.',
       ],
@@ -219,7 +219,8 @@ export class TripImportService {
           vehicleNumber: result.trip.vehicleNumber || null,
           driverPhone: result.trip.driverPhone || null,
         };
-        if (errors.length) return { ...base, status: 'invalid', errors, warnings, trip: null };
+        if (errors.length)
+          return { ...base, status: 'invalid', needsRc: false, errors, warnings, trip: null };
 
         let customer: TripImportCustomer | null = null;
         if (result.customer) {
@@ -280,7 +281,7 @@ export class TripImportService {
         errors.push(...vahan.errors, ...licence.errors);
         warnings.push(...vahan.warnings, ...licence.warnings);
         if (errors.length || !source || !destination)
-          return { ...base, status: 'invalid', errors, warnings, trip: null };
+          return { ...base, status: 'invalid', needsRc: false, errors, warnings, trip: null };
 
         const driver = result.trip.driver
           ? {
@@ -300,6 +301,7 @@ export class TripImportService {
         return {
           ...base,
           status: warnings.length ? 'warning' : 'ready',
+          needsRc: vahan.needsRc,
           errors,
           warnings,
           trip,
@@ -366,6 +368,9 @@ export class TripImportService {
     for (const [index, trip] of trips.entries()) {
       const base = { index, vehicleNumber: trip.vehicleNumber };
       try {
+        // The RC must be one this organization uploaded (storage keys carry the tenant).
+        if (trip.rcKey && !trip.rcKey.startsWith(`masters/vehicle/${tenantId}/`))
+          throw new ValidationError('Upload the RC again: this file is not from your account');
         if (trip.customerId && !(await this.repository.customerExists(tenantId, trip.customerId)))
           throw new NotFoundError('This customer is no longer in your masters');
         const sourceId = await masterId(trip.source, trip.customerId);
@@ -482,12 +487,18 @@ export class TripImportService {
     };
   }
 
-  /** VAHAN as Create trip reads it: a truck VAHAN can't confirm needs its RC photo, which a sheet
-   *  can't carry, so that row is sent to Create trip; expired papers only warn. */
+  /** VAHAN as Create trip reads it: a truck VAHAN can't confirm (not found, or VAHAN down) needs
+   *  its RC photo, uploaded on the review screen, and then goes for a manual check; expired
+   *  papers only warn. */
   private async checkVahan(
     vehicleNumber: string,
     now: Date,
-  ): Promise<{ status: TripVahanStatus; errors: TripImportIssue[]; warnings: TripImportIssue[] }> {
+  ): Promise<{
+    status: TripVahanStatus;
+    needsRc: boolean;
+    errors: TripImportIssue[];
+    warnings: TripImportIssue[];
+  }> {
     const column = 'Truck number';
     let status: TripVahanStatus;
     let expired: string[] = [];
@@ -504,32 +515,24 @@ export class TripImportService {
       if (!(error instanceof ServiceUnavailableError)) throw error;
       status = 'unavailable';
     }
-    if (status === 'not_found')
+    if (status === 'not_found' || status === 'unavailable')
       return {
         status,
-        errors: [
+        needsRc: true,
+        errors: [],
+        warnings: [
           {
             column,
             message:
-              'Not found on VAHAN — check the number, or add this trip from Create trip with the RC',
+              status === 'not_found'
+                ? 'Not found on VAHAN — upload the RC to create this trip for a manual check'
+                : "VAHAN couldn't be reached — upload the RC to create this trip for a manual check",
           },
         ],
-        warnings: [],
-      };
-    if (status === 'unavailable')
-      return {
-        status,
-        errors: [
-          {
-            column,
-            message:
-              "VAHAN couldn't be reached — try the upload again, or add this trip from Create trip with the RC",
-          },
-        ],
-        warnings: [],
       };
     return {
       status,
+      needsRc: false,
       errors: [],
       warnings: expired.length ? [{ column, message: expired.join(' · ') }] : [],
     };

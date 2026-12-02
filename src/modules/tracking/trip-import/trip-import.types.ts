@@ -46,6 +46,10 @@ export interface TripImportTrip {
   driverPhone: string;
   lrNumber?: string;
   vahanStatus?: TripVahanStatus;
+  /** The truck's RC photo (storage key, masters/vehicle/<tenant>/…), uploaded on the review
+   *  screen when VAHAN couldn't verify the truck — the trip then goes for a manual check, as
+   *  from Create trip. */
+  rcKey?: string;
   loading?: { reportingAt?: string };
   delivery?:
     | { mode: 'reporting'; reportingAt?: string }
@@ -69,8 +73,11 @@ export interface TripImportIssue {
 export interface TripImportPreviewRow {
   /** The sheet's own row number. */
   row: number;
-  /** ready: imports as is; warning: imports, with something to know; invalid: won't import. */
+  /** ready: imports as is; warning: imports, with something to know (or once its RC is
+   *  uploaded, see needsRc); invalid: won't import. */
   status: 'ready' | 'warning' | 'invalid';
+  /** VAHAN couldn't verify the truck: the row imports only with its RC photo (`trip.rcKey`). */
+  needsRc: boolean;
   errors: TripImportIssue[];
   warnings: TripImportIssue[];
   vehicleNumber: string | null;
