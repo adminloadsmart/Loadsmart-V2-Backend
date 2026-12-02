@@ -549,6 +549,15 @@ export class LsSourcingService extends LsServiceBase {
     input: PartnerBidInput,
   ): Promise<PartnerBidView> {
     if (actor.role === SALES_ROLE) throw new ConflictError('Bids from salespeople are not taken');
+    // A bid logged from the console names its truck (checked on VAHAN before it is saved). A
+    // decline, no truck or call back has none to give. WhatsApp bids come in by another path: an
+    // Accept carries no truck, and the partner is asked for it next.
+    if ((input.response ?? 'bid') === 'bid' && !input.vehicleNumber) {
+      throw new ValidationError('Truck number is mandatory to log a bid', {
+        reason: 'vehicle_missing',
+        field: 'vehicleNumber',
+      });
+    }
     return this.savePartnerBid(actor.id, sourcingId, input);
   }
 
@@ -645,8 +654,31 @@ export class LsSourcingService extends LsServiceBase {
       }
       // A truck already on a live trip (any tenant) can't be offered — refused here, before the
       // history row and the VAHAN call, rather than only later when the driver is named.
+      // The truck is checked on VAHAN before anything is saved: a truck VAHAN fails (not found,
+      // papers expired) is refused outright. VAHAN unreachable doesn't stop the bid — it is saved
+      // with truckVerified null and the check is run again later.
+      let truckVerified: boolean | null = null;
       if (response === 'bid' && vehicleNumber) {
         await this.memoService.assertTruckFree(sourcing.load, vehicleNumber);
+        const check = await this.verification.verifyTruck(
+          sourcing.tenantId,
+          sourcing.loadId,
+          vehicleNumber,
+        );
+        if (check.status === 'failed') {
+          // 409 like a busy truck: the number is well-formed, this truck just can't be used. The
+          // details say why, paper by paper, so the screen can show it and ask for another truck.
+          throw new ConflictError(
+            `Truck ${vehicleNumber} failed the VAHAN check (${check.failures.join('; ')}). Ask the broker for a different truck.`,
+            {
+              reason: 'vahan_failed',
+              vehicleNumber,
+              failures: check.failures,
+              verificationId: check.id,
+            },
+          );
+        }
+        truckVerified = truckVerifiedOf(check);
       }
       // Every response goes in the broker's history ("older offers remain in broker history").
       const history = await this.repository.partnerBidResponses.save(
@@ -681,15 +713,6 @@ export class LsSourcingService extends LsServiceBase {
       }
       if (rate === null) throw new ValidationError('A bid needs a rate');
 
-      let truckVerified: boolean | null = null;
-      if (vehicleNumber) {
-        const check = await this.verification.verifyTruck(
-          sourcing.tenantId,
-          sourcing.loadId,
-          vehicleNumber,
-        );
-        truckVerified = truckVerifiedOf(check);
-      }
       const live = await this.repository.partnerBids.findOneBy({
         sourcingId,
         partnerId: input.partnerId,
