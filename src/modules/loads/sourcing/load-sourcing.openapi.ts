@@ -48,15 +48,21 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
         'Allowed until bidding closes (1 hour before the truck reporting time); ' +
         '`reason` is optional; the shipper’s name is logged. The transporter must be ' +
         'one the posting went to. Quoting again revises the transporter’s live bid. The ' +
-        'first bid moves the load to Bids received.',
+        'first bid moves the load to Bids received. `vehicleNumber` is required and is checked ' +
+        'on VAHAN before the bid is saved.',
     ),
     request: { params: v.recordBid.shape.params, body: json(v.recordBid.shape.body) },
     responses: {
       201: { description: 'The bid' },
+      400: {
+        description: 'Truck number is mandatory to log a bid (reason `vehicle_missing`)',
+        ...errorContent,
+      },
       409: {
         description:
           'Too early or bidding closed, not a market load, truck already assigned, transporter ' +
-          'not sent this load, or the truck is on another live load',
+          'not sent this load, the truck is on another live load, or the truck failed the VAHAN ' +
+          'check (reason `vahan_failed`, with `failures`)',
         ...errorContent,
       },
     },

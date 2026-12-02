@@ -16,6 +16,7 @@ import { LoadStageService } from '../loads/core/load-stage.service';
 import {
   LoadVerificationService,
   truckVerifiedOf,
+  vahanFailedError,
 } from '../loads/verification/load-verification.service';
 import { LsPartnerBidEntity } from './entities/ls-partner-bid.entity';
 import { LsPartnerEntity } from './entities/ls-partner.entity';
@@ -665,19 +666,7 @@ export class LsSourcingService extends LsServiceBase {
           sourcing.loadId,
           vehicleNumber,
         );
-        if (check.status === 'failed') {
-          // 409 like a busy truck: the number is well-formed, this truck just can't be used. The
-          // details say why, paper by paper, so the screen can show it and ask for another truck.
-          throw new ConflictError(
-            `Truck ${vehicleNumber} failed the VAHAN check (${check.failures.join('; ')}). Ask the broker for a different truck.`,
-            {
-              reason: 'vahan_failed',
-              vehicleNumber,
-              failures: check.failures,
-              verificationId: check.id,
-            },
-          );
-        }
+        if (check.status === 'failed') throw vahanFailedError(vehicleNumber, check, 'broker');
         truckVerified = truckVerifiedOf(check);
       }
       // Every response goes in the broker's history ("older offers remain in broker history").
