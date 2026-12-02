@@ -17,18 +17,18 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
 
   it('sends the generic card for stages without a notification of their own', async () => {
     const { notify, enqueued } = notifier();
-    for (const to of [
-      'bids_received',
-      'in_transit_loading',
-      'invoice_generated',
-      'payment',
-      'closed',
-    ] as const) {
-      await notify({ kind: 'stage_changed', tenantId: 'tenant-1', loadId: 'load-1', to, at });
+    for (const to of ['bids_received', 'invoice_generated', 'payment', 'closed'] as const) {
+      await notify({
+        kind: 'stage_changed',
+        tenantId: 'tenant-1',
+        loadId: 'load-1',
+        to,
+        at,
+        actorType: 'system',
+      });
     }
     expect(enqueued.map((item) => (item.context as { stage: string }).stage)).toEqual([
       'bids_received',
-      'in_transit_loading',
       'invoice_generated',
       'payment',
       'closed',
@@ -41,15 +41,53 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
     for (const to of [
       'truck_assigned',
       'reached_loading',
-      'loaded',
       'in_transit_unloading',
       'reached_unloading',
       'delivered_ok',
       'delivered_with_issues',
     ] as const) {
-      await notify({ kind: 'stage_changed', tenantId: 'tenant-1', loadId: 'load-1', to, at });
+      await notify({
+        kind: 'stage_changed',
+        tenantId: 'tenant-1',
+        loadId: 'load-1',
+        to,
+        at,
+        actorType: 'system',
+      });
     }
     expect(enqueued).toEqual([]);
+  });
+
+  it('Loaded is LS_N_0077 (load.vehicle_loaded) and LS_N_0094 (load.advance_due)', async () => {
+    const { notify, enqueued } = notifier();
+    await notify({
+      kind: 'stage_changed',
+      tenantId: 'tenant-1',
+      loadId: 'load-1',
+      to: 'loaded',
+      at,
+      actorType: 'ls_team',
+    });
+    expect(enqueued.map((item) => item.type)).toEqual(['load.vehicle_loaded', 'load.advance_due']);
+  });
+
+  it('In transit for loading is LS_N_0072 (load.trip_started), except when the shipper marked it', async () => {
+    const { notify, enqueued } = notifier();
+    for (const actorType of ['driver', 'system', 'ls_team', 'shipper'] as const) {
+      await notify({
+        kind: 'stage_changed',
+        tenantId: 'tenant-1',
+        loadId: 'load-1',
+        to: 'in_transit_loading',
+        at,
+        actorType,
+      });
+    }
+    expect(enqueued.map((item) => item.type)).toEqual([
+      'load.trip_started',
+      'load.trip_started',
+      'load.trip_started',
+    ]);
   });
 
   it('is in-app only (an update: no WhatsApp, SMS, email or push)', () => {

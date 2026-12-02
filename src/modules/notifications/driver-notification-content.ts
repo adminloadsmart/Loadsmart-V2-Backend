@@ -9,39 +9,57 @@ import {
   DriverMessageText,
 } from './notifications.types';
 
+/** LS_N_0128 "New trip" (one load): title `New trip: {origin} to {destination}`, body `Report at
+ *  {loading_point} by {reporting_time}. Contact {loading_contact}.` — a part that isn't known is
+ *  left out. */
+function newTripText(params: DriverLoadAssignedMessageParams, locale: Locale): DriverMessageText {
+  const title =
+    params.from && params.to
+      ? t(locale, 'driverNotifications.loadAssigned.newTripTitle', {
+          from: params.from,
+          to: params.to,
+        })
+      : t(locale, 'driverNotifications.loadAssigned.newTripTitleNoRoute');
+  const reportingTime = params.pickupAt
+    ? formatDate(params.pickupAt, locale, {
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : params.pickupDate;
+  const loadingPoint = params.loadingPoint ?? null;
+  let report: string;
+  if (loadingPoint && reportingTime) {
+    report = t(locale, 'driverNotifications.loadAssigned.reportAtBy', {
+      loadingPoint,
+      reportingTime,
+    });
+  } else if (loadingPoint) {
+    report = t(locale, 'driverNotifications.loadAssigned.reportAt', { loadingPoint });
+  } else if (reportingTime) {
+    report = t(locale, 'driverNotifications.loadAssigned.reportBy', { reportingTime });
+  } else {
+    report = t(locale, 'driverNotifications.loadAssigned.newTripBody', {
+      loadCode: params.loadCode ?? '',
+    });
+  }
+  const contact = params.loadingContact
+    ? t(locale, 'driverNotifications.loadAssigned.contact', {
+        loadingContact: params.loadingContact,
+      })
+    : null;
+  return { title, body: [report, contact].filter(Boolean).join(' ') };
+}
+
 function loadAssignedText(
   params: DriverLoadAssignedMessageParams,
   locale: Locale,
 ): DriverMessageText {
-  let message: string;
-  if (params.loadCount !== 1 || !params.loadCode) {
-    message = t(locale, 'driverNotifications.loadAssigned.bodyMany', { count: params.loadCount });
-  } else {
-    const route = params.from && params.to ? `${params.from} → ${params.to}` : null;
-    const pickupAt = params.pickupAt
-      ? formatDate(params.pickupAt, locale, {
-          day: 'numeric',
-          month: 'short',
-          hour: 'numeric',
-          minute: '2-digit',
-        })
-      : params.pickupDate;
-    const details = [
-      route,
-      pickupAt ? t(locale, 'driverNotifications.loadAssigned.pickup', { pickupAt }) : null,
-      params.vehicleNumber
-        ? t(locale, 'driverNotifications.loadAssigned.truck', {
-            vehicleNumber: params.vehicleNumber,
-          })
-        : null,
-    ].filter(Boolean);
-    message = details.length
-      ? t(locale, 'driverNotifications.loadAssigned.bodyWithDetails', {
-          loadCode: params.loadCode,
-          details: details.join(' · '),
-        })
-      : t(locale, 'driverNotifications.loadAssigned.body', { loadCode: params.loadCode });
-  }
+  if (params.loadCount === 1 && params.loadCode) return newTripText(params, locale);
+  const message = t(locale, 'driverNotifications.loadAssigned.bodyMany', {
+    count: params.loadCount,
+  });
 
   const body = params.fleetOwnerPhone
     ? t(locale, 'driverNotifications.loadAssigned.withFleetOwner', {

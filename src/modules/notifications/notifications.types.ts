@@ -119,7 +119,11 @@ export interface DriverLoadAssignedMessageParams {
   pickupAt: string | null;
   pickupDate: string | null;
   vehicleNumber: string | null;
-  /** Null name with a phone = "Fleet owner" in the reader's language. */
+  /** LS_N_0128 "New trip": where the truck reports ("Plant 2, Gurugram") and who meets it there
+   *  ("Ramesh, 9876543210"). Optional: cards saved before LS_N_0128 don't carry them. */
+  loadingPoint?: string | null;
+  loadingContact?: string | null;
+  /** Null name with a phone = "Fleet owner" in the reader's language (the many-loads card). */
   fleetOwnerName: string | null;
   fleetOwnerPhone: string | null;
 }

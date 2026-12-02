@@ -1,3 +1,4 @@
+import type { NewTripDetails } from '../../loads/utils/new-trip.interface';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import type {
   MemoResendRequestResult,
@@ -39,6 +40,14 @@ export interface NoticeLoad {
   reportingAt: Date | null;
   /** "32 ft" ({{truck_type}}). */
   truckLabel: string;
+}
+
+/** LS_N_0128 "New trip": the load's driver and where and when they report. */
+export interface NewTripNotice {
+  load: LoadEntity;
+  driverPhone: string | null;
+  driverName: string | null;
+  trip: NewTripDetails;
 }
 
 /** A load's live bids as the shipper sees them: how many, and the lowest rate. */
@@ -90,6 +99,9 @@ export interface LoadNoticeStore {
   findLoadPayment(tenantId: string, paymentId: string): Promise<LoadPaymentEntity | null>;
   /** The driver with this number is signed in on the driver app (a live session with a push token). */
   driverHasApp(phone: string): Promise<boolean>;
+  /** LS_N_0128 — the load's driver (number from the load, else the linked driver's) and where and
+   *  when they report; null when the load doesn't exist. */
+  findNewTrip(tenantId: string, loadId: string): Promise<NewTripNotice | null>;
   /** A WhatsApp with this template already went (or is queued) to this recipient for this load,
    *  since `since` when given. Suppressed rows don't count. */
   hasSent(

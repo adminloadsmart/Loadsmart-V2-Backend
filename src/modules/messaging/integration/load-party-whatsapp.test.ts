@@ -132,6 +132,9 @@ class FakeStore implements LoadNoticeStore {
   async driverHasApp() {
     return this.hasApp;
   }
+  async findNewTrip() {
+    return null;
+  }
   async hasSent(loadId: string, key: TemplateKey, ref: string, since?: Date) {
     return this.sent.some(
       (row) =>
@@ -276,6 +279,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-2', postingType: 'indent', route: 'indent' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-2',
       to: 'bids_received',
@@ -287,6 +291,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-3' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-3',
       to: 'bids_received',
@@ -333,6 +338,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ route: 'loadsmart', awardedParty: 'loadsmart' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-1',
       to: 'truck_assigned',
@@ -353,6 +359,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-2' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-2',
       to: 'truck_assigned',
@@ -367,6 +374,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-3', postingType: 'own_fleet', route: 'own_fleet' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-3',
       to: 'truck_assigned',
@@ -383,6 +391,7 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
     store.hasApp = true;
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-1',
       to: 'loaded',
@@ -607,6 +616,7 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
     const { store, requests, notices } = setup();
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-1',
       to: 'truck_assigned',
@@ -625,6 +635,7 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
     store.load = loadOf({ id: 'load-2', route: 'loadsmart' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-2',
       to: 'truck_assigned',

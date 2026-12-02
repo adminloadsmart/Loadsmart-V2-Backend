@@ -22,7 +22,7 @@ import {
 } from '../../../shared/constants/roles';
 import { toInternationalIndianNumber } from '../../../shared/utils/phone-number';
 import { NotificationTemplates, NotificationTypeDefinition } from './notification-catalog.types';
-import { LoadPersonRef, NextPlannedTrip } from '../notifications.interface';
+import { NextPlannedTrip } from '../notifications.interface';
 import {
   ASSIGNMENT_BLOCK_ALERT_WINDOW_MS,
   CLAIM_REMINDER_DAYS_BEFORE,
@@ -33,6 +33,7 @@ import {
   VehicleHaltStep,
   FRONTEND_PATHS,
   NO_TRIP_POSITION_LOCATION,
+  ADVANCE_REMINDER_AFTER_MS,
   STAGE_CHANGED_CARD_LABELS,
 } from '../notifications.constants';
 import type { HaltExpectedGeofenceType } from '../../geofences/utils/geofence.types';
@@ -477,6 +478,15 @@ export interface MemoTimedOutContext extends LoadSummary {
   memoId: string;
 }
 
+/** LS_N_0072 — the trip started for the loading point. */
+export interface TripStartedContext extends LoadSummary {
+  /** When it started (ISO) — the stage move's time. */
+  startedAt: string;
+  // Filled in by the resolver:
+  loadingPoint?: string | null;
+  createdBy?: string | null;
+}
+
 /** LS_N_0071 — the shipper accepted the load memo: the truck is assigned. */
 export interface TruckAssignedContext extends LoadSummary {
   memoId: string;
@@ -531,22 +541,13 @@ export interface LoadsmartBidAcceptedContext extends LoadSummary {
   acceptedAt: string;
 }
 
+/** LS_N_0077 — the load moved to Loaded (papers in, or approved by Tracking). */
 export interface VehicleLoadedContext extends LoadSummary {
-  /** When loading was confirmed (ISO). */
+  /** When the load moved to Loaded (ISO). */
   loadedAt: string;
-  /** The driver (driver app) or staff user who confirmed it. */
-  confirmedBy: LoadPersonRef;
-  /** The placeholder expiry LoadService computes (generated + 2 h) — no real validity yet (ISO). */
-  ewayBillExpiresAt?: string | null;
   // Filled in by the resolver:
-  origin?: string | null;
-  confirmedByName?: string | null;
-  cargoTonnes?: string | null;
-  documentCount?: number;
-  elrNumber?: string | null;
-  /** The E-LR file is on the load (its number is optional). */
-  hasLorryReceipt?: boolean;
-  ewayBillNumber?: string | null;
+  loadingPoint?: string | null;
+  createdBy?: string | null;
 }
 
 /** LS_N_0021 — queued by the trip-timing sweep (trip-timing.ts) for one step of the ladder. */
@@ -567,11 +568,16 @@ export interface VehicleNotReportedContext extends LoadSummary {
   distanceAwayKm?: number | null;
 }
 
-/** LS_N_0022 — from the manual "At plant" step or tracking's geofence entry. */
+/** LS_N_0075 (own routes) / LS_N_0022 (Loadsmart loads, until LS_N_0074) — from the manual
+ *  "Reached" step or tracking's geofence arrival (10 minutes inside). */
 export interface VehicleReachedPickupContext extends LoadSummary {
   /** When the vehicle reached the loading point (ISO). */
   arrivedAt: string;
   // Filled in by the resolver:
+  /** Own transporter, indent or own fleet — LS_N_0075's copy. */
+  ownRoute?: boolean;
+  loadingPoint?: string | null;
+  createdBy?: string | null;
   origin?: string | null;
   reportingAt?: string | null;
   freeTimeEndsAt?: string | null;
@@ -946,7 +952,9 @@ export interface InvoiceDueContext extends LoadSummary {
   dueDate: string;
 }
 
+/** LS_N_0094 — the load reached Loaded; the advance to the transporter is to be recorded. */
 export interface AdvanceDueContext extends LoadSummary {
+  createdBy?: string | null;
   advancePercentage?: string | null;
   /** "₹41,797"; null when the load has no agreed freight yet. */
   amount?: string | null;
@@ -2410,6 +2418,37 @@ export const NOTIFICATION_CATALOG = {
       },
     }),
   },
+  // LS_N_0072 — the trip started for the loading point (driver's Start tap, 3 km moved, or marked
+  // by Loadsmart; not when the shipper marked it — load-alerts.ts). All routes. In app to the
+  // account and the poster, once per trip. It replaces the generic "On the way to loading" stage
+  // card. The spec's "ETA {{eta}}" is left out: tracking's ETA is to the drop, not the loading
+  // point (user, 2 Dec).
+  'load.trip_started': {
+    label: 'Truck started for loading',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The truck started for the loading point.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: TripStartedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: TripStartedContext) => context.loadId,
+    buildContent: (context: TripStartedContext) => {
+      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'The truck';
+      return {
+        title: 'Truck on the way to loading',
+        body: `${vehicleLabel} has started for ${context.loadingPoint ?? 'the loading point'}.`,
+        highlights: [vehicleLabel],
+        metadata: {
+          ...loadMetadataOf(context),
+          started_at: context.startedAt,
+          cta_label: 'Track truck',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
   // LS_N_0071 — the shipper accepted the load memo (Loadsmart, own transporter and indent loads):
   // in app to the account and the poster. Once per accepted memo. Track truck opens the load's
   // live map. The spec's email (accepted memo PDF attached) is skipped for now — no MSG91 email
@@ -2581,58 +2620,33 @@ export const NOTIFICATION_CATALOG = {
       };
     },
   },
+  // LS_N_0077 "Truck loaded" — the load moved to Loaded on any route: own routes once the LR,
+  // e-way bill and goods invoice are in; a Loadsmart load once Tracking approves the papers (or
+  // the shipper releases the truck). In app to the account and the poster, once. View papers
+  // opens the load's papers.
   'load.vehicle_loaded': {
-    label: 'Vehicle loaded',
+    label: 'Truck loaded',
     category: 'trip_execution',
     intent: 'update',
-    description: 'Loading is confirmed and the loading documents are uploaded.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
+    description: 'The truck is loaded and the loading papers are in.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleLoadedContext) => context.createdBy ?? null,
     channels: [],
     defaultChannels: [],
     severity: 'p3_info',
     dedupeKey: (context: VehicleLoadedContext) => context.loadId,
     buildContent: (context: VehicleLoadedContext) => {
-      const vehicleNo = context.vehicleNo ?? 'The vehicle';
-      const quantity = context.cargoTonnes ? ` ${Number(context.cargoTonnes)} t` : '';
-      const documents = context.documentCount
-        ? ` and uploaded ${context.documentCount} documents`
-        : '';
-      // Only the papers actually on the load: "Lorry receipt LR-1 is generated and e-way bill
-      // EWB-9 is valid until 16 Oct, 16:30."
-      const papers = [
-        context.elrNumber
-          ? `lorry receipt ${context.elrNumber} is generated`
-          : context.hasLorryReceipt
-            ? 'the lorry receipt is uploaded'
-            : null,
-        context.ewayBillNumber
-          ? `e-way bill ${context.ewayBillNumber} ${
-              context.ewayBillExpiresAt
-                ? `is valid until ${formatIndiaDateTime(context.ewayBillExpiresAt)}`
-                : 'is uploaded'
-            }`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(' and ');
-      const papersSentence = papers ? ` ${papers.charAt(0).toUpperCase()}${papers.slice(1)}.` : '';
+      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'The truck';
+      const loadingPoint = context.loadingPoint ?? 'the loading point';
       return {
-        title: `${vehicleNo} loaded at ${context.origin ?? 'the loading point'}`,
-        body: `${context.confirmedByName ?? 'The driver'} confirmed${quantity} loaded at ${formatIndiaTime(context.loadedAt)}${documents}.${papersSentence}`,
-        highlights: [vehicleNo],
+        title: 'Truck loaded',
+        body: `${vehicleLabel} is loaded at ${loadingPoint}. Papers are in.`,
+        highlights: [vehicleLabel],
         metadata: {
           ...loadMetadataOf(context),
-          origin: context.origin ?? '',
-          driver_name: context.confirmedByName ?? '',
-          quantity: context.cargoTonnes ?? '',
-          uom: 't',
+          loading_point: context.loadingPoint ?? '',
           loaded_at: context.loadedAt,
-          doc_count: String(context.documentCount ?? 0),
-          lr_no: context.elrNumber ?? '',
-          eway_bill_number: context.ewayBillNumber ?? '',
-          eway_bill_expires_at: context.ewayBillExpiresAt ?? '',
-          cta_label: 'View lorry receipt',
+          cta_label: 'View papers',
           cta_path: `/loads/${context.loadId}`,
         },
       };
@@ -2816,24 +2830,38 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // LS_N_0022 — the vehicle reached the loading point: fired by the manual "Reached loading" step
-  // (LoadService.updateStatus) or tracking's `trip.arrived_at_pickup` geofence entry (which also
-  // moves the load to "Reached loading point"), whichever comes first — once per trip. Early/late is against
-  // the reporting time (see DEFAULT_REPORTING_TIME_IST); free time is the company's loading free
-  // hours from arrival (auth.organizations, 4 h by default). In-app + push, P3, to trip.track
-  // holders.
+  // LS_N_0075 "Truck reached loading point" (own transporter, indent, own fleet) — the manual
+  // "Reached" step or tracking's geofence arrival (10 minutes inside), whichever comes first; once
+  // per trip. In app to the account and the poster; Upload papers opens the load, where the LR,
+  // e-way bill and goods invoice go. A Loadsmart load keeps the older LS_N_0022 copy (early/late
+  // against the reporting time, free loading time) until LS_N_0074 is built (user, 2 Dec).
   'load.vehicle_reached_pickup': {
-    label: 'Vehicle reached loading point',
+    label: 'Truck reached loading point',
     category: 'trip_execution',
     intent: 'update',
-    description: 'The vehicle has arrived at the loading point.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
-    channels: ['push'],
-    defaultChannels: ['push'],
+    description: 'The truck has reached the loading point.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleReachedPickupContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
     severity: 'p3_info',
     dedupeKey: (context: VehicleReachedPickupContext) => context.loadId,
     buildContent: (context: VehicleReachedPickupContext) => {
+      if (context.ownRoute) {
+        const loadingPoint = context.loadingPoint ?? 'the loading point';
+        return {
+          title: `Truck reached ${loadingPoint}`,
+          body: 'Load it, then upload the LR, e-way bill and goods invoice.',
+          highlights: [loadingPoint],
+          metadata: {
+            ...loadMetadataOf(context),
+            loading_point: context.loadingPoint ?? '',
+            arrived_at: context.arrivedAt,
+            cta_label: 'Upload papers',
+            cta_path: `/loads/${context.loadId}`,
+          },
+        };
+      }
       const vehicleNo = context.vehicleNo ?? 'The vehicle';
       let earlyLate = '';
       if (context.reportingAt) {
@@ -3968,52 +3996,38 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // Transporter advance due — fired when a market/indent load goes in transit (loading
-  // confirmed, which is when an advance can first be recorded) and no advance is paid yet.
-  // In-app + push to payments.manage holders, P2.
+  // LS_N_0094 "Record the advance" — the load reached Loaded on an own transporter or indent load
+  // (the resolver drops own fleet, Loadsmart loads, no advance share, or an advance already
+  // recorded). In app to the account and the poster, P2; one reminder the next day if nothing is
+  // recorded. Record advance opens the load (amount, UTR, proof); recording it sends the
+  // transporter LS_N_0126. It replaces the older LS_N_0042 alert (user, 2 Dec).
   'load.advance_due': {
-    label: 'Advance payment due',
+    label: 'Record the advance',
     category: 'money',
     intent: 'action',
-    description: "A transporter's advance can be released for a load in transit.",
+    description: 'Record the advance you paid the transporter once the truck is loaded.',
     ctaStyle: 'primary',
-    // LS_N_0042: payments approvers plus org admin, P1 (the truck is held), In app/Push/Email/SMS,
-    // reminder at 4 hours while still unpaid (the resolver drops it once the advance is paid).
-    recipientRoles: [ORG_ADMIN_ROLE],
-    recipientPermission: () => ({ permission: PAYMENTS_MANAGE }),
-    channels: ['push', 'email', 'sms'],
-    defaultChannels: ['push'],
-    severity: 'p1_critical',
-    reminderAfterMs: 4 * 60 * 60 * 1000,
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: AdvanceDueContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    reminderAfterMs: ADVANCE_REMINDER_AFTER_MS,
     dedupeKey: (context: AdvanceDueContext) => context.loadId,
     buildContent: (context: AdvanceDueContext) => {
-      const amountLabel = context.amount ?? 'The';
-      const advanceShareLabel = context.advancePercentage
-        ? `${Number(context.advancePercentage)}%`
-        : 'the';
-      const payeeAccountLabel = [
-        context.bankName,
-        context.accountLast4 ? `••${context.accountLast4}` : null,
-      ]
-        .filter(Boolean)
-        .join(' ');
+      const transporter = context.transporterName ?? 'the transporter';
+      const loadRef = context.loadCode ?? 'this load';
       return {
-        title: `Advance of ${amountLabel} requested on ${context.loadCode}`,
-        body: `${context.transporterName ?? 'The transporter'} is due ${advanceShareLabel} advance${
-          context.route ? ` on ${context.route}` : ''
-        }${context.vehicleNo ? ` (${context.vehicleNo})` : ''}. Loading is confirmed.${
-          payeeAccountLabel ? ` Pay to ${payeeAccountLabel}.` : ''
-        }`,
-        highlights: [context.amount, context.vehicleNo].filter((highlight): highlight is string =>
-          Boolean(highlight),
-        ),
+        title: `Record the advance to ${transporter}`,
+        body: `Once you've paid, add the amount and UTR for ${loadRef}.`,
+        highlights: [loadRef],
         metadata: {
           ...loadMetadataOf(context),
           advance_percentage: context.advancePercentage ?? '',
           advance_amount: context.amount ?? '',
           bank_name: context.bankName ?? '',
           bank_account_last4: context.accountLast4 ?? '',
-          cta_label: 'Approve advance',
+          cta_label: 'Record advance',
           cta_path: `/loads/${context.loadId}`,
         },
       };

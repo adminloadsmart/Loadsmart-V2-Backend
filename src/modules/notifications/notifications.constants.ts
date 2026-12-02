@@ -260,12 +260,15 @@ export const NO_TRIP_POSITION_LOCATION = 'the start of this trip (no GPS receive
  *  (truck assigned, reached loading, loaded, in transit, reached unloading, delivered / POD). */
 export const STAGE_CHANGED_CARD_LABELS: Partial<Record<LoadStatus, string>> = {
   bids_received: 'Bids received',
-  in_transit_loading: 'On the way to loading',
+  // in_transit_loading has its own card: LS_N_0072 load.trip_started.
   invoice_generated: 'Invoice generated',
   payment: 'Payment received, being verified',
   closed: 'Load closed',
   cancelled: 'Load cancelled',
 };
+
+/** LS_N_0094 — the "Record the advance" reminder, the next day if nothing is recorded. */
+export const ADVANCE_REMINDER_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /** LS_N_0069 — the P1 in-app reminder goes this long before an open load memo expires. */
 export const MEMO_EXPIRING_ALERT_LEAD_MS = 20 * 60 * 1000;

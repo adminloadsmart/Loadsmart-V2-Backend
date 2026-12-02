@@ -1,3 +1,4 @@
+import type { LoadStageHook } from '../loads/utils/load.interface';
 import type { DetailsReminder } from '../loads/utils/load-memo.interface';
 import { Router } from 'express';
 import { Worker } from 'bullmq';
@@ -148,6 +149,8 @@ export function createWhatsappReplyRouter(
 export interface LoadNotices {
   onLoadEvent: LoadEventNotifier;
   notify: LoadPartyNotifier;
+  /** LS_N_0128 — a loads stage hook (Truck assigned). */
+  onStageEntered: LoadStageHook;
   worker: Worker;
   /** Registers the daily follow-up schedule (idempotent). */
   schedule(): Promise<void>;
@@ -266,6 +269,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       return {
         onLoadEvent: notices.onLoadEvent,
         notify: notices.notify,
+        onStageEntered: notices.onStageEntered,
         worker: createWhatsappScheduleWorker(notices),
         schedule: () => scheduleWhatsappFollowUps(schedules),
         remindDetails: notices.remindDetails,

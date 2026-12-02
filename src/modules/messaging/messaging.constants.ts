@@ -251,6 +251,10 @@ export const SHIPPER_NAME_FALLBACK = 'your customer';
 /** A template variable can't be empty (MSG91 / Meta reject an empty parameter). */
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
 
+/** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
+ *  The tracking team will supply the code; until then a fixed value keeps the button valid. */
+export const TRACKING_CODE_PENDING = 'pending';
+
 /** {{odc}} and {{note}} on the v2 transporter templates (load-flow spec, BID-T1 / LS_N_0120). */
 export const ODC_YES_TEXT = 'Yes, over-dimensional cargo';
 export const ODC_NO_TEXT = 'No';

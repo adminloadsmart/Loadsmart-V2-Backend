@@ -456,6 +456,30 @@ export const TEMPLATE_REGISTRY = {
       '🔗 Track the trip with the link below.',
     buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
+  // LS_N_0128 — New trip, to the driver when the memo is accepted (own fleet: when the load is
+  // posted). MSG91 ls_n_0128_new_trip_driver, named parameters; replaces the old ls_n_0128. Only
+  // when the driver isn't on the driver app (the app gets the push); goes even without consent.
+  // Get directions → google.com/maps/dir/?api=1&destination={{1}} (the loading point);
+  // Get driver app → play.google.com/store/apps/details?id={{1}} (the app's package id).
+  LS_N_0128: {
+    audience: ['driver'],
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['vehicle_no', 'loading_point', 'reporting_time', 'loading_contact'],
+    catalogParameterNames: true,
+    body:
+      '🚚 *New trip*\n\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '📍 Report at: {{loading_point}}\n' +
+      '⏰ By: *{{reporting_time}}*\n' +
+      '📞 Loading contact: {{loading_contact}}\n\n' +
+      'Tap Get directions to open the loading point in Google Maps.',
+    buttons: [
+      { title: 'Get directions', url: true, urlVariable: 'directions_destination' },
+      { title: 'Get driver app', url: true, urlVariable: 'driver_app_id' },
+    ],
+  },
   LS_N_0130: {
     audience: ['driver'],
     intent: 'action',

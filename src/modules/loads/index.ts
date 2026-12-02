@@ -1,3 +1,4 @@
+import { createNewTripPushHook } from './alerts/new-trip-push';
 import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
 import { LoadCallRepository } from './calls/load-call.repository';
@@ -154,6 +155,8 @@ export function createLoadsModule(
     loadAlertScheduler.onStageEntered,
     // Saves loads.tracking_source when a truck is assigned.
     createTrackingSourceHook(dataSource, loadRepository),
+    // LS_N_0128 — "New trip" push to the driver app once the memo is accepted.
+    createNewTripPushHook(loadRepository, deps.driverTripNotifier),
   ];
   const runStageHooks = async (load: LoadEntity, to: LoadStatus) => {
     for (const hook of stageHooks) {

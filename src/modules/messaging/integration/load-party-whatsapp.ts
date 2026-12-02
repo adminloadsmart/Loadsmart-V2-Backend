@@ -1,7 +1,11 @@
 import { ONE_DAY_MS } from '../../../shared/utils/date-filter';
 import { startOfIstDate } from '../../../shared/utils/ist-time';
 import { daysBetween, originalPodPenalty } from '../../loadsmart-ops/billing-rules';
+import { env } from '../../../config/env';
+import { LoadEntity } from '../../loads/entities/load.entity';
+import type { LoadStageHook } from '../../loads/utils/load.interface';
 import { isLoadsmartLoad } from '../../loads/utils/load-stages';
+import { LoadStatus } from '../../loads/utils/loads.types';
 import {
   FailedCheck,
   LoadPartyNotice,
@@ -28,6 +32,7 @@ import {
   PARTNER_PAYMENT_HEADS,
   POD_ISSUE_LABELS,
   TEMPLATE_VALUE_NOT_GIVEN,
+  TRACKING_CODE_PENDING,
   WHATSAPP_ANSWERABLE_LOAD_STATUSES,
 } from '../messaging.constants';
 import { OutboundMessageService, OutboundRecipient } from '../outbound/outbound-message.service';
@@ -51,10 +56,6 @@ import {
 import { formatDueDate, formatReportingTime, formatRupees } from './offer-formatting';
 
 const valueOr = (value: string | null | undefined): string => value || TEMPLATE_VALUE_NOT_GIVEN;
-
-/** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
- *  The tracking team will supply the code; until then a fixed value keeps the button valid. */
-const TRACKING_CODE_PENDING = 'pending';
 
 /** The IST calendar day `days` after a YYYY-MM-DD date (its start), for formatting. */
 function dateAfter(isoDate: string, days: number): Date {
@@ -100,6 +101,18 @@ export class LoadPartyWhatsapp {
       await this.handleLoadEvent(event);
     } catch (error) {
       this.logger.error(`[messaging] load notice for ${event.kind} failed`, error);
+    }
+  };
+
+  /** LS_N_0128 "New trip" — a stage hook (LoadStageService and own-fleet posting / planning call
+   *  it as a load enters Truck assigned): memo accepted, or an own-fleet load posted with its
+   *  driver. Never throws. */
+  readonly onStageEntered: LoadStageHook = async (load: LoadEntity, to: LoadStatus) => {
+    if (to !== 'truck_assigned') return;
+    try {
+      await this.newTrip(load.tenantId, load.id);
+    } catch (error) {
+      this.logger.error(`[messaging] LS_N_0128 for load ${load.id} failed`, error);
     }
   };
 
@@ -416,6 +429,44 @@ export class LoadPartyWhatsapp {
         { once: true },
       );
     }
+  }
+
+  /** LS_N_0128: the load's driver is told where and by when to report, once. WhatsApp only when
+   *  the driver isn't on the driver app (the channel rules hold it otherwise — the app gets the
+   *  push); goes even without consent. */
+  private async newTrip(tenantId: string, loadId: string): Promise<void> {
+    const [trip, notice] = await Promise.all([
+      this.store.findNewTrip(tenantId, loadId),
+      this.store.findLoad(tenantId, loadId),
+    ]);
+    if (!trip?.driverPhone || !notice) return;
+    const { load } = notice;
+    const details = trip.trip;
+    const reportingTime = details.reportingAt
+      ? formatReportingTime(details.reportingAt)
+      : details.reportingDate;
+    await this.send(
+      notice,
+      'LS_N_0128',
+      {
+        kind: 'driver',
+        refId: load.driverId ?? trip.driverPhone,
+        name: trip.driverName,
+        phone: trip.driverPhone,
+      },
+      {
+        vehicle_no: valueOr(load.vehicleNumber),
+        loading_point: valueOr(details.loadingPoint),
+        reporting_time: valueOr(reportingTime),
+        loading_contact: valueOr(details.loadingContact),
+        // The Get directions link's {{1}}: with no loading point on file, the pickup area (else
+        // the load code) keeps the button valid.
+        directions_destination:
+          details.directionsDestination ?? encodeURIComponent(notice.origin || load.code),
+        driver_app_id: env.driverAppPackageId,
+      },
+      { once: true, driverHasApp: await this.store.driverHasApp(trip.driverPhone) },
+    );
   }
 
   /** LS_N_0130: Tracking approved the loading papers on a Loadsmart load — the driver may go.

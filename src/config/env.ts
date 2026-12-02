@@ -196,6 +196,10 @@ export const env = {
   // Optional reply-to for notification emails (e.g. a monitored sales/support inbox) — LS_N_0004
   // asks the applicant to "reply to this mail". Unset = no reply-to, replies go to MSG91_EMAIL_FROM.
   msg91EmailReplyTo: process.env.MSG91_EMAIL_REPLY_TO || undefined,
+  // LS_N_0128's Get driver app button: the Loadsmart driver app's Google Play package id
+  // (play.google.com/store/apps/details?id=…). The driver app team will share the real id; the
+  // placeholder keeps the button valid until then.
+  driverAppPackageId: process.env.DRIVER_APP_PACKAGE_ID || 'in.loadsmart.driver',
   // TEMPORARY: mounts POST /v1/notifications/test/trigger-all (modules/notifications/test-trigger.ts)
   // — only when this is 'true' AND NODE_ENV isn't production. Never set it in production.
   notificationsTestEndpoint:

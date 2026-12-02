@@ -9,6 +9,7 @@ import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadPaymentEntity } from '../../loads/entities/load-payment.entity';
 import { LoadPostingEntity } from '../../loads/load-posting/entities/load-posting.entity';
 import { PostAddress } from '../../loads/load-posting/utils/load-posting.types';
+import { newTripDetailsOf } from '../../loads/utils/new-trip-details';
 import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
 import { LsOriginalPodEntity } from '../../loadsmart-ops/entities/ls-original-pod.entity';
 import { LsPartnerEntity } from '../../loadsmart-ops/entities/ls-partner.entity';
@@ -36,6 +37,7 @@ import {
   LoadNoticeStore,
   LoadPartner,
   NoticeContact,
+  NewTripNotice,
   NoticeLoad,
   NoticeRecipientKind,
 } from './load-notices.interface';
@@ -174,6 +176,25 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
 
   findLoadPayment(tenantId: string, paymentId: string): Promise<LoadPaymentEntity | null> {
     return this.dataSource.getRepository(LoadPaymentEntity).findOneBy({ id: paymentId, tenantId });
+  }
+
+  async findNewTrip(tenantId: string, loadId: string): Promise<NewTripNotice | null> {
+    const load = await this.dataSource.getRepository(LoadEntity).findOne({
+      where: { id: loadId, tenantId },
+      relations: {
+        driver: true,
+        loadingPoint: true,
+        requisition: { loadingPoint: true, customerDeliveryPoint: true, customer: true },
+        posting: { pickupLoadingPoint: true },
+      },
+    });
+    if (!load) return null;
+    return {
+      load,
+      driverPhone: load.driverNumber || load.driver?.phoneNumber || null,
+      driverName: load.driverName || load.driver?.fullName || null,
+      trip: newTripDetailsOf(load),
+    };
   }
 
   async driverHasApp(phone: string): Promise<boolean> {
