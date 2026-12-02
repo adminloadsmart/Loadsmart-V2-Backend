@@ -51,6 +51,19 @@ export function registerTransporterOpenApi(registry: OpenAPIRegistry): void {
       },
     },
   });
+  registry.registerPath({
+    method: 'get',
+    path: `${BASE}/transporters/truck-options`,
+    tags: [TAGS.MASTERS],
+    operationId: 'masters.transporterTruckOptions',
+    ...authenticated(
+      "Add Transporter's truck type steps: body (Open, Closed, Single axle, Multi axle, Triple " +
+        'axle), then the tonnes that body comes in, then the lengths (ft) for those tonnes. ' +
+        '`capacities` needs `body`; `lengthsFt` needs `body` and `capacityTons`.',
+    ),
+    request: { query: transporterValidators.truckOptions.shape.query },
+    responses: { 200: { description: '{ bodies: [{ value, label }], capacities, lengthsFt }' } },
+  });
 
   registry.registerPath({
     method: 'get',

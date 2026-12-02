@@ -40,7 +40,12 @@ export function createTransporterRoutes(
     validate(transporterValidators.listTransporters),
     asyncHandler(controller.listTransporters),
   );
-  // Literal segment — declared before '/transporters/:transporterId'.
+  // Literal segments — declared before '/transporters/:transporterId'.
+  router.get(
+    '/transporters/truck-options',
+    validate(transporterValidators.truckOptions),
+    asyncHandler(controller.truckOptions),
+  );
   router.get(
     '/transporters/export',
     canWrite,

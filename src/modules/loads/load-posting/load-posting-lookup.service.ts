@@ -9,16 +9,13 @@ import { LoadPostingRepository } from './load-posting.repository';
 import { LoadPostingEntity } from './entities/load-posting.entity';
 import { LoadPostingService } from './load-posting.service';
 import {
-  PICKER_BODIES,
-  pickerWheelLabel,
-  PickerBody,
-  PickerWheel,
-  TRUCK_TYPE_PICKER_ROWS,
-} from '../../masters/vehicle/truck-type-picker.constants';
-import { PostAddress, TruckPick } from './utils/load-posting.types';
+  bodyTruckPickLabel,
+  transporterTruckOptions,
+} from '../../masters/transporter/transporter-truck.constants';
+import { currentTruckPick, PostAddress } from './utils/load-posting.types';
 import { driverUnavailableReason } from './utils/driver-availability';
 import { recipientQuoteOf } from './utils/recipient-quote';
-import type { RecipientBidSummary } from './utils/load-posting.interface';
+import type { RecipientBidSummary, TruckOptionsInput } from './utils/load-posting.interface';
 import type { LoadRecipientEntity } from './entities/load-recipient.entity';
 import type { LoadBidEntity } from '../bids/load-bid.entity';
 
@@ -204,44 +201,13 @@ export class LoadPostingLookupService {
   }
 
   /**
-   * The truck-type picker's steps, from the fixed picker table (the one the Add Truck drawer uses),
-   * not from the tenant's Truck master — so every tenant sees the full list. Each step only offers
-   * what is left after the previous picks: body (open/closed), then tyres or axle, then tonnes,
-   * then length (PL-09 note 3). The pick is matched to a Truck master row when the load is posted.
+   * The truck-type picker's steps, from the fixed truck type list (not the tenant's Truck master),
+   * so every tenant sees the full list: body (Open, Closed, Single / Multi / Triple axle), then the
+   * tonnes that body comes in, then the lengths for those tonnes — the same steps as Add
+   * Transporter. The pick is matched to Truck master rows when the load is posted.
    */
-  truckOptions(filters: { body?: PickerBody; wheel?: PickerWheel; capacityTons?: number }) {
-    const byBody = TRUCK_TYPE_PICKER_ROWS.filter(
-      (row) => !filters.body || row.body === filters.body,
-    );
-    const byWheel = byBody.filter(
-      (row) => filters.wheel === undefined || row.wheel === filters.wheel,
-    );
-    const byTonnes = byWheel.filter(
-      (row) => filters.capacityTons === undefined || row.capacityTons === filters.capacityTons,
-    );
-    const distinct = <T>(values: T[]) => [...new Set(values)];
-
-    return {
-      bodies: PICKER_BODIES.map((value) => ({
-        value,
-        label: value === 'open' ? 'Open' : 'Closed',
-      })),
-      // Only meaningful once a body is picked; before that every row would be mixed together.
-      wheels: filters.body
-        ? distinct(byBody.map((row) => row.wheel)).map((value) => ({
-            value,
-            label: pickerWheelLabel(value),
-          }))
-        : [],
-      capacities:
-        filters.body && filters.wheel !== undefined
-          ? distinct(byWheel.map((row) => row.capacityTons)).sort((a, b) => a - b)
-          : [],
-      lengthsFt:
-        filters.body && filters.wheel !== undefined && filters.capacityTons !== undefined
-          ? distinct(byTonnes.flatMap((row) => [...row.bodyLengthsFt]))
-          : [],
-    };
+  truckOptions(filters: TruckOptionsInput) {
+    return transporterTruckOptions(filters);
   }
 
   /** PL-22 — only trucks that can take the load are listed: active (so not in the workshop,
@@ -398,7 +364,9 @@ export class LoadPostingLookupService {
           posting.dropCustomerDeliveryPointId ??
             posting.dropLoadingPointId ??
             addressKey(posting.dropAddress),
-          posting.truckPick ? truckPickLabel(posting.truckPick) : (posting.vehicleId ?? 'none'),
+          posting.truckPick
+            ? bodyTruckPickLabel(currentTruckPick(posting.truckPick))
+            : (posting.vehicleId ?? 'none'),
         ].join('|');
         const lane = lanes.get(key);
         if (lane) lane.moves += 1;
@@ -415,7 +383,7 @@ export class LoadPostingLookupService {
             key,
             pickup: latest.pickupAddress.label,
             drop: latest.dropAddress.label,
-            truck: latest.truckPick ? truckPickLabel(latest.truckPick) : null,
+            truck: latest.truckPick ? bodyTruckPickLabel(currentTruckPick(latest.truckPick)) : null,
             commodity: latest.commodityName,
             moves,
             fill: {
@@ -438,8 +406,14 @@ export class LoadPostingLookupService {
               packaging: latest.packaging,
               weightTonnes: latest.weightTonnes,
               truckCount: latest.truckCount,
-              truck: latest.mode === 'own_fleet' ? null : latest.truckPick,
-              acceptedTrucks: latest.mode === 'own_fleet' ? [] : latest.acceptedTruckPicks,
+              truck:
+                latest.mode === 'own_fleet' || !latest.truckPick
+                  ? null
+                  : currentTruckPick(latest.truckPick),
+              acceptedTrucks:
+                latest.mode === 'own_fleet'
+                  ? []
+                  : (latest.acceptedTruckPicks ?? []).map(currentTruckPick),
               advancePercentage: latest.advancePercentage,
               balancePaidBy: latest.balancePaidBy,
               note: latest.note,
@@ -458,8 +432,14 @@ export class LoadPostingLookupService {
    *  carries its bid on that load and its step there (`quote`) — the shipper's "Who is quoting". */
   async getPosting(tenantId: string, postingId: string, loadId?: string) {
     try {
-      const posting = await this.repository.findPostingById(tenantId, postingId);
-      if (!posting) throw new NotFoundError(`Posting ${postingId} not found`);
+      const stored = await this.repository.findPostingById(tenantId, postingId);
+      if (!stored) throw new NotFoundError(`Posting ${postingId} not found`);
+      // Picks in today's shape (body · tonnes · feet), so Edit Load can send them back as they are.
+      const posting = {
+        ...stored,
+        truckPick: stored.truckPick ? currentTruckPick(stored.truckPick) : null,
+        acceptedTruckPicks: (stored.acceptedTruckPicks ?? []).map(currentTruckPick),
+      };
       const [recipients, loads] = await Promise.all([
         this.repository.listRecipients(tenantId, postingId),
         this.repository.listLoadsByPosting(tenantId, postingId),
@@ -501,12 +481,6 @@ function transporterOption(transporter: {
     city: transporter.city ?? null,
     state: transporter.state ?? null,
   };
-}
-
-/** "Closed · MXL · 18T · 32ft" — card label and lane key for a stored picker choice. */
-function truckPickLabel(pick: TruckPick): string {
-  const wheel = pickerWheelLabel(pick.wheel as PickerWheel);
-  return `${pick.body === 'open' ? 'Open' : 'Closed'} · ${wheel} · ${pick.capacityTons}T · ${pick.bodyLengthFt}ft`;
 }
 
 function addressKey(address: PostAddress): string {

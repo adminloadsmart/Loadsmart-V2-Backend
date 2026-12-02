@@ -9,7 +9,7 @@ export type ParsedTransporterSheet = ParsedImportSheet<CreateTransporterInput>;
 export const TRANSPORTER_IMPORT_SAMPLE_FILENAME = 'transporter-bulk-upload-template.xlsx';
 
 /** Reads a transporter upload: contact / lane groups and the truck columns become the
- *  POST /masters/transporters `contacts`, `lanes` and `truckType`. */
+ *  POST /masters/transporters `contacts`, `lanes` and `truckTypes`. */
 export function parseTransporterSheet(
   buffer: Buffer,
   fileType: ImportFileType = 'xlsx',
@@ -26,7 +26,7 @@ export function buildTransporterImportSample(): Promise<Buffer> {
     columns: TEMPLATE_COLUMNS,
     notes: [
       'Phone must be unique — rows repeating a phone in the file, or matching an existing transporter, are reported and skipped.',
-      'Contacts 1–2 and Lanes 1–3 are optional groups: leave a group blank, or fill at least its required columns. Add more in the app after upload.',
+      'Trucks 1–3, Contacts 1–2 and Lanes 1–3 are optional groups: leave a group blank, or fill at least its required columns. Add more in the app after upload.',
       'Transporters with a GSTIN are verified against the GST register in the background (one lookup every 2 minutes) and show Pending until then.',
       'Bank accounts are saved unverified; the penny-drop check runs when the transporter is next edited.',
     ],

@@ -9,12 +9,10 @@ import {
 } from 'typeorm';
 import { ProductSubItemEntity } from './product-sub-item.entity';
 import {
-  PRODUCT_APPROVAL_STATUSES,
   PRODUCT_CLASSIFICATIONS,
   PRODUCT_CONVERSION_MODELS,
   PRODUCT_DIMENSION_UNITS,
   PRODUCT_STATUSES,
-  ProductApprovalStatus,
   ProductClassification,
   ProductConversionModel,
   ProductDimensionUnit,
@@ -24,7 +22,6 @@ import {
 @Entity({ schema: 'masters', name: 'products' })
 @Index('products_tenant_id_idx', ['tenantId'])
 @Index('products_tenant_status_idx', ['tenantId', 'status'])
-@Index('products_tenant_approval_status_idx', ['tenantId', 'approvalStatus'])
 export class ProductEntity {
   @PrimaryGeneratedColumn('uuid') id!: string;
   @Column({ name: 'tenant_id', type: 'uuid' }) tenantId!: string;
@@ -81,22 +78,10 @@ export class ProductEntity {
     nullable: true,
   })
   volumetricWeightKg!: string | null;
-  @Column({
-    name: 'approval_status',
-    type: 'enum',
-    enum: [...PRODUCT_APPROVAL_STATUSES],
-    default: 'pending_approval',
-  })
-  approvalStatus!: ProductApprovalStatus;
-  @Column({ type: 'enum', enum: [...PRODUCT_STATUSES], default: 'inactive' })
+  // No approval step (decided 28 Nov): a product is usable as soon as it is saved.
+  @Column({ type: 'enum', enum: [...PRODUCT_STATUSES], default: 'active' })
   status!: ProductStatus;
   @Column({ name: 'created_by', type: 'uuid' }) createdBy!: string;
-  @Column({ name: 'approved_by', type: 'uuid', nullable: true }) approvedBy!: string | null;
-  @Column({ name: 'approved_at', type: 'timestamptz', nullable: true }) approvedAt!: Date | null;
-  @Column({ name: 'rejected_by', type: 'uuid', nullable: true }) rejectedBy!: string | null;
-  @Column({ name: 'rejected_at', type: 'timestamptz', nullable: true }) rejectedAt!: Date | null;
-  @Column({ name: 'rejection_reason', type: 'text', nullable: true }) rejectionReason!:
-    string | null;
   @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true }) deletedAt!: Date | null;
   @Column({ name: 'deleted_by', type: 'uuid', nullable: true }) deletedBy!: string | null;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt!: Date;

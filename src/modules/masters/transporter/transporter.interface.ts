@@ -6,7 +6,7 @@ import {
   TransporterStatus,
 } from './transporter.types';
 import { PaginationInput, Paginated } from '../../../shared/utils/pagination';
-import { PickerBody } from '../vehicle/truck-type-picker.constants';
+import type { TransporterTruckType } from './transporter-truck.constants';
 
 /** A POC card. With `id` on update it edits that row in place; without one it's new. */
 export interface TransporterContactInput {
@@ -28,13 +28,8 @@ export interface TransporterLaneInput {
   distanceKm?: number | null;
 }
 
-/** "Truck type" picker: body · tyres · tonnes · feet (e.g. Open · 12 tyre · 25 T · 24 ft). */
-export interface TransporterTruckTypeInput {
-  bodyType?: PickerBody | null;
-  wheelCount?: number | null;
-  capacityTons?: number | null;
-  lengthFt?: number | null;
-}
+/** One "Truck type" row: body · tonnes · feet (e.g. Multi axle · 18 T · 32 ft). */
+export type TransporterTruckTypeInput = TransporterTruckType;
 
 export interface CreateTransporterInput {
   name: string;
@@ -64,7 +59,7 @@ export interface CreateTransporterInput {
   gstTreatment?: TransporterGstTreatment;
   trucksDeclared?: number;
   notes?: string;
-  truckType?: TransporterTruckTypeInput;
+  truckTypes?: TransporterTruckTypeInput[];
   contacts?: TransporterContactInput[];
   lanes?: TransporterLaneInput[];
 }
@@ -95,7 +90,8 @@ export interface UpdateTransporterInput {
   gstTreatment?: TransporterGstTreatment | null;
   trucksDeclared?: number | null;
   notes?: string | null;
-  truckType?: TransporterTruckTypeInput | null;
+  /** The full list; [] clears it. */
+  truckTypes?: TransporterTruckTypeInput[];
   contacts?: TransporterContactInput[];
   lanes?: TransporterLaneInput[];
 }

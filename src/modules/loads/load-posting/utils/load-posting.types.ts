@@ -1,3 +1,7 @@
+import type {
+  BodyTruckPick,
+  TransporterTruckBody,
+} from '../../../masters/transporter/transporter-truck.constants';
 /**
  * Post-a-load value sets — each declared once as a `const` tuple (same pattern as
  * loads/utils/loads.types.ts) so the entity enums, zod validators and services can't drift.
@@ -55,12 +59,33 @@ export interface PostAddress {
   source: AddressSource;
 }
 
-/** A truck-type picker choice as stored on a posting (see TruckPickInput in the interface file). */
+/** A truck-type picker choice as stored on a posting (see TruckPickInput in the interface file).
+ *  Postings made before the picker lost its tyre step (2 Dec 2026) also carry `wheel`, with the
+ *  axle containers under `closed`; read one through currentTruckPick. */
 export interface TruckPick {
-  body: 'open' | 'closed';
-  wheel: number | string;
+  body: TransporterTruckBody;
   capacityTons: number;
   bodyLengthFt: string;
+  wheel?: number | string;
+}
+
+const AXLE_BODIES: Record<string, TransporterTruckBody> = {
+  sxl: 'single_axle',
+  sxl_hc_9_5: 'single_axle',
+  sxl_hc_10: 'single_axle',
+  mxl: 'multi_axle',
+  txl: 'triple_axle',
+};
+
+/** A stored pick in today's shape (body, tonnes, length): an older pick's axle container becomes
+ *  its axle body and its tyre count is dropped. */
+export function currentTruckPick(pick: TruckPick): BodyTruckPick {
+  const axleBody = typeof pick.wheel === 'string' ? AXLE_BODIES[pick.wheel] : undefined;
+  return {
+    body: axleBody ?? pick.body,
+    capacityTons: Number(pick.capacityTons),
+    bodyLengthFt: pick.bodyLengthFt,
+  };
 }
 
 /** Where one transporter is on one load, furthest step first wins — the shipper's "Who is

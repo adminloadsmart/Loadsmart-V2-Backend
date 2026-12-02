@@ -6,7 +6,10 @@ import {
   topColumn,
   YES_NO_OPTIONS,
 } from '../../../shared/import/columns';
-import { PICKER_BODIES } from '../vehicle/truck-type-picker.constants';
+import {
+  TRANSPORTER_TRUCK_BODIES,
+  TRANSPORTER_TRUCK_BODY_LABELS,
+} from './transporter-truck.constants';
 import {
   TRANSPORTER_COMPANY_TYPES,
   TRANSPORTER_GST_TREATMENTS,
@@ -21,6 +24,7 @@ import {
 
 export const CONTACT_GROUPS = 2;
 export const LANE_GROUPS = 3;
+export const TRUCK_TYPE_GROUPS = 3;
 
 const text = 'Text, up to';
 
@@ -121,6 +125,48 @@ const lanes = repeatGroup(LANE_GROUPS, 'lanes', 'Lane', [
   },
 ]);
 
+/** Truck 1…3: body · tonnes · feet, a combination from the truck type list. Truck 1 also takes
+ *  the single truck type's headers older sheets had (Truck Body, Truck Capacity (T), Truck
+ *  Length (ft)). */
+const truckTypes = repeatGroup(TRUCK_TYPE_GROUPS, 'truckTypes', 'Truck', [
+  {
+    field: 'bodyType',
+    label: 'Body',
+    kind: 'enum',
+    required: 'group',
+    format: 'Open, Closed, Single axle, Multi axle or Triple axle',
+    example: 'Open',
+    options: enumOptions(TRANSPORTER_TRUCK_BODIES, TRANSPORTER_TRUCK_BODY_LABELS),
+  },
+  {
+    field: 'capacityTons',
+    label: 'Tonnes',
+    kind: 'number',
+    required: 'group',
+    format: 'Tonnes the body comes in, e.g. 16',
+    example: 16,
+  },
+  {
+    field: 'lengthFt',
+    label: 'Length (ft)',
+    kind: 'text',
+    required: 'group',
+    format: 'Feet as the truck type list has it, e.g. 22 or 8-10',
+    example: '22',
+  },
+]).map((column) =>
+  'group' in column.target && column.target.index === 0
+    ? {
+        ...column,
+        aliases: {
+          bodyType: ['truckbody', 'truckbodytype'],
+          capacityTons: ['truckcapacityt', 'truckcapacitytons'],
+          lengthFt: ['trucklengthft'],
+        }[column.target.field],
+      }
+    : column,
+);
+
 const top = (
   field: string,
   header: string,
@@ -219,43 +265,7 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
   top('upiVpa', 'UPI ID', 'text', 'name@bank', 'abclogistics@hdfcbank', {
     aliases: ['upi'],
   }),
-  objectColumn('truckType', {
-    key: 'truckBodyType',
-    field: 'bodyType',
-    header: 'Truck Body',
-    kind: 'enum',
-    required: 'no',
-    format: 'Open or Closed',
-    example: 'Open',
-    options: enumOptions(PICKER_BODIES),
-  }),
-  objectColumn('truckType', {
-    key: 'truckWheelCount',
-    field: 'wheelCount',
-    header: 'Truck Wheels',
-    kind: 'integer',
-    required: 'no',
-    format: 'Number of tyres, 4–22',
-    example: 10,
-  }),
-  objectColumn('truckType', {
-    key: 'truckCapacityTons',
-    field: 'capacityTons',
-    header: 'Truck Capacity (T)',
-    kind: 'number',
-    required: 'no',
-    format: 'Tonnes, up to 100',
-    example: 16,
-  }),
-  objectColumn('truckType', {
-    key: 'truckLengthFt',
-    field: 'lengthFt',
-    header: 'Truck Length (ft)',
-    kind: 'number',
-    required: 'no',
-    format: 'Feet, up to 80',
-    example: 22,
-  }),
+  ...truckTypes,
   ...contacts,
   ...lanes,
 ];

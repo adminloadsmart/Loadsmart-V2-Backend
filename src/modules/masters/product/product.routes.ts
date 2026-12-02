@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../../../shared/middleware/async-handler';
 import { validate } from '../../../shared/middleware/validate.middleware';
 import { requirePermission } from '../../../shared/middleware/require-permission.middleware';
-import { MASTERS_WRITE, MASTERS_APPROVE } from '../../../shared/constants/permissions';
+import { MASTERS_WRITE } from '../../../shared/constants/permissions';
 import { importUpload, requireImportFile } from '../../../shared/import/upload';
 import { ProductController } from './product.controller';
 import { productValidators } from './product.validators';
@@ -14,7 +14,6 @@ export function createProductRoutes(
 ): Router {
   const router = Router();
   const canWrite = requirePermission(MASTERS_WRITE);
-  const canApprove = requirePermission(MASTERS_APPROVE);
 
   router.post(
     '/products/import',
@@ -50,18 +49,6 @@ export function createProductRoutes(
     canWrite,
     validate(productValidators.update),
     asyncHandler(controller.updateProduct),
-  );
-  router.patch(
-    '/products/:productId/approve',
-    canApprove,
-    validate(productValidators.approve),
-    asyncHandler(controller.approveProduct),
-  );
-  router.patch(
-    '/products/:productId/reject',
-    canApprove,
-    validate(productValidators.reject),
-    asyncHandler(controller.rejectProduct),
   );
   router.patch(
     '/products/:productId/status',

@@ -11,12 +11,12 @@ import {
   PRICE_MODES,
 } from './utils/load-posting.types';
 
-import { AXLE_TYPES } from '../../masters/vehicle/vehicle.type';
-import { PICKER_BODIES } from '../../masters/vehicle/truck-type-picker.constants';
-import { truckPickSchema } from '../../masters/truck-type/truck-type.validators';
+import { TRANSPORTER_TRUCK_BODIES } from '../../masters/transporter/transporter-truck.constants';
+import { bodyTruckPickSchema as truckPickSchema } from '../../masters/truck-type/truck-type.validators';
 import { MAX_CARGO_VALUE_PER_TONNE } from '../utils/loads.types';
 
 const uuid = z.string().uuid();
+
 /** Same rule as the Transporter master's phone. */
 const transporterPhone = z
   .string()
@@ -296,9 +296,7 @@ export const loadPostingValidators = {
   commodities: z.object({ query: z.object({ search: z.string().trim().min(1).optional() }) }),
   truckOptions: z.object({
     query: z.object({
-      body: z.enum(PICKER_BODIES).optional(),
-      // "6" or "mxl" — a digit string is a tyre count, anything else must be an axle type.
-      wheel: z.union([z.enum(AXLE_TYPES), z.coerce.number().int().positive()]).optional(),
+      body: z.enum(TRANSPORTER_TRUCK_BODIES).optional(),
       capacityTons: z.coerce.number().positive().optional(),
     }),
   }),

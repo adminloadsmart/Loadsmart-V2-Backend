@@ -566,7 +566,7 @@ const ROWS: Row[] = [
     permissions: [LS_APPROVAL],
     schema: v.shipperTruckOptions,
     description:
-      'The truck-type picker: body, then tyres or axle, then tonnes, then length — each step narrowed by the earlier picks.',
+      'The truck-type picker: body (Open, Closed, Single / Multi / Triple axle), then tonnes, then length — each step narrowed by the earlier picks.',
   },
   {
     method: 'get',

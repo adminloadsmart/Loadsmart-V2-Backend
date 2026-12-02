@@ -287,7 +287,7 @@ describe('PartnerBoardNotifier', () => {
     expect(orderTemplateVariables('LS_N_0105', sent[2].variables)).toEqual([
       'Plot 12, Sector 34, Gurugram, Haryana 122004',
       'Focal Point, Ludhiana, Punjab 141010',
-      '24 ft open body, 10 wheel, 18 t',
+      '24 ft open body, 18 t',
       expect.stringMatching(/15 Nov.*10:00/),
       expect.stringMatching(/15 Nov.*9:00/),
     ]);

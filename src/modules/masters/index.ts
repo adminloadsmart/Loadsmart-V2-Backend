@@ -164,7 +164,6 @@ export function createMastersModule(
     productRepository,
     deps.auditService,
     masterUsageRepository,
-    deps.masterApprovalNotifier,
   );
   const productController = new ProductController(productService);
   const productImportService = new ProductImportService(

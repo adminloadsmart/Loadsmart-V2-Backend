@@ -279,7 +279,15 @@ export function buildContainer(dataSource: DataSource): Container {
   });
 
   // Producers with no cross-module deps of their own.
-  const tracking = createTrackingModule(dataSource);
+  // The live ETA and position from the loadsmart-tracking service (LS_N_0025/0026/0027/0060),
+  // and the trips Tracking's bulk upload creates there.
+  const trackingClient = new HttpTrackingClient();
+  const tracking = createTrackingModule(dataSource, {
+    auditService: audit.service,
+    vahan: masters.vehicleService,
+    licences: driver.driverService,
+    trips: trackingClient,
+  });
   const payments = createPaymentsModule(dataSource);
   // Stateless Google Places proxy — no DB, no cross-module deps. Mounted in authenticatedRouters
   // below (no tenant required).
@@ -351,8 +359,6 @@ export function buildContainer(dataSource: DataSource): Container {
     triggers: notifications.triggers,
     listTyreQueue: (tenantId) => maintenance.tyreService.listQueue(tenantId),
   });
-  // The live ETA and position from the loadsmart-tracking service (LS_N_0025/0026/0027/0060).
-  const trackingClient = new HttpTrackingClient();
   // LS_N_0059/0060 — weekly idle-vehicle roll-up and the daily morning brief (digests.ts).
   const digests = createDigests({
     scheduledAlertRepository: notifications.scheduledAlertRepository,

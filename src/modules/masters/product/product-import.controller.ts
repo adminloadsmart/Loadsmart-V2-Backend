@@ -14,12 +14,7 @@ export class ProductImportController {
   import = async (req: Request, res: Response) =>
     respond(
       res,
-      await this.service.import(
-        requireTenantId(req),
-        req.user!.id,
-        req.user!,
-        importSource(req.file!),
-      ),
+      await this.service.import(requireTenantId(req), req.user!.id, importSource(req.file!)),
       201,
     );
 }

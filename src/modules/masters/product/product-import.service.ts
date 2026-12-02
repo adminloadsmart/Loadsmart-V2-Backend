@@ -1,5 +1,4 @@
 import { ValidationError } from '../../../shared/errors';
-import { PermissionHolder } from '../../../shared/middleware/require-permission.middleware';
 import { ImportReport } from '../../../shared/import/report';
 import { importRows } from '../../../shared/import/run';
 import { ImportSource } from '../../../shared/import/upload';
@@ -23,12 +22,7 @@ export class ProductImportService {
     private readonly audit: AuditService,
   ) {}
 
-  async import(
-    tenantId: string,
-    actorId: string,
-    actor: PermissionHolder,
-    source: ImportSource,
-  ): Promise<ImportReport> {
+  async import(tenantId: string, actorId: string, source: ImportSource): Promise<ImportReport> {
     const parsed = await this.parse(source);
     const report = await importRows(parsed, {
       columns: IMPORT_COLUMNS,
@@ -45,7 +39,7 @@ export class ProductImportService {
               message: `A product "${input.productDetails}"${input.hsnCode ? ` with HSN ${input.hsnCode}` : ''} already exists`,
             }
           : null,
-      create: (input) => this.products.create(tenantId, actorId, actor, input),
+      create: (input) => this.products.create(tenantId, actorId, input),
     });
 
     await this.audit.log({

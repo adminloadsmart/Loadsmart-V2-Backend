@@ -6,6 +6,7 @@ import { registerAuthOpenApi } from '../../modules/auth/auth.openapi';
 import { registerOrganizationOnboardingOpenApi } from '../../modules/organization/organization.openapi';
 import { registerRoleOpenApi } from '../../modules/roles/role.openapi';
 import { registerMastersOpenApi } from '../../modules/masters/masters.openapi';
+import { registerTripImportOpenApi } from '../../modules/tracking/trip-import/trip-import.openapi';
 import { registerAdminOpenApi } from '../../modules/admin/admin.openapi';
 import { registerDashboardsOpenApi } from '../../modules/dashboards/dashboards.openapi';
 import { registerCustomersOpenApi } from '../../modules/customers/customer.openapi';
@@ -56,6 +57,7 @@ function getOpenApiDocument() {
     registerOrganizationOnboardingOpenApi(registry);
     registerRoleOpenApi(registry);
     registerMastersOpenApi(registry);
+    registerTripImportOpenApi(registry);
     registerAdminOpenApi(registry);
     registerDashboardsOpenApi(registry);
     registerCustomersOpenApi(registry);

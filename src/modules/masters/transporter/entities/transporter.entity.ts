@@ -19,7 +19,7 @@ import {
   TransporterGstStatus,
   TransporterStatus,
 } from '../transporter.types';
-import { PICKER_BODIES, PickerBody } from '../../vehicle/truck-type-picker.constants';
+import type { TransporterTruckType } from '../transporter-truck.constants';
 import { TransporterContactEntity } from './transporter-contact.entity';
 import { TransporterLaneEntity } from './transporter-lane.entity';
 
@@ -112,14 +112,10 @@ export class TransporterEntity {
   trucksDeclared!: number | null;
   /** Add / Edit Transporter "Add Custom Notes". */
   @Column({ type: 'text', nullable: true }) notes!: string | null;
-  @Column({ name: 'truck_body_type', type: 'enum', enum: [...PICKER_BODIES], nullable: true })
-  truckBodyType!: PickerBody | null;
-  @Column({ name: 'truck_wheel_count', type: 'smallint', nullable: true })
-  truckWheelCount!: number | null;
-  @Column({ name: 'truck_capacity_tons', type: 'numeric', precision: 6, scale: 2, nullable: true })
-  truckCapacityTons!: string | null;
-  @Column({ name: 'truck_length_ft', type: 'numeric', precision: 5, scale: 1, nullable: true })
-  truckLengthFt!: string | null;
+  /** The truck types this transporter runs, each body · tonnes · feet from the truck type list
+   *  (no tyre count, see transporter-truck.constants.ts). Added like lanes; [] when none. */
+  @Column({ name: 'truck_types', type: 'jsonb', default: () => "'[]'::jsonb" })
+  truckTypes!: TransporterTruckType[];
   @Column({ name: 'upi_vpa', type: 'varchar', length: 100, nullable: true })
   upiVpa!: string | null;
   @Column({ name: 'bank_name_branch', type: 'varchar', length: 150, nullable: true })
