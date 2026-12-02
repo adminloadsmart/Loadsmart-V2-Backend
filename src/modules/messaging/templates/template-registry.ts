@@ -50,10 +50,12 @@ export interface TemplateDefinition {
   body: string;
   buttons?: readonly TemplateButton[];
   headerDocument?: boolean;
+  /** The template's header is an image (LS_N_0126's _img version). */
+  headerImage?: boolean;
   /** A shipper message that may go on WhatsApp before the load memo (an exception to the "no
-   *  WhatsApp to the shipper before the memo" rule). None today: user decision 23 Nov — the memo
-   *  (LS_N_0069) is the shipper's first WhatsApp; LS_N_0067 / LS_N_0103 are held (logged as
-   *  suppressed). Set it back on those two to send them again. */
+   *  WhatsApp to the shipper before the memo" rule). Only LS_N_0104 (user, 2 Dec). User decision
+   *  23 Nov — the memo (LS_N_0069) is otherwise the shipper's first WhatsApp; LS_N_0067 /
+   *  LS_N_0103 are held (logged as suppressed). Set it back on those two to send them again. */
   sendsBeforeMemo?: boolean;
   /** The approved template to send instead while this one isn't approved yet: no MSG91 name for
    *  it, or MSG91 / Meta answers that the template isn't available (a v2 waiting on approval). The
@@ -62,6 +64,20 @@ export interface TemplateDefinition {
 }
 
 const BROKER: MessageRecipientKind[] = ['partner'];
+/** LS_N_0126's variables, the same in its three versions. */
+const PAYMENT_RECORDED_VARIABLES = ['lr_no', 'shipper_name', 'vehicle_no', 'amount', 'utr'];
+/** LS_N_0126's body; only the last line differs between the versions. */
+function paymentRecordedBody(lastLine: string): string {
+  return (
+    '💸 *Payment recorded*\n\n' +
+    '🧾 LR: *{{lr_no}}*\n' +
+    '🏢 By: {{shipper_name}}\n' +
+    '🚛 Truck: {{vehicle_no}}\n' +
+    '💰 Amount: *₹{{amount}}*\n' +
+    '🔢 UTR: {{utr}}\n\n' +
+    lastLine
+  );
+}
 const TRANSPORTER: MessageRecipientKind[] = ['transporter'];
 const OFFER_REPLIES = [
   { title: 'Accept', action: 'accept' },
@@ -278,12 +294,15 @@ export const TEMPLATE_REGISTRY = {
   // MEMO-02 — the shipper rejected the memo: the broker (Loadsmart load) or transporter whose truck
   // was on it is told (MSG91 memo_02_load_not_available, named parameters). Information only.
   // LS_N_0104 — the contracted transporter rejected the indent; the load is open to others (MSG91
-  // ls_n_0104_indent_rejected, named parameters, no button). Replaces the old ls_n_0104.
+  // ls_n_0104_indent_rejected, named parameters, no button). Replaces the old ls_n_0104. The
+  // artifact sends it on WhatsApp ("P2 Action", WhatsApp + in app; user, 2 Dec): an action, and
+  // allowed before the memo, since an indent is rejected before any memo exists.
   LS_N_0104: {
     audience: ['shipper_user'],
-    intent: 'update',
+    intent: 'action',
     category: 'UTILITY',
     kind: 'template',
+    sendsBeforeMemo: true,
     variables: ['origin', 'destination', 'transporter_name'],
     catalogParameterNames: true,
     body:
@@ -437,14 +456,48 @@ export const TEMPLATE_REGISTRY = {
     body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
     buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
   },
+  // LS_N_0123 — the shipper accepted the memo; the winning own transporter / indent transporter
+  // sends the truck (MSG91 ls_n_0123_confirmed_send_truck_transporter, named parameters). Replaces
+  // the old ls_n_0123. Track truck → https://loadsmart.in/track/{{1}}, {{1}} = the tracking code.
   LS_N_0123: {
     audience: TRANSPORTER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['shipper_name', 'vehicle_no', 'origin', 'destination', 'reporting_time'],
-    body: 'Confirmed by {{shipper_name}}: truck {{vehicle_no}} for {{origin}} to {{destination}}. Report by {{reporting_time}}. Track the trip with this link.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    variables: ['shipper_name', 'origin', 'destination', 'vehicle_no', 'reporting_time'],
+    catalogParameterNames: true,
+    body:
+      '✅ *Confirmed, send the truck*\n\n' +
+      '🏢 By: {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '⏰ Report by: {{reporting_time}}\n\n' +
+      '🔗 Track the trip with the link below.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
+  },
+  // LS_N_0128 — New trip, to the driver when the memo is accepted (own fleet: when the load is
+  // posted). MSG91 ls_n_0128_new_trip_driver, named parameters; replaces the old ls_n_0128. Only
+  // when the driver isn't on the driver app (the app gets the push); goes even without consent.
+  // Get directions → google.com/maps/dir/?api=1&destination={{1}} (the loading point);
+  // Get driver app → play.google.com/store/apps/details?id={{1}} (the app's package id).
+  LS_N_0128: {
+    audience: ['driver'],
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['vehicle_no', 'loading_point', 'reporting_time', 'loading_contact'],
+    catalogParameterNames: true,
+    body:
+      '🚚 *New trip*\n\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '📍 Report at: {{loading_point}}\n' +
+      '⏰ By: *{{reporting_time}}*\n' +
+      '📞 Loading contact: {{loading_contact}}\n\n' +
+      'Tap Get directions to open the loading point in Google Maps.',
+    buttons: [
+      { title: 'Get directions', url: true, urlVariable: 'directions_destination' },
+      { title: 'Get driver app', url: true, urlVariable: 'driver_app_id' },
+    ],
   },
   LS_N_0130: {
     audience: ['driver'],
@@ -466,14 +519,56 @@ export const TEMPLATE_REGISTRY = {
     body: 'Payment sent for load {{load_id}}, truck {{vehicle_no}}. {{payment_head}}: ₹{{net_amount}} after ₹{{tds_amount}} TDS. UTR {{utr}}. The payment proof is attached.',
     headerDocument: true,
   },
+  // LS_N_0126 — the shipper recorded the advance or the final payment to its own transporter
+  // (indent too). Three approved versions, picked by the proof the shipper attached (named
+  // parameters; they replace the old ls_n_0126): none → ls_n_0126_payment_recorded_transporter,
+  // a PDF → _pdf (document header), a photo or screenshot → _img (image header).
   LS_N_0126: {
     audience: TRANSPORTER,
     intent: 'update',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['shipper_name', 'amount', 'vehicle_no', 'utr'],
-    body: 'Payment recorded by {{shipper_name}}: ₹{{amount}} for truck {{vehicle_no}}, UTR {{utr}}. The proof is attached.',
+    variables: PAYMENT_RECORDED_VARIABLES,
+    catalogParameterNames: true,
+    body: paymentRecordedBody('Please check it in your bank account.'),
+  },
+  LS_N_0126_PDF: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: PAYMENT_RECORDED_VARIABLES,
+    catalogParameterNames: true,
+    body: paymentRecordedBody('The payment proof is attached.'),
     headerDocument: true,
+  },
+  LS_N_0126_IMG: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: PAYMENT_RECORDED_VARIABLES,
+    catalogParameterNames: true,
+    body: paymentRecordedBody('The payment proof is attached.'),
+    headerImage: true,
+  },
+  // LS_N_0129 — Tracking (or the shipper) rejected a paper the driver sent, or the POD (MSG91
+  // ls_n_0129_photo_not_accepted, named parameters; replaces the old ls_n_0129). Only when the
+  // driver isn't on the driver app (the app gets the push). The driver's photo reply to it is the
+  // new version (VALUE_ASKED_BY_TEMPLATE: a slip).
+  LS_N_0129: {
+    audience: ['driver'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['vehicle_no', 'doc_type', 'reject_reason'],
+    catalogParameterNames: true,
+    body:
+      '📷 *Photo not accepted*\n\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📄 Document: *{{doc_type}}*\n' +
+      '📝 Reason: {{reject_reason}}\n\n' +
+      'Please send it again here.',
   },
   LS_N_0115: {
     audience: BROKER,

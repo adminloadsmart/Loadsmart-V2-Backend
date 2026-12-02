@@ -38,6 +38,8 @@ import {
   MemoToAcceptContext,
   MemoTimedOutContext,
   IndentTransporterContext,
+  TruckAssignedContext,
+  TripStartedContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -93,9 +95,6 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
     try {
       switch (event.kind) {
         case 'in_transit':
-          // Loading confirmed is when an advance can first be recorded; the resolver drops it
-          // for own-fleet loads, no advance share, or an advance already paid.
-          await triggers.enqueue('load.advance_due', tenantId, { loadId });
           // LS_N_0026 — "left the loading point" on any move to In transit: tracking's geofence
           // exit, or marked by hand / from the driver app for a load with no GPS. Once per load.
           await triggers.enqueue('load.vehicle_in_transit', tenantId, {
@@ -104,6 +103,26 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           });
           return;
         case 'stage_changed':
+          // LS_N_0072 — the trip started (driver's Start tap, 3 km moved, or marked by Loadsmart).
+          // Not when the shipper marked it himself (LS_N_0073's Mark started; user, 2 Dec).
+          if (event.to === 'in_transit_loading' && event.actorType !== 'shipper') {
+            await triggers.enqueue('load.trip_started', tenantId, {
+              loadId,
+              startedAt: event.at.toISOString(),
+            });
+            return;
+          }
+          if (event.to === 'loaded') {
+            // LS_N_0077 — every way into Loaded: papers complete, Tracking's approval on a
+            // Loadsmart load, or the shipper releasing a Loadsmart truck.
+            await triggers.enqueue('load.vehicle_loaded', tenantId, {
+              loadId,
+              loadedAt: event.at.toISOString(),
+            });
+            // LS_N_0094 — record the advance (own transporter and indent; the resolver decides).
+            await triggers.enqueue('load.advance_due', tenantId, { loadId });
+            return;
+          }
           if (!STAGE_CHANGED_CARD_LABELS[event.to]) return;
           await triggers.enqueue('load.stage_changed', tenantId, {
             loadId,
@@ -132,6 +151,12 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             await triggers.enqueue('load.memo_expiring', tenantId, context, { delayMs });
           return;
         }
+        case 'memo_accepted':
+          await triggers.enqueue('load.truck_assigned', tenantId, {
+            loadId,
+            memoId: event.memoId,
+          });
+          return;
         case 'indent_accepted':
           await triggers.enqueue('load.indent_accepted', tenantId, {
             loadId,
@@ -172,14 +197,6 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           await triggers.enqueue('load.vehicle_reached_drop', tenantId, {
             loadId,
             arrivedAt: event.at.toISOString(),
-          });
-          return;
-        case 'loading_confirmed':
-          await triggers.enqueue('load.vehicle_loaded', tenantId, {
-            loadId,
-            loadedAt: event.at.toISOString(),
-            confirmedBy: event.confirmedBy,
-            ewayBillExpiresAt: event.ewayBillExpiresAt?.toISOString() ?? null,
           });
           return;
         case 'eway_bill_generated': {
@@ -476,6 +493,43 @@ export function createLoadAlertResolvers(
       };
     },
 
+    /** LS_N_0072 — null once the truck is past "In transit for loading" (it reached the loading
+     *  point before the card went). */
+    tripStarted: async (
+      tenantId: string,
+      context: TripStartedContext,
+    ): Promise<TripStartedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'in_transit_loading') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        loadingPoint: snapshot.originPointName ?? snapshot.originCity,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0071 — null unless this memo is the accepted one (a later memo version, or a memo
+     *  answered differently, is not announced). The truck and driver come from the memo. */
+    truckAssigned: async (
+      tenantId: string,
+      context: TruckAssignedContext,
+    ): Promise<TruckAssignedContext | null> => {
+      const [snapshot, memo] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findMemo(tenantId, context.memoId),
+      ]);
+      if (!snapshot || !memo || memo.status !== 'accepted') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: memo.vehicleNumber || snapshot.vehicleNumber,
+        driverName: memo.driverName || snapshot.driverName,
+        driverPhone: memo.driverMobile || snapshot.driverPhone,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
     /** LS_N_0070 (in app) — the expired memo's truck; null once a newer memo went out or the
      *  memo isn't expired (answered in time). */
     memoTimedOut: async (
@@ -525,6 +579,8 @@ export function createLoadAlertResolvers(
     },
 
     /** LS_N_0024 — the load's documents and cargo, and who confirmed loading. */
+    /** LS_N_0077 "Truck loaded" — every route. Not held back by a quick release: a Loadsmart
+     *  truck the shipper released is marked Loaded and moved on in the same step. */
     vehicleLoaded: async (
       tenantId: string,
       context: VehicleLoadedContext,
@@ -534,15 +590,8 @@ export function createLoadAlertResolvers(
       return {
         ...context,
         ...summaryOf(context.loadId, snapshot),
-        origin: snapshot.originCity,
-        confirmedByName:
-          (await loadAlertRepository.findPersonName(context.confirmedBy)) ??
-          ('driverId' in context.confirmedBy ? snapshot.driverName : null),
-        cargoTonnes: snapshot.cargoTonnes,
-        documentCount: snapshot.documentCount,
-        elrNumber: snapshot.elrNumber,
-        hasLorryReceipt: snapshot.hasLorryReceipt,
-        ewayBillNumber: snapshot.ewayBillNumber,
+        loadingPoint: snapshot.originPointName ?? snapshot.originCity,
+        createdBy: snapshot.createdBy,
       };
     },
 
@@ -595,6 +644,11 @@ export function createLoadAlertResolvers(
         ...context,
         ...summaryOf(context.loadId, snapshot),
         origin: snapshot.originCity,
+        // LS_N_0075 on own transporter, indent and own-fleet loads; a Loadsmart load keeps the
+        // LS_N_0022 card until LS_N_0074 is built.
+        ownRoute: !snapshot.isLoadsmartLoad,
+        loadingPoint: snapshot.originPointName ?? snapshot.originCity,
+        createdBy: snapshot.createdBy,
         reportingAt: reportingAt?.toISOString() ?? null,
         freeTimeEndsAt: new Date(
           new Date(context.arrivedAt).getTime() + loadingFreeHours * MS_PER_HOUR,
@@ -1034,16 +1088,28 @@ export function createLoadAlertResolvers(
       };
     },
 
-    /** Null once the truck is marked at the loading point (or the load moved on). */
+    /** LS_N_0073 "Has the truck started?" — own transporter, indent and own-fleet loads whose
+     *  truck has no tracking. Null once the trip is started (the load left Truck assigned), when
+     *  the truck is tracked, or on a Loadsmart load (that alert is Tracking's, not the shipper's). */
     pickupReminder: async (
       tenantId: string,
       context: LoadArrivalReminderContext,
     ): Promise<LoadArrivalReminderContext | null> => {
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
-      if (!snapshot || !['truck_assigned', 'in_transit_loading'].includes(snapshot.status)) {
+      if (
+        !snapshot ||
+        snapshot.status !== 'truck_assigned' ||
+        snapshot.isLoadsmartLoad ||
+        snapshot.trackingSource
+      ) {
         return null;
       }
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        driverPhone: snapshot.driverPhone,
+        createdBy: snapshot.createdBy,
+      };
     },
 
     /** Null once the shipper has submitted the payment (or the load moved on). */
@@ -1211,9 +1277,13 @@ export function createLoadAlertResolvers(
     ): Promise<AdvanceDueContext | null> => {
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
       const advancePercentage = Number(snapshot?.advancePercentage ?? 0);
+      // LS_N_0094 — own transporter and indent loads only (not own fleet, not Loadsmart, which
+      // pays its partner itself); null once the advance is recorded, also for the next-day
+      // reminder.
       if (
         !snapshot ||
         snapshot.postingType === 'own_fleet' ||
+        snapshot.isLoadsmartLoad ||
         snapshot.advancePaidAt ||
         advancePercentage <= 0
       ) {
@@ -1227,6 +1297,7 @@ export function createLoadAlertResolvers(
         amount: advanceAmountOf(snapshot, advancePercentage),
         bankName: bankCode ? (BANK_NAME_BY_IFSC_PREFIX[bankCode] ?? bankCode) : null,
         accountLast4: snapshot.transporterBankAccountNumber?.slice(-4) ?? null,
+        createdBy: snapshot.createdBy,
       };
     },
 

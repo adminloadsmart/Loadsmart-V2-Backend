@@ -1,3 +1,7 @@
+import { DriverDocumentGateway } from './driver-photos/driver-photo.interface';
+import { TypeormDriverPhotoStore } from './driver-photos/driver-photo.store';
+import { DriverReplyActions } from './driver-photos/driver-reply.actions';
+import type { LoadStageHook } from '../loads/utils/load.interface';
 import type { DetailsReminder } from '../loads/utils/load-memo.interface';
 import { Router } from 'express';
 import { Worker } from 'bullmq';
@@ -107,6 +111,8 @@ export interface MessagingModule {
     partnerBoard: PartnerBoardGateway;
     memos: MemoGateway & TruckAvailabilityGateway & TruckReplacementGateway;
     shipperBids: ShipperBidGateway;
+    /** LS_N_0129 — a driver's photo reply replaces the rejected document. */
+    driverDocuments: DriverDocumentGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
   createLoadNotices(deps: { settings: SettingsReader; linkFile: FileLinker }): LoadNotices;
@@ -148,6 +154,8 @@ export function createWhatsappReplyRouter(
 export interface LoadNotices {
   onLoadEvent: LoadEventNotifier;
   notify: LoadPartyNotifier;
+  /** LS_N_0128 — a loads stage hook (Truck assigned). */
+  onStageEntered: LoadStageHook;
   worker: Worker;
   /** Registers the daily follow-up schedule (idempotent). */
   schedule(): Promise<void>;
@@ -174,12 +182,13 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
   const messageLogRepository = new MessageLogRepository(dataSource);
   const inboundRepository = new WhatsappInboundRepository(dataSource);
   const templateIds = new TemplatesRepository(dataSource);
+  const whatsappProvider = createProvider();
   const outbound = new OutboundMessageService(
     new RepositoryOutboundMessageStore(messageLogRepository, inboundRepository),
     createJobQueue(MESSAGING_QUEUES.outbound),
     createInterimContactConsent(),
     {
-      provider: createProvider(),
+      provider: whatsappProvider,
       providerName: provider,
       templateNames: () => templateIds.loadTemplateNames(),
       templateLanguage: env.whatsappTemplateLanguage,
@@ -207,7 +216,14 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
     shipperSentLogRouter: createShipperSentLogRoutes(sentLogController),
     opsSentLogRouter: createOpsSentLogRoutes(sentLogController),
     dispatchNotifier: new WhatsappDispatchNotifier(outbound, new TypeormShipperNames(dataSource)),
-    connectReplies({ transporterBids, transporterDrivers, partnerBoard, memos, shipperBids }) {
+    connectReplies({
+      transporterBids,
+      transporterDrivers,
+      partnerBoard,
+      memos,
+      shipperBids,
+      driverDocuments,
+    }) {
       const actions = new CompositeReplyActions(
         {
           transporter: new TransporterReplyActions(
@@ -223,6 +239,11 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             new TypeormShipperLoadStore(dataSource),
             memos,
             shipperBids,
+          ),
+          driver: new DriverReplyActions(
+            new TypeormDriverPhotoStore(dataSource),
+            driverDocuments,
+            whatsappProvider,
           ),
         },
         new TruckAvailabilityActions(memos, new TypeormShipperNames(dataSource)),
@@ -266,6 +287,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       return {
         onLoadEvent: notices.onLoadEvent,
         notify: notices.notify,
+        onStageEntered: notices.onStageEntered,
         worker: createWhatsappScheduleWorker(notices),
         schedule: () => scheduleWhatsappFollowUps(schedules),
         remindDetails: notices.remindDetails,

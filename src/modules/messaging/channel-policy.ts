@@ -15,7 +15,7 @@ export interface ChannelPolicyInput {
   } | null;
   /** Drivers only: registered on the driver app. */
   driverHasApp?: boolean;
-  /** A shipper message allowed before the memo (template `sendsBeforeMemo`; none today). */
+  /** A shipper message allowed before the memo (template `sendsBeforeMemo`; LS_N_0104 only). */
   allowedBeforeMemo?: boolean;
 }
 

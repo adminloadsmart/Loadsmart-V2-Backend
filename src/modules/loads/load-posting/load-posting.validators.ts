@@ -218,17 +218,31 @@ export const postLoadBody = z
     }
   });
 
-/** What can change once bids are in: the reporting time and the pickup / drop area. Shared by the
- *  shipper's edit and Loadsmart Tracking's edit of a load on its desk. */
+/** What can change once bids are in: the reporting time, the pickup / drop area, or another
+ *  pickup / drop — a saved point or a new address, as on Post a load, always in the posted city.
+ *  Shared by the shipper's edit and Loadsmart Tracking's edit of a load on its desk. */
 export const editDetailsBody = z
   .object({
     pickupAt: dateTime.optional(),
     pickupArea: addressArea.optional(),
     dropArea: addressArea.optional(),
+    /** Another pickup: a saved loading point or a new address (Post a load's shape). */
+    pickup: pickup.optional(),
+    /** Another drop: the customer's unloading point, (no customer) a loading point, or a new
+     *  address (Post a load's shape). */
+    drop: drop.optional(),
   })
   .strict()
-  .refine((body) => body.pickupAt || body.pickupArea || body.dropArea, {
-    message: 'Send the reporting time, the pickup area or the drop area',
+  .refine((body) => body.pickupAt || body.pickupArea || body.dropArea || body.pickup || body.drop, {
+    message: 'Send the reporting time, the pickup or the drop',
+  })
+  .refine((body) => !(body.pickupArea && body.pickup), {
+    message: 'Change the pickup area or pick another pickup, not both',
+    path: ['pickup'],
+  })
+  .refine((body) => !(body.dropArea && body.drop), {
+    message: 'Change the drop area or pick another unloading point, not both',
+    path: ['drop'],
   })
   .refine(
     (body) => {

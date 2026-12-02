@@ -509,6 +509,8 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.memo_timed_out': loadAlertResolvers.memoTimedOut,
       'load.indent_rejected': loadAlertResolvers.indentRejected,
       'load.indent_accepted': loadAlertResolvers.indentAccepted,
+      'load.truck_assigned': loadAlertResolvers.truckAssigned,
+      'load.trip_started': loadAlertResolvers.tripStarted,
       'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
@@ -616,6 +618,8 @@ export function buildContainer(dataSource: DataSource): Container {
     // Posted loads go to transporters as WhatsApp offers (modules/messaging/integration).
     loadDispatchNotifier: messaging.dispatchNotifier,
   });
+  // LS_N_0128 — "New trip" on WhatsApp to a driver not on the app, as a load enters Truck assigned.
+  loads.stageHooks.push(loadNotices.onStageEntered);
 
   // A driver logging into the app moves their SIM/FASTag loads to driver_app, so the tracking
   // service starts taking the phone's points for them.
@@ -664,12 +668,15 @@ export function buildContainer(dataSource: DataSource): Container {
     partnerBoard: loadsmart.sourcingService,
     memos: loads.loadMemoService,
     shipperBids: loads.loadBidService,
+    driverDocuments: loads.whatsappResubmissionService,
   });
   loads.loadMemoService.setPartyNotifier(loadNotices.notify);
   // BID-T9 Remind (POST /loads/:loadId/details-reminder).
   loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);
   loads.loadPaymentService.setPartyNotifier(loadNotices.notify);
   loads.loadBidService.setPartyNotifier(loadNotices.notify);
+  // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
+  loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
     .schedule()
     .catch((error) => console.error('Failed to register the WhatsApp follow-up schedule', error));

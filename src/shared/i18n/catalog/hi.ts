@@ -98,6 +98,22 @@ export const hi = {
       title: 'अनुरोध अस्वीकार हुआ',
       body: '{tenantName} से जुड़ने का आपका अनुरोध अस्वीकार कर दिया गया।',
     },
+    documentRejected: {
+      title: '{docType} फिर से भेजें',
+      body: 'फोटो स्वीकार नहीं हुई: {rejectReason}।',
+    },
+    // LS_N_0129's {{doc_type}}: the load documents a driver sends.
+    documentNames: {
+      invoice: 'माल का इनवॉइस',
+      eway_bill: 'ई-वे बिल',
+      signed_lr: 'साइन की हुई LR',
+      loading_photo: 'लोडिंग फोटो',
+      weighing_slip: 'वज़न पर्ची',
+      pod_front: 'POD',
+      pod_back: 'POD का पिछला हिस्सा',
+      stamped_invoice: 'मुहर लगा इनवॉइस',
+      damage_photo: 'नुकसान की फोटो',
+    },
     podReminder: {
       title: 'E-POD अपलोड करें',
       body: 'लोड {loadCode} अनलोडिंग पॉइंट पर है। अनलोडिंग पूरी होने के बाद POD के आगे और पीछे की फोटो अपलोड करें।',
@@ -106,12 +122,16 @@ export const hi = {
     },
     loadAssigned: {
       title: 'नया लोड असाइन हुआ',
-      body: 'लोड {loadCode} आपको असाइन किया गया है',
-      bodyWithDetails: 'लोड {loadCode} आपको असाइन किया गया है: {details}',
       bodyMany_one: '{count} लोड आपको असाइन किया गया है',
       bodyMany_other: '{count} लोड आपको असाइन किए गए हैं',
-      pickup: 'पिकअप {pickupAt}',
-      truck: 'ट्रक {vehicleNumber}',
+      // LS_N_0128 "New trip" — one load.
+      newTripTitle: 'नई ट्रिप: {from} से {to}',
+      newTripTitleNoRoute: 'नई ट्रिप',
+      newTripBody: 'लोड {loadCode} आपको असाइन किया गया है।',
+      reportAtBy: '{reportingTime} तक {loadingPoint} पर पहुँचें।',
+      reportAt: '{loadingPoint} पर पहुँचें।',
+      reportBy: '{reportingTime} तक पहुँचें।',
+      contact: 'संपर्क: {loadingContact}।',
       fleetOwner: 'फ्लीट मालिक: {name} ({phoneNumber})',
       fleetOwnerFallbackName: 'फ्लीट मालिक',
       withFleetOwner: '{message}। {fleetOwner}',

@@ -1,3 +1,4 @@
+import { isLoadsmartLoad } from '../loads/utils/load-stages';
 import { TransporterEntity } from '../masters/transporter/entities/transporter.entity';
 import {
   DataSource,
@@ -213,6 +214,8 @@ export class LoadAlertRepository {
       driverName: load.driverName ?? load.driver?.fullName ?? null,
       driverPhone: load.driverNumber ?? load.driver?.phoneNumber ?? null,
       createdBy: load.createdBy,
+      isLoadsmartLoad: isLoadsmartLoad(load),
+      trackingSource: load.trackingSource,
       originCity,
       destinationCity,
       elrNumber: load.elrNumber,
@@ -232,6 +235,8 @@ export class LoadAlertRepository {
       originGeofenceRadiusM: load.requisition?.loadingPoint?.geofenceRadiusM ?? null,
       originLoadingPointId:
         load.requisition?.loadingPointId ?? posting?.pickupLoadingPointId ?? null,
+      originPointName:
+        load.requisition?.loadingPoint?.title ?? posting?.pickupAddress?.label ?? null,
       destinationDeliveryPointId:
         load.requisition?.customerDeliveryPointId ?? posting?.dropCustomerDeliveryPointId ?? null,
       destinationLoadingPointId: posting?.dropLoadingPointId ?? null,

@@ -24,7 +24,6 @@ const PUSH_TYPES: [sheetId: string, type: NotificationTypeKey][] = [
   ['LS_N_0016', 'load.vehicle_assigned'],
   ['LS_N_0017', 'load.assignment_compliance_failed'],
   ['LS_N_0021', 'load.vehicle_not_reported'],
-  ['LS_N_0022', 'load.vehicle_reached_pickup'],
   ['LS_N_0023', 'load.detention_at_loading'],
   ['LS_N_0025', 'load.eway_bill_expiry'],
   ['LS_N_0027', 'load.vehicle_halted'],
