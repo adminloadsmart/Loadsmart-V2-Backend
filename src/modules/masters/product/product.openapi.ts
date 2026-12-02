@@ -1,7 +1,7 @@
 import { registerImportSampleOpenApi } from '../../../shared/import/openapi';
 import { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { productValidators } from './product.validators';
-import { MASTERS_APPROVE, MASTERS_WRITE } from '../../../shared/constants/permissions';
+import { MASTERS_WRITE } from '../../../shared/constants/permissions';
 import { API_VERSION_PREFIX } from '../../../shared/constants/api';
 import {
   TAGS,
@@ -14,7 +14,6 @@ import {
 
 const BASE = `${API_VERSION_PREFIX}/masters`; // absolute path — must match its mount in app.ts
 const write = (description: string) => permissionGated([MASTERS_WRITE], description);
-const approve = (description: string) => permissionGated([MASTERS_APPROVE], description);
 
 export function registerProductOpenApi(registry: OpenAPIRegistry): void {
   registerImportSampleOpenApi(registry, {
@@ -64,7 +63,7 @@ export function registerProductOpenApi(registry: OpenAPIRegistry): void {
     tags: [TAGS.MASTERS],
     operationId: 'masters.createProduct',
     ...write(
-      'Create a product with optional sub-items. Org admins are automatically approved; other permitted creators remain pending.',
+      'Create a product with optional sub-items. It is active at once — products have no approval step.',
     ),
     request: { body: json(productValidators.create.shape.body) },
     responses: {
@@ -77,7 +76,7 @@ export function registerProductOpenApi(registry: OpenAPIRegistry): void {
     path: `${BASE}/products`,
     tags: [TAGS.MASTERS],
     operationId: 'masters.listProducts',
-    ...authenticated('List tenant products with pagination, search, and approval/status filters.'),
+    ...authenticated('List tenant products with pagination, search, and a status filter.'),
     request: { query: productValidators.list.shape.query },
     responses: { 200: { description: 'Paginated products with active sub-items' } },
   });
@@ -118,34 +117,6 @@ export function registerProductOpenApi(registry: OpenAPIRegistry): void {
     responses: {
       200: { description: 'Updated product' },
       404: { description: 'Product not found', ...errorContent },
-    },
-  });
-  registry.registerPath({
-    method: 'patch',
-    path: `${BASE}/products/{productId}/approve`,
-    tags: [TAGS.MASTERS],
-    operationId: 'masters.approveProduct',
-    ...approve('Approve a pending product. Requires masters.approve.'),
-    request: { params: productValidators.approve.shape.params },
-    responses: {
-      200: { description: 'Approved product' },
-      409: { description: 'Product is not pending', ...errorContent },
-    },
-  });
-  registry.registerPath({
-    method: 'patch',
-    path: `${BASE}/products/{productId}/reject`,
-    tags: [TAGS.MASTERS],
-    operationId: 'masters.rejectProduct',
-    ...approve('Reject a pending product with a mandatory reason. Requires masters.approve.'),
-    request: {
-      params: productValidators.reject.shape.params,
-      body: json(productValidators.reject.shape.body),
-    },
-    responses: {
-      200: { description: 'Rejected product' },
-      400: { description: 'Validation failed', ...errorContent },
-      409: { description: 'Product is not pending', ...errorContent },
     },
   });
   registry.registerPath({

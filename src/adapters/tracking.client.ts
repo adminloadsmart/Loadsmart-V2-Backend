@@ -42,6 +42,11 @@ function toSimConsent(body: SimConsentResponse): TripSimConsent {
   };
 }
 
+/** POST /trips's outcome: the new trip, or why tracking refused it. */
+export type TrackingCreateTripResult =
+  | { ok: true; tripId: string | null; code: string | null }
+  | { ok: false; status: number; message: string };
+
 const validDate = (value: string | undefined): Date | null => {
   if (!value) return null;
   const date = new Date(value);
@@ -155,6 +160,48 @@ export class HttpTrackingClient implements TrackingClient {
     }
   }
 
+  /**
+   * POST /trips as `actor` (not the service user), so the trip's created_by is the person who
+   * ran the bulk upload. The body is the Create trip drawer's payload with master place ids.
+   * Never throws: a refusal (400, 409 truck busy…) comes back with tracking's own message.
+   */
+  async createTrip(
+    tenantId: string,
+    actor: { id: string; permissions: string[] },
+    body: unknown,
+  ): Promise<TrackingCreateTripResult> {
+    if (!this.baseUrl) {
+      return { ok: false, status: 503, message: 'Tracking is not configured on this server' };
+    }
+    try {
+      const response = await this.request(tenantId, '/v1/trips', {
+        method: 'POST',
+        permissions: actor.permissions,
+        userId: actor.id,
+        body,
+      });
+      const json = (await response.json().catch(() => ({}))) as {
+        data?: { tripId?: string; code?: string; loadCode?: string };
+      } & ErrorResponse;
+      if (response.ok) {
+        return {
+          ok: true,
+          tripId: json.data?.tripId ?? null,
+          code: json.data?.code ?? json.data?.loadCode ?? null,
+        };
+      }
+      return {
+        ok: false,
+        status: response.status,
+        message:
+          json.error?.message ?? json.message ?? `Tracking refused the trip (${response.status})`,
+      };
+    } catch (error) {
+      console.warn(`Tracking trip create failed for tenant ${tenantId}`, error);
+      return { ok: false, status: 503, message: "Tracking can't be reached right now" };
+    }
+  }
+
   /** GET against tracking as this tenant; null when tracking isn't configured or answers non-2xx. */
   private async get<T>(tenantId: string, path: string): Promise<T | null> {
     if (!this.baseUrl) return null;
@@ -166,13 +213,18 @@ export class HttpTrackingClient implements TrackingClient {
   private request(
     tenantId: string,
     path: string,
-    { method = 'GET', permissions = [] }: { method?: 'GET' | 'POST'; permissions?: string[] } = {},
+    {
+      method = 'GET',
+      permissions = [],
+      userId = SERVICE_USER_ID,
+      body,
+    }: { method?: 'GET' | 'POST'; permissions?: string[]; userId?: string; body?: unknown } = {},
   ): Promise<Response> {
     // A short-lived token scoped to this tenant, signed with the shared JWT secret — tracking's
     // staff auth reads the tenant (and, for actions, the permission) from it.
     const token = signToken(
       {
-        id: SERVICE_USER_ID,
+        id: userId,
         tenantId,
         role: 'system',
         permissions,
@@ -183,7 +235,11 @@ export class HttpTrackingClient implements TrackingClient {
     );
     return fetch(`${this.baseUrl!.replace(/\/+$/, '')}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   }

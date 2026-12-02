@@ -1,4 +1,7 @@
-import { PickerBody, PickerWheel } from '../../../masters/vehicle/truck-type-picker.constants';
+import type {
+  BodyTruckPick,
+  TransporterTruckBody,
+} from '../../../masters/transporter/transporter-truck.constants';
 import {
   AddressSource,
   BalancePaidBy,
@@ -51,14 +54,9 @@ export interface PriceInput {
   rate?: number;
 }
 
-/** One truck-type pick from the fixed picker table (body, then tyres or axle, then tonnes, then
- *  length) — the same table the Add Truck drawer uses. Resolved to a Truck master row on post. */
-export interface TruckPickInput {
-  body: PickerBody;
-  wheel: PickerWheel;
-  capacityTons: number;
-  bodyLengthFt: string;
-}
+/** One truck-type pick: body (Open, Closed, Single / Multi / Triple axle), then tonnes, then
+ *  length, from the truck type list. Resolved to Truck master rows on post. */
+export type TruckPickInput = BodyTruckPick;
 
 export interface UnloadingAppointmentInput {
   appointmentId: string;
@@ -158,9 +156,7 @@ export interface CreateContractInput {
 }
 
 export interface TruckOptionsInput {
-  body?: PickerBody;
-  /** Tyre count (e.g. "6") or axle type (e.g. "mxl"). */
-  wheel?: PickerWheel;
+  body?: TransporterTruckBody;
   capacityTons?: number;
 }
 
@@ -199,6 +195,10 @@ export interface EditPostingDetailsInput {
   pickupAt?: string;
   pickupArea?: AddressAreaInput;
   dropArea?: AddressAreaInput;
+  /** Another pickup — a saved loading point or a new address — in the posted city and state. */
+  pickup?: PickupInput;
+  /** Another drop — a saved point or a new address — in the posted city and state. */
+  drop?: DropInput;
 }
 
 /** An own-fleet truck and driver that can take the trip (LoadPostingService's availability

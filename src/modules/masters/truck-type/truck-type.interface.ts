@@ -1,3 +1,4 @@
+import type { BodyTruckPick } from '../transporter/transporter-truck.constants';
 import { TruckTypeEntity } from './entities/truck-type.entity';
 import { TruckBodyType } from './truck-type.types';
 import { TruckTypePick } from '../vehicle/truck-type-picker.constants';
@@ -32,7 +33,8 @@ export interface AddTruckTypesFromCatalogInput {
 
 /** Market Fleet's picker (body → tyres/axle → tonnes → feet) — resolves straight to a usable
  *  truckTypeId, get-or-create against the tenant's own list (TruckTypeService.findOrCreateFromPicker). */
-export type ResolveTruckTypeInput = TruckTypePick;
+/** With `wheel`: the Add Truck picker's exact pick. Without: body · tonnes · feet. */
+export type ResolveTruckTypeInput = TruckTypePick | BodyTruckPick;
 
 /* Route parameter shapes, used to type `Request<P>` in the controller. */
 

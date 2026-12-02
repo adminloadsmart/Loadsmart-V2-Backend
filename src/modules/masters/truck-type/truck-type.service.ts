@@ -9,6 +9,7 @@ import {
   TruckTypePick,
 } from '../vehicle/truck-type-picker.constants';
 import { AXLE_TYPE_WHEEL_COUNTS } from '../vehicle/vehicle.type';
+import { BodyTruckPick, rowsForTruckPick } from '../transporter/transporter-truck.constants';
 import {
   AddTruckTypesFromCatalogInput,
   CreateTruckTypeInput,
@@ -119,6 +120,38 @@ export class TruckTypeService {
     } catch (error) {
       rethrow(error, 'Failed to resolve truck type from picker');
     }
+  }
+
+  /**
+   * A pick without tyres (body · tonnes · feet, as Post a Load and Market Fleet offer) — get-or-
+   * create every truck type it stands for. Usually one; Open 35 T 30 ft (16 or 18 tyre) and
+   * Single axle 9.5 T 32 ft (two heights) give two, the first being the one to use.
+   */
+  async findOrCreateFromBodyPick(
+    tenantId: string,
+    actorId: string,
+    pick: BodyTruckPick,
+    manager?: EntityManager,
+  ): Promise<TruckTypeEntity[]> {
+    const rows = rowsForTruckPick(pick);
+    if (!rows.length) throw new ValidationError('Not a truck type we offer');
+    const types: TruckTypeEntity[] = [];
+    for (const row of rows) {
+      types.push(
+        await this.findOrCreateFromPicker(
+          tenantId,
+          actorId,
+          {
+            body: row.body,
+            wheel: row.wheel,
+            capacityTons: row.capacityTons,
+            bodyLengthFt: pick.bodyLengthFt,
+          },
+          manager,
+        ),
+      );
+    }
+    return types;
   }
 
   /** Suggests a smaller-capacity truck type of the same body type that would still fit the given

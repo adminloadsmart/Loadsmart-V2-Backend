@@ -71,8 +71,14 @@ export function registerLoadPostingOpenApi(registry: OpenAPIRegistry): void {
       [LOADS_POST],
       'After bids, change only the truck reporting time (until a truck reaches the loading ' +
         'point) and the pickup / drop area — address line, locality, PIN, map pin — never the ' +
-        'city or state (pickup until Loaded, drop until delivered). Applies to every live truck ' +
-        'of the posting. Contacts have their own endpoints (loading contact, unloading details).',
+        'city or state (pickup until Loaded, drop until delivered). Or move the pickup / drop, as on ' +
+        'Post a load: `pickup` (`loadingPointId` or `newAddress`) and `drop` ' +
+        "(`customerDeliveryPointId` of the posting's customer, `loadingPointId` when it has none, " +
+        'or `newAddress`) — always in the posted city and state (400 otherwise); pickup until ' +
+        'Loaded, drop until the truck reaches it. A new address is saved as a master point (the ' +
+        "Loading Point master, or the customer's unloading point) and gets its geofence. A new " +
+        'pickup clears a loading point changed on a load by itself. Applies to every live truck of ' +
+        'the posting. Contacts have their own endpoints (loading contact, unloading details).',
     ),
     request: { params: v.editDetails.shape.params, body: json(v.editDetails.shape.body) },
     responses: {

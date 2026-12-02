@@ -261,11 +261,14 @@ export const NO_TRIP_POSITION_LOCATION = 'the start of this trip (no GPS receive
  *  closed — LS_N_0098). */
 export const STAGE_CHANGED_CARD_LABELS: Partial<Record<LoadStatus, string>> = {
   bids_received: 'Bids received',
-  in_transit_loading: 'On the way to loading',
+  // in_transit_loading has its own card: LS_N_0072 load.trip_started.
   invoice_generated: 'Invoice generated',
   payment: 'Payment received, being verified',
   cancelled: 'Load cancelled',
 };
+
+/** LS_N_0094 — the "Record the advance" reminder, the next day if nothing is recorded. */
+export const ADVANCE_REMINDER_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /** LS_N_0086 — the "Upload the POD" reminder goes this long after the truck reached the unloading
  *  point, if no POD is in. */

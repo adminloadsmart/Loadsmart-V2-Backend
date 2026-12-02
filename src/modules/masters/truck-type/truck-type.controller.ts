@@ -36,11 +36,21 @@ export class TruckTypeController {
   };
 
   resolveTruckType = async (req: Request, res: Response) => {
-    const truckType = await this.truckTypeService.findOrCreateFromPicker(
-      requireTenantId(req),
-      req.user!.id,
-      req.body as ResolveTruckTypeInput,
-    );
+    const pick = req.body as ResolveTruckTypeInput;
+    const truckType =
+      'wheel' in pick
+        ? await this.truckTypeService.findOrCreateFromPicker(
+            requireTenantId(req),
+            req.user!.id,
+            pick,
+          )
+        : (
+            await this.truckTypeService.findOrCreateFromBodyPick(
+              requireTenantId(req),
+              req.user!.id,
+              pick,
+            )
+          )[0];
     respond(res, truckType, 200);
   };
 

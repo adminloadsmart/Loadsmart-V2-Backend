@@ -235,6 +235,8 @@ export class LoadAlertRepository {
       originGeofenceRadiusM: load.requisition?.loadingPoint?.geofenceRadiusM ?? null,
       originLoadingPointId:
         load.requisition?.loadingPointId ?? posting?.pickupLoadingPointId ?? null,
+      originPointName:
+        load.requisition?.loadingPoint?.title ?? posting?.pickupAddress?.label ?? null,
       destinationDeliveryPointId:
         load.requisition?.customerDeliveryPointId ?? posting?.dropCustomerDeliveryPointId ?? null,
       destinationLoadingPointId: posting?.dropLoadingPointId ?? null,

@@ -208,6 +208,7 @@ export class LoadStageService {
         loadId,
         to,
         at,
+        actorType,
         loadRoute: updated.route ?? undefined,
       });
 

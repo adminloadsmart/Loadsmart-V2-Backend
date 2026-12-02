@@ -52,6 +52,12 @@ export const REPLY_TEXTS = {
   dispatchRequest: (loadRef: string) =>
     `${loadRef}: Reply with the truck number, driver name, driver mobile, DL number and the driver's date of birth.`,
   slipRequest: (loadRef: string) => `${loadRef}: Send a photo of the loading slip here.`,
+  // LS_N_0129 — the driver's photo replaced the rejected document; it waits for review again.
+  driverPhotoSaved: (loadRef: string, documentName: string) =>
+    `${loadRef}: Got it. Your ${documentName} will be checked again.`,
+  // LS_N_0129 — the reply wasn't a file that document takes.
+  driverPhotoUnsupported: (loadRef: string) =>
+    `${loadRef}: Please send a photo (JPG or PNG) or a PDF.`,
   // CTA sheet: after the rate → "Thanks. We'll get back to you."
   rateRecorded: (loadRef: string, rate: number) =>
     `${loadRef}: ₹${rate.toLocaleString('en-IN')} noted. Thanks. We'll get back to you.`,
