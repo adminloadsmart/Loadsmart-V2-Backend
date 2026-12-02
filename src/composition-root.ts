@@ -499,6 +499,13 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0024 vehicle loaded / LS_N_0026 vehicle in transit (from tracking's geofence exit).
       // Generic in-app card for stage moves without a type of their own (spec p.30).
       'load.stage_changed': loadAlertResolvers.stageChanged,
+      'load.closed': loadAlertResolvers.loadClosed,
+      'load.upload_pod': loadAlertResolvers.uploadPod,
+      'load.upload_pod_reminder': loadAlertResolvers.uploadPod,
+      'load.upload_transporter_invoice': loadAlertResolvers.uploadTransporterInvoice,
+      'load.upload_transporter_invoice_reminder': loadAlertResolvers.uploadTransporterInvoice,
+      'load.record_payment': loadAlertResolvers.recordPayment,
+      'load.record_payment_reminder': loadAlertResolvers.recordPayment,
       // LS_N_0068 — the shipper accepted Loadsmart's bid; truck, driver and memo follow.
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
       // LS_N_0066 — a market-fleet or indent load was posted.

@@ -521,6 +521,38 @@ export interface StageChangedContext extends LoadSummary {
   changedAt: string;
 }
 
+/** LS_N_0086 — the truck reached the unloading point; the shipper uploads the POD. */
+export interface UploadPodContext extends LoadSummary {
+  /** When the truck reached the unloading point (ISO). */
+  arrivedAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0096 — the load is delivered; the shipper uploads the transporter's invoice. */
+export interface UploadInvoiceContext extends LoadSummary {
+  /** When the load reached Delivered (ISO). */
+  deliveredAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0097 — the transporter's invoice is uploaded; the shipper records the payment to it. */
+export interface RecordPaymentContext extends LoadSummary {
+  /** When the invoice was uploaded (ISO). */
+  invoiceAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0098 — the load reached Closed: everything is settled. */
+export interface LoadClosedContext extends LoadSummary {
+  /** When the load closed (ISO). */
+  closedAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
 /** Loadsmart answered the shipper's question on a charge — the charge is back for a decision. */
 export interface ChargeQueryAnsweredContext extends LoadSummary {
   chargeId: string;
@@ -1141,6 +1173,56 @@ function podExceptionSentenceOf(context: PodUploadedContext): string {
  *  fullName is optional (saved in the onboarding user-details step), hence the fallback. */
 function firstNameOf(fullName: string | null): string {
   return fullName?.trim().split(/\s+/)[0] || 'there';
+}
+
+function buildUploadPodContent(context: UploadPodContext) {
+  const loadRef = context.loadCode ?? 'this load';
+  return {
+    title: `Upload the POD for ${loadRef}`,
+    body: 'Front and back. Add a remark, even if nothing is noted.',
+    highlights: [loadRef],
+    metadata: {
+      ...loadMetadataOf(context),
+      arrived_at: context.arrivedAt,
+      cta_label: 'Upload POD',
+      cta_action: 'upload_pod',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+}
+
+function buildUploadInvoiceContent(context: UploadInvoiceContext) {
+  const loadRef = context.loadCode ?? 'this load';
+  const transporter = context.transporterName ?? 'the transporter';
+  return {
+    title: `Upload ${transporter}'s invoice`,
+    body: `Add the invoice they sent for ${loadRef} to move to payment.`,
+    highlights: [transporter],
+    metadata: {
+      ...loadMetadataOf(context),
+      delivered_at: context.deliveredAt,
+      cta_label: 'Upload invoice',
+      cta_action: 'upload_transporter_invoice',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+}
+
+function buildRecordPaymentContent(context: RecordPaymentContext) {
+  const loadRef = context.loadCode ?? 'this load';
+  const transporter = context.transporterName ?? 'the transporter';
+  return {
+    title: `Record payment to ${transporter}`,
+    body: `Add the amount and the UTR, payment advice or screenshot to close ${loadRef}.`,
+    highlights: [transporter],
+    metadata: {
+      ...loadMetadataOf(context),
+      invoice_at: context.invoiceAt,
+      cta_label: 'Record payment',
+      cta_action: 'record_payment',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
 }
 
 export const NOTIFICATION_CATALOG = {
@@ -2557,6 +2639,134 @@ export const NOTIFICATION_CATALOG = {
           ...loadMetadataOf(context),
           stage: context.stage,
           cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0086 — the truck reached the unloading point (own transporter, indent and own fleet,
+  // stage 8): the shipper uploads the POD — front and back photos, a required remark ("no
+  // remarks" allowed) and an issue type if any. In app only, to the account and the poster; on
+  // arrival, then the reminder below after 6 hours if there is still no POD. Sits beside LS_N_0031
+  // (the "reached" update). The transporter is told by LS_N_0124 (WhatsApp, messaging module).
+  'load.upload_pod': {
+    label: 'Upload the POD',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'The truck reached the unloading point; upload the POD.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadPodContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadPodContext) => context.loadId,
+    buildContent: buildUploadPodContent,
+  },
+  // LS_N_0086 reminder — 6 hours after arrival; dropped once a POD is in.
+  'load.upload_pod_reminder': {
+    label: 'Upload the POD (reminder)',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Reminder: the truck is at the unloading point and no POD is in.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadPodContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadPodContext) => `${context.loadId}-reminder`,
+    buildContent: buildUploadPodContent,
+  },
+  // LS_N_0096 — the load is Delivered without issues (own transporter and indent, stage 9): the
+  // shipper uploads the transporter's invoice, which moves the load to Invoice generated and
+  // triggers LS_N_0097. In app only, to the account and the poster; once, then the reminder below
+  // after 3 days. (The spec also waits for the original POD on own-transporter loads; the app has
+  // no way to record that there yet, so it fires on Delivered.)
+  'load.upload_transporter_invoice': {
+    label: "Upload the transporter's invoice",
+    category: 'money',
+    intent: 'action',
+    description: "The load is delivered; upload the transporter's invoice to move to payment.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadInvoiceContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadInvoiceContext) => context.loadId,
+    buildContent: buildUploadInvoiceContent,
+  },
+  // LS_N_0096 reminder — 3 days after delivery; dropped once the invoice is uploaded.
+  'load.upload_transporter_invoice_reminder': {
+    label: "Upload the transporter's invoice (reminder)",
+    category: 'money',
+    intent: 'action',
+    description: "Reminder: the transporter's invoice is still not uploaded.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadInvoiceContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadInvoiceContext) => `${context.loadId}-reminder`,
+    buildContent: buildUploadInvoiceContent,
+  },
+  // LS_N_0097 — the transporter's invoice was uploaded (own transporter and indent loads, stage
+  // 11): the shipper records the payment — amount and UTR, advice or screenshot. In app only, to
+  // the account and the poster; once, then the reminder below after 3 days. Replaces the generic
+  // "Invoice generated" card on these routes (load-alerts.ts notifier).
+  'load.record_payment': {
+    label: 'Record the payment',
+    category: 'money',
+    intent: 'action',
+    description: "The transporter's invoice is uploaded; record the payment to close the load.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: RecordPaymentContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: RecordPaymentContext) => context.loadId,
+    buildContent: buildRecordPaymentContent,
+  },
+  // LS_N_0097 reminder — 3 days after the invoice upload; dropped once the payment is recorded.
+  'load.record_payment_reminder': {
+    label: 'Record the payment (reminder)',
+    category: 'money',
+    intent: 'action',
+    description: "Reminder: the transporter's invoice is still waiting for its payment.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: RecordPaymentContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: RecordPaymentContext) => `${context.loadId}-reminder`,
+    buildContent: buildRecordPaymentContent,
+  },
+  // LS_N_0098 — the load is Closed (both sides settled on a Loadsmart load; payment recorded on
+  // own routes). In app only, once per load, to the account and the poster. Download files
+  // fetches the memo, papers, POD and invoice. No WhatsApp / SMS / email template exists.
+  'load.closed': {
+    label: 'Load closed',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The load is closed: everything is settled and the files can be downloaded.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadClosedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: LoadClosedContext) => context.loadId,
+    buildContent: (context: LoadClosedContext) => {
+      const loadRef = context.loadCode ?? 'Your load';
+      return {
+        title: `Load closed: ${loadRef}`,
+        body: 'Everything is settled. Download the memo, papers and invoice any time.',
+        highlights: [loadRef],
+        metadata: {
+          ...loadMetadataOf(context),
+          closed_at: context.closedAt,
+          cta_label: 'Download files',
+          cta_action: 'download_files',
+          cta_path: `/loads/${context.loadId}`,
+          // One zip of every current file on the load, whatever its type or format (memo, papers,
+          // POD, invoices, photos, proofs) — the shipper "Download all" endpoint.
+          download_path: `/v1/loads/loads/${context.loadId}/documents-bundle/zip`,
         },
       };
     },
