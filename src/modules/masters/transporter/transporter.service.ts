@@ -45,15 +45,15 @@ export function companyTypeFromConstitution(
   return 'others';
 }
 
-function truckTypeColumns(
-  truckType: TransporterTruckTypeInput | null | undefined,
-): TransporterColumns {
-  if (truckType === undefined) return {};
+/** The truck types list as stored (left alone when the input doesn't send it). */
+function truckTypeColumns(truckTypes: TransporterTruckTypeInput[] | undefined): TransporterColumns {
+  if (truckTypes === undefined) return {};
   return {
-    truckBodyType: truckType?.bodyType ?? null,
-    truckWheelCount: truckType?.wheelCount ?? null,
-    truckCapacityTons: truckType?.capacityTons == null ? null : String(truckType.capacityTons),
-    truckLengthFt: truckType?.lengthFt == null ? null : String(truckType.lengthFt),
+    truckTypes: truckTypes.map(({ bodyType, capacityTons, lengthFt }) => ({
+      bodyType,
+      capacityTons,
+      lengthFt,
+    })),
   };
 }
 
@@ -128,12 +128,7 @@ export function toTransporterView(
         }
       : {}),
     recordSource,
-    truckType: {
-      bodyType: transporter.truckBodyType,
-      wheelCount: transporter.truckWheelCount,
-      capacityTons: transporter.truckCapacityTons,
-      lengthFt: transporter.truckLengthFt,
-    },
+    truckTypes: transporter.truckTypes ?? [],
     rating: null as number | null,
     tripsDone: stats?.tripsDone ?? 0,
     archivedAt: transporter.deletedAt,
@@ -299,7 +294,7 @@ export class TransporterService {
         ...(input.gstin
           ? await this.gstColumns(tenantId, input.gstin, input.gstVerificationId, name, input)
           : {}),
-        ...truckTypeColumns(input.truckType),
+        ...truckTypeColumns(input.truckTypes),
         ...(options.verifyBank !== false && input.bankAccountNumber && input.bankIfsc
           ? await this.bankColumns(input.bankAccountNumber, input.bankIfsc)
           : {}),
@@ -479,9 +474,9 @@ export class TransporterService {
       if (input.status === 'inactive' && existing.status !== 'inactive')
         await this.assertNotInUse(tenantId, id, 'made inactive');
 
-      const { contacts, lanes, truckType, gstVerificationId, advancePercentage, ...columns } =
+      const { contacts, lanes, truckTypes, gstVerificationId, advancePercentage, ...columns } =
         input;
-      const extra: TransporterColumns = { ...truckTypeColumns(truckType) };
+      const extra: TransporterColumns = { ...truckTypeColumns(truckTypes) };
       const gstin = input.gstin === undefined ? existing.gstin : input.gstin;
       const gstinChanged = input.gstin !== undefined && input.gstin !== existing.gstin;
       if (gstinChanged) await this.assertGstinFree(tenantId, gstin, id);

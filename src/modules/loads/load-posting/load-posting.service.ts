@@ -691,15 +691,18 @@ export class LoadPostingService {
       // Own fleet only (the validator requires a truck for the other modes): the vehicle supplies it.
       return { main: null, acceptedIds: [], labels: ['Own truck'] };
     }
+    // A pick has no tyre count, so it can stand for more than one truck type (Open 35 T 30 ft is
+    // 16 or 18 tyre): the first is the load's truck type, the rest are accepted too.
     const resolve = (pick: TruckPickInput) =>
-      this.truckTypeService.findOrCreateFromPicker(tenantId, actorId, pick, manager);
+      this.truckTypeService.findOrCreateFromBodyPick(tenantId, actorId, pick, manager);
 
-    const main = await resolve(input.truck);
+    const [main, ...alsoMain] = await resolve(input.truck);
     const accepted: TruckTypeEntity[] = [];
-    for (const pick of input.acceptedTrucks ?? []) {
-      const type = await resolve(pick);
+    const accept = (type: TruckTypeEntity) => {
       if (type.id !== main.id && !accepted.some((item) => item.id === type.id)) accepted.push(type);
-    }
+    };
+    alsoMain.forEach(accept);
+    for (const pick of input.acceptedTrucks ?? []) (await resolve(pick)).forEach(accept);
     return {
       main,
       acceptedIds: accepted.map((type) => type.id),
@@ -981,19 +984,16 @@ export class LoadPostingService {
     const name = input.commodity.name!.trim();
     const existing = await this.repository.findCommodityByExactName(tenantId, name, manager);
     if (existing) return { id: existing.id, name: existing.productDetails };
-    // A commodity typed on Post a load is usable immediately for every role (shipper's call, not
-    // the Product master's usual pending-approval step), so it shows up in the next search.
+    // A commodity typed on Post a load is a new product, usable at once (products have no
+    // approval step), so it shows up in the next search.
     const repo = manager.getRepository(ProductEntity);
     const saved = await repo.save(
       repo.create({
         tenantId,
         productDetails: name,
         packaging: input.packaging,
-        approvalStatus: 'approved',
         status: 'active',
         createdBy: actorId,
-        approvedBy: actorId,
-        approvedAt: new Date(),
         deletedAt: null,
       }),
     );

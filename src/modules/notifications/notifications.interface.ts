@@ -625,7 +625,7 @@ export interface DailyNotificationSweep {
   runDaily(today: string): Promise<Record<string, number>>;
 }
 
-/** A master record (vehicle, driver, loading point, product, customer) for LS_N_0009–0011. */
+/** A master record (vehicle, driver, loading point, customer) for LS_N_0009–0011. */
 export interface MasterApprovalEvent {
   kind: MasterKind;
   tenantId: string;

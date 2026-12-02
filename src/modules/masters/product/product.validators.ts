@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { humanName } from '../../../shared/validators/name';
 import { paginationQuery } from '../../../shared/validators/pagination';
 import {
-  PRODUCT_APPROVAL_STATUSES,
   PRODUCT_CLASSIFICATIONS,
   PRODUCT_CONVERSION_MODELS,
   PRODUCT_DIMENSION_UNITS,
@@ -41,7 +40,6 @@ export const productValidators = {
     query: paginationQuery.extend({
       search: z.string().trim().min(1).optional(),
       status: z.enum(PRODUCT_STATUSES).optional(),
-      approvalStatus: z.enum(PRODUCT_APPROVAL_STATUSES).optional(),
       archived: archivedQuery,
     }),
   }),
@@ -50,7 +48,6 @@ export const productValidators = {
     query: z.object({
       search: z.string().trim().min(1).optional(),
       status: z.enum(PRODUCT_STATUSES).optional(),
-      approvalStatus: z.enum(PRODUCT_APPROVAL_STATUSES).optional(),
       archived: archivedQuery,
     }),
   }),
@@ -101,11 +98,6 @@ export const productValidators = {
       })
       .strict()
       .refine((data) => Object.keys(data).length > 0, 'At least one field is required'),
-  }),
-  approve: z.object({ params }),
-  reject: z.object({
-    params,
-    body: z.object({ reason: z.string().trim().min(1).max(1000) }).strict(),
   }),
   delete: z.object({ params }),
   restore: z.object({ params }),

@@ -53,7 +53,8 @@ export function registerTruckTypeOpenApi(registry: OpenAPIRegistry): void {
     tags: [TAGS.MASTERS],
     operationId: 'masters.resolveTruckType',
     ...write(
-      "Market Fleet's truck-type picker (body → tyres/axle → tonnes → feet) resolved directly " +
+      "Market Fleet's truck-type picker (body · tonnes · feet, body being Open, Closed or " +
+        'Single / Multi / Triple axle; or the Add Truck pick with `wheel`) resolved directly ' +
         "to a usable truckTypeId — get-or-create against the tenant's own truck types. The pick " +
         'must be a combination the fixed truck-type list offers (the same one the Add Truck ' +
         'drawer and load posting use).',

@@ -5,6 +5,7 @@ import { sendCsv } from '../../../shared/utils/csv';
 import { ListTransportersInput } from './transporter.interface';
 import { TransporterStatus } from './transporter.types';
 import { TransporterService } from './transporter.service';
+import { transporterTruckOptions, TransporterTruckBody } from './transporter-truck.constants';
 
 export class TransporterController {
   constructor(private readonly transporterService: TransporterService) {}
@@ -57,6 +58,14 @@ export class TransporterController {
         req.user!,
         String(req.params.transporterId),
         (req.body as { status: TransporterStatus }).status,
+      ),
+    );
+  /** Add Transporter's truck type steps: body, tonnes, length. */
+  truckOptions = async (req: Request, res: Response) =>
+    respond(
+      res,
+      transporterTruckOptions(
+        req.validatedQuery as { body?: TransporterTruckBody; capacityTons?: number },
       ),
     );
   getTransporter = async (req: Request, res: Response) =>

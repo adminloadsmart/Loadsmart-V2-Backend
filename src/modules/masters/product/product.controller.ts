@@ -32,7 +32,6 @@ export class ProductController {
       await this.productService.create(
         requireTenantId(req),
         req.user!.id,
-        req.user!,
         req.body as CreateProductInput,
       ),
       201,
@@ -45,25 +44,6 @@ export class ProductController {
         req.user!.id,
         String(req.params.productId),
         req.body as UpdateProductInput,
-      ),
-    );
-  approveProduct = async (req: Request, res: Response) =>
-    respond(
-      res,
-      await this.productService.approve(
-        requireTenantId(req),
-        req.user!.id,
-        String(req.params.productId),
-      ),
-    );
-  rejectProduct = async (req: Request, res: Response) =>
-    respond(
-      res,
-      await this.productService.reject(
-        requireTenantId(req),
-        req.user!.id,
-        String(req.params.productId),
-        req.body.reason,
       ),
     );
   deleteProduct = async (req: Request, res: Response) => {

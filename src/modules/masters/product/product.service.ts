@@ -1,10 +1,5 @@
 import { packagingOptions } from './product-packaging';
 import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
-import {
-  hasPermission,
-  PermissionHolder,
-} from '../../../shared/middleware/require-permission.middleware';
-import { MASTERS_APPROVE } from '../../../shared/constants/permissions';
 import { AuditService } from '../../audit/audit.service';
 import { ProductRepository, ProductWithCreator } from './product.repository';
 import { MasterUsageRepository } from '../masters.usage';
@@ -18,7 +13,6 @@ import {
 import { ProductEntity } from './entities/product.entity';
 import { buildCsv, CSV_EXPORT_MAX_ROWS, CsvColumn } from '../../../shared/utils/csv';
 import { CreateProductInput, ListProductsInput, UpdateProductInput } from './product.interface';
-import { MasterApprovalNotifier } from '../../notifications/notifications.interface';
 import { paginate } from '../../../shared/utils/pagination';
 
 const MOVED_WINDOW_MONTHS = 6;
@@ -96,20 +90,11 @@ export class ProductService {
     private readonly repository: ProductRepository,
     private readonly auditService: AuditService,
     private readonly usage: MasterUsageRepository,
-    // LS_N_0009/0010 — optional; only queues a notification after the existing logic and never
-    // throws (see notifications/master-approvals.ts).
-    private readonly approvalNotifier?: MasterApprovalNotifier,
   ) {}
-  async create(
-    tenantId: string,
-    actorId: string,
-    actor: PermissionHolder,
-    input: CreateProductInput,
-  ) {
+  /** Products have no approval step (decided 28 Nov): a new one is active at once, for every
+   *  role that can add one. */
+  async create(tenantId: string, actorId: string, input: CreateProductInput) {
     try {
-      // Whoever could approve it themselves skips the approval queue.
-      const autoApproved = hasPermission(actor, MASTERS_APPROVE);
-      const now = autoApproved ? new Date() : null;
       const product = await this.repository.create(
         {
           tenantId,
@@ -131,14 +116,8 @@ export class ProductService {
           dimensionUnit: input.dimensionUnit ?? (input.length != null ? 'm' : null),
           conversionModel: input.conversionModel ?? (input.length != null ? 'surface_road' : null),
           ...computeVolumetrics(input),
-          approvalStatus: autoApproved ? 'approved' : 'pending_approval',
-          status: autoApproved ? 'active' : 'inactive',
+          status: 'active',
           createdBy: actorId,
-          approvedBy: autoApproved ? actorId : null,
-          approvedAt: now,
-          rejectedBy: null,
-          rejectedAt: null,
-          rejectionReason: null,
         },
         input.subItems?.map((item) => item.name.trim()) ?? [],
         actorId,
@@ -151,18 +130,9 @@ export class ProductService {
         newData: {
           id: product.id,
           productDetails: product.productDetails,
-          approvalStatus: product.approvalStatus,
           status: product.status,
           subItemCount: product.subItems?.length ?? input.subItems?.length ?? 0,
         },
-      });
-      await this.approvalNotifier?.requested({
-        kind: 'product',
-        tenantId,
-        recordId: product.id,
-        masterValue: product.productDetails,
-        createdBy: product.createdBy,
-        pending: product.approvalStatus === 'pending_approval',
       });
       return product;
     } catch (error) {
@@ -237,8 +207,6 @@ export class ProductService {
     try {
       const existing = await this.repository.findById(tenantId, id);
       if (!existing) throw new NotFoundError(`Product ${id} not found`);
-      if (input.status === 'active' && existing.approvalStatus !== 'approved')
-        throw new ConflictError('Only approved products can be activated');
       if (input.status === 'inactive' && existing.status !== 'inactive')
         await this.assertNotInUse(tenantId, id, 'made inactive');
       const { subItems, ...fields } = input;
@@ -295,71 +263,6 @@ export class ProductService {
       rethrow(error, 'Failed to update product');
     }
   }
-  async approve(tenantId: string, actorId: string, id: string) {
-    const value = await this.transition(tenantId, actorId, id, {
-      approvalStatus: 'approved',
-      status: 'active',
-      approvedBy: actorId,
-      approvedAt: new Date(),
-      rejectedBy: null,
-      rejectedAt: null,
-      rejectionReason: null,
-    });
-    await this.approvalNotifier?.approved({
-      kind: 'product',
-      tenantId,
-      recordId: value.id,
-      masterValue: value.productDetails,
-      createdBy: value.createdBy,
-      approvedBy: actorId,
-    });
-    return value;
-  }
-  async reject(tenantId: string, actorId: string, id: string, reason: string) {
-    const value = await this.transition(tenantId, actorId, id, {
-      approvalStatus: 'rejected',
-      status: 'inactive',
-      rejectedBy: actorId,
-      rejectedAt: new Date(),
-      rejectionReason: reason,
-    });
-    await this.approvalNotifier?.rejected({
-      kind: 'product',
-      tenantId,
-      recordId: value.id,
-      masterValue: value.productDetails,
-      createdBy: value.createdBy,
-      rejectedBy: actorId,
-      reason,
-    });
-    return value;
-  }
-  private async transition(
-    tenantId: string,
-    actorId: string,
-    id: string,
-    data: Record<string, unknown>,
-  ) {
-    try {
-      const existing = await this.repository.findById(tenantId, id);
-      if (!existing) throw new NotFoundError(`Product ${id} not found`);
-      if (existing.approvalStatus !== 'pending_approval')
-        throw new ConflictError('Only pending products can be transitioned');
-      const value = await this.repository.transition(tenantId, id, data);
-      if (!value) throw new ConflictError('Product transition failed');
-      await this.auditService.log({
-        tenantId,
-        userId: actorId,
-        action: `PRODUCT_${data.approvalStatus === 'approved' ? 'APPROVED' : 'REJECTED'}`,
-        resourceType: 'product',
-        oldData: { id, approvalStatus: 'pending_approval' },
-        newData: { id, ...data },
-      });
-      return value;
-    } catch (error) {
-      rethrow(error, 'Failed to transition product');
-    }
-  }
   /** Delete / make-inactive guard — blocked while a load carrying this product is still running.
    *  Once every such load is closed it can be retired; past loads keep showing it. */
   private async assertNotInUse(tenantId: string, id: string, action: string) {
@@ -381,7 +284,7 @@ export class ProductService {
         userId: actorId,
         action: 'PRODUCT_DELETED',
         resourceType: 'product',
-        oldData: { id, status: existing.status, approvalStatus: existing.approvalStatus },
+        oldData: { id, status: existing.status },
         newData: { id, deleted: true },
       });
     } catch (error) {
@@ -401,7 +304,7 @@ export class ProductService {
         userId: actorId,
         action: 'PRODUCT_RESTORED',
         resourceType: 'product',
-        newData: { id, status: existing.status, approvalStatus: existing.approvalStatus },
+        newData: { id, status: existing.status },
       });
       return this.get(tenantId, id);
     } catch (error) {
@@ -412,8 +315,6 @@ export class ProductService {
     try {
       const existing = await this.repository.findById(tenantId, id);
       if (!existing) throw new NotFoundError(`Product ${id} not found`);
-      if (status === 'active' && existing.approvalStatus !== 'approved')
-        throw new ConflictError('Only approved products can be activated');
       if (status === 'inactive' && existing.status !== 'inactive')
         await this.assertNotInUse(tenantId, id, 'made inactive');
       const value = await this.repository.update(tenantId, id, { status }, {}, id);

@@ -327,14 +327,14 @@ function accessChangeSentences({
   return sentences.join(' ');
 }
 
-/** Master record types with a pending → approve flow (LS_N_0009/0010). Transporters have none. */
-export type MasterKind = 'vehicle' | 'driver' | 'loading_point' | 'product' | 'customer';
+/** Master record types with a pending → approve flow (LS_N_0009/0010). Transporters and
+ *  products have none (products' was removed 28 Nov). */
+export type MasterKind = 'vehicle' | 'driver' | 'loading_point' | 'customer';
 
 export const MASTER_KIND_LABELS: Record<MasterKind, string> = {
   vehicle: 'Vehicle',
   driver: 'Driver',
   loading_point: 'Loading point',
-  product: 'Product',
   customer: 'Customer',
 };
 
@@ -344,13 +344,12 @@ const MASTER_RECORD_PATHS: Record<MasterKind, string> = {
   vehicle: '/masters/vehicles',
   driver: '/masters/drivers',
   loading_point: '/masters/loading-points',
-  product: '/masters/products',
   customer: '/customers',
 };
 const APPROVALS_PATH = '/settings/approvals';
 
 /** Who can approve a kind — mirrors the route gates on approve/reject: masters.approve for the
- *  four masters, customers.approve for customers. */
+ *  three masters, customers.approve for customers. */
 export function masterApprovers(kind: MasterKind): { permission: string } {
   return { permission: kind === 'customer' ? CUSTOMERS_APPROVE : MASTERS_APPROVE };
 }
@@ -1445,14 +1444,13 @@ export const NOTIFICATION_CATALOG = {
   },
 
   // LS_N_0009 — fired (via master-approvals.ts) when a non-admin creates a vehicle, driver,
-  // loading point, product or customer, which then waits as 'pending'. To everyone who can
+  // loading point or customer, which then waits as 'pending'. To everyone who can
   // approve that kind (not the creator), in-app + push. Each approver gets at most 3 individual
   // ones per hour; beyond that they get one 'organization.master_approvals_waiting' summary.
   'organization.master_approval_requested': {
     label: 'Master addition needs approval',
     category: 'approvals',
-    description:
-      'A new vehicle, driver, loading point, product or customer is waiting for approval.',
+    description: 'A new vehicle, driver, loading point or customer is waiting for approval.',
     recipientRoles: [],
     recipientPermission: (context: MasterApprovalRequestedContext) => masterApprovers(context.kind),
     excludeUserId: (context: MasterApprovalRequestedContext) => context.createdByUserId,
@@ -1516,7 +1514,7 @@ export const NOTIFICATION_CATALOG = {
   'organization.master_approved': {
     label: 'Master approved',
     category: 'approvals',
-    description: 'A vehicle, driver, loading point, product or customer you added was approved.',
+    description: 'A vehicle, driver, loading point or customer you added was approved.',
     recipientRoles: [],
     recipientUserId: (context: MasterApprovedContext) => context.createdByUserId,
     channels: [],
@@ -1551,8 +1549,7 @@ export const NOTIFICATION_CATALOG = {
   'organization.master_rejected': {
     label: 'Master rejected',
     category: 'approvals',
-    description:
-      'A vehicle, driver, loading point, product or customer you added was not approved.',
+    description: 'A vehicle, driver, loading point or customer you added was not approved.',
     recipientRoles: [],
     recipientUserId: (context: MasterRejectedContext) => context.createdByUserId,
     channels: ['push'],

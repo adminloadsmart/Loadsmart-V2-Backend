@@ -7,7 +7,12 @@ import {
   ODC_NO_TEXT,
   ODC_YES_TEXT,
 } from '../messaging.constants';
-import type { PostAddress, TruckPick } from '../../loads/load-posting/utils/load-posting.types';
+import { TRANSPORTER_TRUCK_BODY_LABELS } from '../../masters/transporter/transporter-truck.constants';
+import {
+  currentTruckPick,
+  type PostAddress,
+  type TruckPick,
+} from '../../loads/load-posting/utils/load-posting.types';
 
 const reportingTimeFormat = new Intl.DateTimeFormat(
   INDIAN_NUMBER_LOCALE,
@@ -60,11 +65,16 @@ export function formatFullAddress(address: PostAddress | null): string {
   return parts.length ? parts.join(', ') : TEMPLATE_VALUE_NOT_GIVEN;
 }
 
-/** "14 ft open body, 6 wheel, 4 t" for {{truck_type}}; `fallback` (the board's "14 ft" label)
- *  when the posting has no picker choice. */
-export function formatTruckType(pick: TruckPick | null, fallback: string): string {
-  if (!pick) return fallback;
-  return `${pick.bodyLengthFt} ft ${pick.body} body, ${pick.wheel} wheel, ${pick.capacityTons} t`;
+/** "14 ft open body, 4 t" or "32 ft multi axle container, 18 t" for {{truck_type}}; `fallback`
+ *  (the board's "14 ft" label) when the posting has no picker choice. */
+export function formatTruckType(stored: TruckPick | null, fallback: string): string {
+  if (!stored) return fallback;
+  const pick = currentTruckPick(stored);
+  const body =
+    pick.body === 'open' || pick.body === 'closed'
+      ? `${pick.body} body`
+      : `${TRANSPORTER_TRUCK_BODY_LABELS[pick.body].toLowerCase()} container`;
+  return `${pick.bodyLengthFt} ft ${body}, ${pick.capacityTons} t`;
 }
 
 /** {{odc}}: always filled (load-flow spec, BID-T1 / LS_N_0120 v2). */

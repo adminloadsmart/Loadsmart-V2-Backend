@@ -89,8 +89,9 @@ const BODY_OF_FAMILY: Partial<Record<TruckBodyType, 'open' | 'closed'>> = {
 /** Open or closed body of the truck the load asks for; null when neither the posting's picker
  *  choice nor the truck master row says. */
 function truckBodyOf(load: LoadEntity): 'open' | 'closed' | null {
+  // The axle bodies (Single / Multi / Triple axle) are closed containers.
   const picked = load.posting?.truckPick?.body;
-  if (picked === 'open' || picked === 'closed') return picked;
+  if (picked) return picked === 'open' ? 'open' : 'closed';
   const family = load.truckType?.bodyType;
   return (family && BODY_OF_FAMILY[family]) ?? null;
 }
