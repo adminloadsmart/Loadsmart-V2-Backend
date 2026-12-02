@@ -67,16 +67,17 @@ describe('the cancelled stage', () => {
     ).toBe(false);
   });
 
-  it('keeps a load Loadsmart has won for Super Admin (ls_team)', () => {
+  it('lets the shipper cancel a load Loadsmart has won, no approval (U107)', () => {
     const won = { ...base, status: 'bids_received' as const, awardedParty: 'loadsmart' as const };
-    expect(decideStage(won, 'load_cancelled', 'shipper', cancelled)).toMatchObject({
-      ok: false,
-      missing: ["Super Admin's approval (Loadsmart has the load)"],
-    });
+    expect(decideStage(won, 'load_cancelled', 'shipper', cancelled).ok).toBe(true);
     expect(decideStage(won, 'load_cancelled', 'ls_team', cancelled).ok).toBe(true);
     const memo = { ...won, status: 'truck_assigned' as const, route: 'loadsmart' as const };
-    expect(decideStage(memo, 'load_cancelled', 'shipper', cancelled).ok).toBe(false);
+    expect(decideStage(memo, 'load_cancelled', 'shipper', cancelled).ok).toBe(true);
     expect(decideStage(memo, 'load_cancelled', 'ls_team', cancelled).ok).toBe(true);
+    expect(
+      decideStage({ ...memo, status: 'loaded' as const }, 'load_cancelled', 'shipper', cancelled)
+        .ok,
+    ).toBe(false);
   });
 
   it('shows the stepper up to the stage it was cancelled from', () => {
@@ -181,25 +182,63 @@ describe('cancelling a load', () => {
     ).rejects.toThrow(/before it is Loaded/);
   });
 
-  it('on a Loadsmart load waits for Super Admin, who approves or rejects', async () => {
+  it('on a Loadsmart load cancels at once too, and tells the hook it was the shipper', async () => {
     const lsLoad = { ...transporterLoad, route: 'loadsmart', awardedParty: 'loadsmart' };
     const { service, rows, stageService } = cancelFixture(lsLoad);
-    const request = await service.cancel('t-1', 'u-1', 'load-1', {
+    const hook = vi.fn(async () => undefined);
+    service.setCancelledHook(hook);
+    const result = await service.cancel('t-1', 'u-1', 'load-1', {
       reasonCode: 'shipper_cancelled',
     });
-    expect(request.outcome).toBe('pending');
-    expect(stageService.transition).not.toHaveBeenCalled();
-    await expect(
-      service.cancel('t-1', 'u-1', 'load-1', { reasonCode: 'shipper_cancelled' }),
-    ).rejects.toThrow(/already waiting/);
+    expect(result.outcome).toBe('cancelled');
+    expect(stageService.transition).toHaveBeenCalledWith(
+      expect.objectContaining({ trigger: 'load_cancelled', actorType: 'shipper' }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'approved', cancelledBy: 'u-1' });
+    expect(hook).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'cancelled' }),
+      'shipper',
+      expect.objectContaining({ status: 'approved' }),
+    );
+  });
 
-    await expect(service.decide('u-admin', 'c-1', { decision: 'rejected' })).rejects.toThrow(/why/);
-    const approved = await service.decide('u-admin', 'c-1', { decision: 'approved' });
-    expect(approved.outcome).toBe('cancelled');
+  it("Loadsmart's admin cancels from the console", async () => {
+    const lsLoad = { ...transporterLoad, route: 'loadsmart', awardedParty: 'loadsmart' };
+    const { service, rows, stageService } = cancelFixture(lsLoad);
+    const hook = vi.fn(async () => undefined);
+    service.setCancelledHook(hook);
+    const result = await service.cancelByLoadsmart('t-1', 'u-admin', 'load-1', {
+      reasonCode: 'shipper_cancelled',
+      note: 'Shipper called',
+    });
+    expect(result.outcome).toBe('cancelled');
     expect(stageService.transition).toHaveBeenCalledWith(
       expect.objectContaining({ trigger: 'load_cancelled', actorType: 'ls_team' }),
     );
-    expect(rows[0]).toMatchObject({ status: 'approved', decidedBy: 'u-admin' });
+    expect(rows[0]).toMatchObject({
+      status: 'approved',
+      cancelledBy: 'u-admin',
+      decidedBy: 'u-admin',
+      note: 'Shipper called',
+    });
+    expect(hook).toHaveBeenCalledWith(expect.anything(), 'loadsmart', expect.anything());
+  });
+
+  it('closes a request still waiting from the old approval flow', async () => {
+    const lsLoad = { ...transporterLoad, route: 'loadsmart', awardedParty: 'loadsmart' };
+    const { service, rows } = cancelFixture(lsLoad);
+    rows.push({
+      id: 'c-old',
+      tenantId: 't-1',
+      loadId: 'load-1',
+      kind: 'load',
+      status: 'pending',
+      note: null,
+    });
+    await service.cancel('t-1', 'u-1', 'load-1', { reasonCode: 'shipper_cancelled' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'c-old', status: 'approved', decidedBy: 'u-1' });
   });
 });
 

@@ -73,7 +73,7 @@ export type CreateLoadBidData = Pick<
   | 'enteredBy'
   | 'entryReason'
 > &
-  Partial<Pick<LoadBidEntity, 'rateHistory'>>;
+  Partial<Pick<LoadBidEntity, 'rateHistory' | 'truckVerified'>>;
 
 export interface RecordBidInput {
   transporterId: string;

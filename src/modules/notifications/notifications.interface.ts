@@ -187,7 +187,8 @@ export type LoadEvent =
       to: LoadStatus;
       at: Date;
       /** Who moved it — LS_N_0072 isn't sent when the shipper marked the trip started himself. */
-      actorType: StageActorType;
+      actorType?: StageActorType;
+      loadRoute?: string;
     }
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */

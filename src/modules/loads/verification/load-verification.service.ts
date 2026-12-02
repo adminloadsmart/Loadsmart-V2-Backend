@@ -464,6 +464,27 @@ export function checksBlockers(
   return blockers;
 }
 
+/**
+ * A bid's truck VAHAN failed (not found, papers expired) — refused before the bid is saved. 409
+ * like a busy truck: the number is well-formed, this truck just can't be used. The details say
+ * why, paper by paper, so the screen can show it and ask for another truck.
+ */
+export function vahanFailedError(
+  vehicleNumber: string,
+  check: LoadVerificationEntity,
+  askWho: 'broker' | 'transporter',
+): ConflictError {
+  return new ConflictError(
+    `Truck ${vehicleNumber} failed the VAHAN check (${check.failures.join('; ')}). Ask the ${askWho} for a different truck.`,
+    {
+      reason: 'vahan_failed',
+      vehicleNumber,
+      failures: check.failures,
+      verificationId: check.id,
+    },
+  );
+}
+
 /** What a check means for a bid's truck: passed → verified, failed → not, otherwise unknown. */
 export function truckVerifiedOf(check: LoadVerificationEntity): boolean | null {
   if (check.status === 'passed') return true;

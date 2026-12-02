@@ -143,19 +143,21 @@ export function createMastersModule(
   );
 
   const loadingPointRepository = new LoadingPointRepository(dataSource);
+  const googlePlaces = new GooglePlacesClient();
   const loadingPointService = new LoadingPointService(
     loadingPointRepository,
     deps.auditService,
     masterUsageRepository,
     deps.masterApprovalNotifier,
     new LoadingPointGeofenceSync(new GeofenceRepository(dataSource)),
-    new GooglePlacesClient(),
+    googlePlaces,
   );
   const loadingPointController = new LoadingPointController(loadingPointService);
   const loadingPointImportService = new LoadingPointImportService(
     loadingPointService,
     loadingPointRepository,
     deps.auditService,
+    googlePlaces,
   );
   const loadingPointImportController = new LoadingPointImportController(loadingPointImportService);
 

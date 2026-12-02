@@ -79,6 +79,21 @@ describe('Loadsmart charges: Tracking raises → Super Admin approves → the sh
     expect(saved[0]).not.toHaveProperty('decidedAt');
   });
 
+  it('a charge platform admin raises is admin-approved on creation and goes to the shipper', async () => {
+    const { service, saved, notifier } = setup();
+    await service.raiseCharge({ id: 'admin-1', role: 'platform_admin' }, LOAD_ID, {
+      head: 'loading',
+      amount: 500,
+    });
+    expect(saved[0]).toMatchObject({
+      status: 'raised',
+      raisedBy: 'admin-1',
+      adminDecidedBy: 'admin-1',
+    });
+    expect(saved[0].adminDecidedAt).toBeInstanceOf(Date);
+    expect(notifier.notifyPermission).not.toHaveBeenCalled();
+  });
+
   const waiting = {
     id: 'c-1',
     status: 'pending_admin',

@@ -9,6 +9,7 @@ import {
   LaneMatch,
   LoadRoute,
   MAX_RECIPIENTS,
+  RoutePlace,
   bestMatch,
   compareMatches,
   laneEndOf,
@@ -73,7 +74,8 @@ export class LaneMatchService {
         to: laneEndOf(to, pointFor(points, { city: to })),
       })),
     );
-    const perRoute = routes.map((route) =>
+    const located = await this.withPoints(routes);
+    const perRoute = located.map((route) =>
       onePerPhone(
         brokers
           .map((broker, index) => ({ broker, match: bestMatch(route, lanes[index]) }))
@@ -114,7 +116,27 @@ export class LaneMatchService {
     return (await this.partnersFor([broker])).get(broker.id) ?? null;
   }
 
-  async matchTransporters(tenantId: string, route: LoadRoute): Promise<TransporterLaneMatch[]> {
+  /**
+   * B14: a load end without a map point (a posting saved without coordinates) could only match a
+   * lane by its city's name, so two loads on the same lane matched differently. Such ends are
+   * located from their city and state, as the lanes' own cities are.
+   */
+  private async withPoints(routes: readonly LoadRoute[]): Promise<LoadRoute[]> {
+    const queries = routes
+      .flatMap((route) => [route.pickup, route.drop])
+      .filter((place) => !place.point && place.city?.trim())
+      .map((place) => ({ city: place.city!, state: place.state }));
+    if (!queries.length) return [...routes];
+    const points = await this.geo.pointsOf(queries);
+    const locate = (place: RoutePlace): RoutePlace =>
+      place.point || !place.city?.trim()
+        ? place
+        : { ...place, point: pointFor(points, { city: place.city, state: place.state }) };
+    return routes.map((route) => ({ pickup: locate(route.pickup), drop: locate(route.drop) }));
+  }
+
+  async matchTransporters(tenantId: string, input: LoadRoute): Promise<TransporterLaneMatch[]> {
+    const [route] = await this.withPoints([input]);
     const transporters = await this.dataSource.getRepository(TransporterEntity).find({
       where: { tenantId, status: 'active', deletedAt: IsNull() },
       relations: { lanes: true },

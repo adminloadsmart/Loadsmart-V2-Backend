@@ -5,6 +5,8 @@ import { PermissionHolder } from '../../shared/middleware/require-permission.mid
 import { TrackingClient } from '../../adapters/tracking.client';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { LoadStageHistoryEntity } from '../loads/entities/load-stage-history.entity';
+import { LoadCancellationEntity } from '../loads/entities/load-cancellation.entity';
+import type { StageActorType } from '../loads/core/stage-rules';
 import type { LoadCancelService } from '../loads/sourcing/load-cancel.service';
 import { LoadPaymentRepository } from '../loads/payments/load-payment.repository';
 import { LoadStatus } from '../loads/utils/loads.types';
@@ -40,6 +42,11 @@ const LIVE_STAGES: LoadStatus[] = [
   'in_transit_unloading',
   'reached_unloading',
 ];
+/** A cancelled load's canceller as the console names it: the shipper, else Loadsmart. */
+function cancelledByOf(actor: StageActorType | null): 'shipper' | 'loadsmart' {
+  return actor === 'shipper' ? 'shipper' : 'loadsmart';
+}
+
 /** How many trips the live map asks tracking about at once. */
 const TRACKING_CONCURRENCY = 8;
 /** The truck is expected after the e-way bill runs out. */
@@ -72,6 +79,7 @@ export interface ChargeApprovalsQuery {
 
 export class LsConsoleService {
   private readonly history;
+  private readonly cancellations;
 
   constructor(
     dataSource: DataSource,
@@ -81,10 +89,14 @@ export class LsConsoleService {
     private readonly loadPaymentRepository: LoadPaymentRepository,
     private readonly trackingClient: TrackingClient,
     private readonly settings: SettingsReader,
-    private readonly loadCancel: Pick<LoadCancelService, 'listPending' | 'decide'>,
+    private readonly loadCancel: Pick<
+      LoadCancelService,
+      'listPending' | 'decide' | 'cancelByLoadsmart' | 'options'
+    >,
     private readonly now: () => Date = () => new Date(),
   ) {
     this.history = dataSource.getRepository(LoadStageHistoryEntity);
+    this.cancellations = dataSource.getRepository(LoadCancellationEntity);
   }
 
   /** Links to charge proofs and query attachments on the load panel — optional, set at wiring. */
@@ -183,6 +195,8 @@ export class LsConsoleService {
         : undefined,
       owners: { placement: row.placementOwnerId, tracking: row.trackingOwnerId },
       team,
+      // "Cancelled by shipper" / "Cancelled by Loadsmart" on a cancelled load.
+      cancelledBy: row.status === 'cancelled' ? cancelledByOf(row.cancelledByActor) : null,
     };
   }
 
@@ -348,6 +362,7 @@ export class LsConsoleService {
         by: row.actorType,
         channel: row.channel,
       })),
+      cancellation: await this.cancellationOf(load, milestones),
       money: {
         ...this.money(see, shipperTrip, carrierTrip),
         shipperAdvance: see.shipper
@@ -638,6 +653,55 @@ export class LsConsoleService {
         : null,
       waitingHours: Math.floor((now.getTime() - row.createdAt.getTime()) / 3_600_000),
     }));
+  }
+
+  /** The console's cancel form for a Loadsmart load: whether it can be cancelled now and the
+   *  shipper's active reason codes. */
+  async cancellationOptions(loadId: string) {
+    const sourcing = await this.sourcingOf(loadId);
+    return this.loadCancel.options(sourcing.tenantId, loadId);
+  }
+
+  /** Loadsmart's admin cancels a Loadsmart load (until Loaded) — at once, like the shipper. */
+  async cancelLoad(actorId: string, loadId: string, input: { reasonCode: string; note?: string }) {
+    const sourcing = await this.sourcingOf(loadId);
+    return this.loadCancel.cancelByLoadsmart(sourcing.tenantId, actorId, loadId, input);
+  }
+
+  private async sourcingOf(loadId: string) {
+    const sourcing = await this.repository.sourcings.findOne({
+      where: { loadId },
+      select: { id: true, tenantId: true, loadId: true },
+    });
+    if (!sourcing) throw new NotFoundError(`Loadsmart load ${loadId} not found`);
+    return sourcing;
+  }
+
+  /** Who cancelled a cancelled load, when, from which stage and why. */
+  private async cancellationOf(
+    load: { id: string; tenantId: string; status: LoadStatus; cancelledAt: Date | null },
+    milestones: LoadStageHistoryEntity[],
+  ) {
+    if (load.status !== 'cancelled') return null;
+    const stage = [...milestones].reverse().find((row) => row.stage === 'cancelled');
+    const row = await this.cancellations.findOne({
+      where: { loadId: load.id, kind: 'load', status: 'approved' },
+      order: { createdAt: 'DESC' },
+    });
+    const by = cancelledByOf(stage?.actorType ?? null);
+    const person = row?.cancelledBy
+      ? ((await this.consoleRepository.staffContacts([row.cancelledBy])).get(row.cancelledBy) ??
+        null)
+      : null;
+    return {
+      by,
+      label: by === 'shipper' ? 'Cancelled by shipper' : 'Cancelled by Loadsmart',
+      at: load.cancelledAt ?? stage?.enteredAt ?? null,
+      fromStage: row?.fromStage ?? null,
+      reasonCode: row?.reasonCode ?? null,
+      note: row?.note ?? null,
+      cancelledBy: person ? { id: person.id, name: person.name, phone: person.phone } : null,
+    };
   }
 
   decideCancellation(

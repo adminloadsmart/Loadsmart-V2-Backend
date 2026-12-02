@@ -37,6 +37,7 @@ import {
   buildInvoiceDraft,
   daysBetween,
   dueDateFrom,
+  rebalance,
   gstRows,
   placeOfSupplyLabel,
   reconcile,
@@ -306,57 +307,19 @@ export class LsReceivablesService extends LsServiceBase {
       );
       const invoiceNumber = `LSI-${INVOICE_NUMBER_OFFSET + sequence}`;
       const now = this.now();
-      const pdf = await renderElrPdf({
-        title: 'Loadsmart · Tax Invoice',
-        numberLabel: 'Invoice number',
-        elrNumber: invoiceNumber,
-        date: istDateOf(now),
-        sections: [
-          {
-            heading: 'Load',
-            rows: [
-              { label: 'Load', value: load.code },
-              { label: 'LR', value: load.elrNumber ?? '—' },
-              { label: 'Vehicle', value: load.vehicleNumber ?? '—' },
-              { label: 'Shipper invoice', value: load.invoiceNumber ?? '—' },
-            ],
-          },
-          {
-            heading: 'Amounts',
-            rows: [
-              ...draft.lines.map((line) => ({
-                label: line.notBilled ? `${line.label} (not billed)` : line.label,
-                value: rupees(line.amount),
-              })),
-              { label: 'Taxable value', value: rupees(draft.taxable) },
-              { label: 'Place of supply', value: placeOfSupplyLabel(draft.split) },
-              { label: 'Reverse charge', value: draft.split.reverseCharge ? 'Yes' : 'No' },
-              ...gstRows(draft.split, draft.gstPercent).map((row) => ({
-                label: row.label,
-                value: rupees(row.amount),
-              })),
-              ...(draft.split.reverseCharge
-                ? [{ label: 'GST payable by', value: 'Recipient (reverse charge)' }]
-                : []),
-              { label: 'Invoice total', value: rupees(draft.total) },
-              { label: 'Advance received', value: `− ${rupees(draft.advanceReceived)}` },
-              { label: 'Balance due', value: rupees(draft.balanceDue) },
-              { label: 'Terms', value: `${preview.creditDays} days from receipt` },
-            ],
-          },
-        ],
-      });
-      const file = await this.storageService.uploadTenantFile(
-        sourcing.tenantId,
+      const file = await this.uploadInvoicePdf(
         actor.id,
-        {
-          purpose: 'loads/invoice',
-          fileName: `${invoiceNumber}.pdf`,
-          mimeType: 'application/pdf',
-          sizeBytes: pdf.length,
-        },
-        pdf,
+        sourcing.tenantId,
+        load,
+        invoiceNumber,
+        draft,
+        preview.creditDays,
+        now,
       );
+      // The invoice is in the shipper's app the moment it is issued — that is its receipt, so the
+      // due date (receipt + credit days) is set now. Receivables can still record a later
+      // receipt date (a hard copy, an email) on POST /invoices/{id}/delivery.
+      const receivedOn = istDateOf(now);
       const invoice = await this.repository.invoices.save(
         this.repository.invoices.create({
           tenantId: sourcing.tenantId,
@@ -373,7 +336,10 @@ export class LsReceivablesService extends LsServiceBase {
           advanceReceived: String(draft.advanceReceived),
           balanceDue: String(draft.balanceDue),
           openAmount: String(draft.balanceDue),
-          dueDate: null,
+          dueDate: dueDateFrom(receivedOn, preview.creditDays),
+          receivedOn,
+          sentVia: 'app',
+          sentAt: now,
           status: 'issued',
           lines: draft.lines,
           gstSplit: draft.split,
@@ -397,6 +363,136 @@ export class LsReceivablesService extends LsServiceBase {
       return await this.refreshInvoice(actor.id, invoice);
     } catch (error) {
       rethrow(error, 'Failed to issue the invoice');
+    }
+  }
+
+  /** Renders Loadsmart's tax invoice PDF and stores it under the shipper. */
+  private async uploadInvoicePdf(
+    actorId: string,
+    tenantId: string,
+    load: LoadEntity,
+    invoiceNumber: string,
+    draft: NonNullable<InvoicePreview['draft']>,
+    creditDays: number,
+    date: Date,
+  ) {
+    const pdf = await renderElrPdf({
+      title: 'Loadsmart · Tax Invoice',
+      numberLabel: 'Invoice number',
+      elrNumber: invoiceNumber,
+      date: istDateOf(date),
+      sections: [
+        {
+          heading: 'Load',
+          rows: [
+            { label: 'Load', value: load.code },
+            { label: 'LR', value: load.elrNumber ?? '—' },
+            { label: 'Vehicle', value: load.vehicleNumber ?? '—' },
+            { label: 'Shipper invoice', value: load.invoiceNumber ?? '—' },
+          ],
+        },
+        {
+          heading: 'Amounts',
+          rows: [
+            ...draft.lines.map((line) => ({
+              label: line.notBilled ? `${line.label} (not billed)` : line.label,
+              value: rupees(line.amount),
+            })),
+            { label: 'Taxable value', value: rupees(draft.taxable) },
+            { label: 'Place of supply', value: placeOfSupplyLabel(draft.split) },
+            { label: 'Reverse charge', value: draft.split.reverseCharge ? 'Yes' : 'No' },
+            ...gstRows(draft.split, draft.gstPercent).map((row) => ({
+              label: row.label,
+              value: rupees(row.amount),
+            })),
+            ...(draft.split.reverseCharge
+              ? [{ label: 'GST payable by', value: 'Recipient (reverse charge)' }]
+              : []),
+            { label: 'Invoice total', value: rupees(draft.total) },
+            { label: 'Advance received', value: `− ${rupees(draft.advanceReceived)}` },
+            { label: 'Balance due', value: rupees(draft.balanceDue) },
+            { label: 'Terms', value: `${creditDays} days from receipt` },
+          ],
+        },
+      ],
+    });
+    return this.storageService.uploadTenantFile(
+      tenantId,
+      actorId,
+      {
+        purpose: 'loads/invoice',
+        fileName: `${invoiceNumber}.pdf`,
+        mimeType: 'application/pdf',
+        sizeBytes: pdf.length,
+      },
+      pdf,
+    );
+  }
+
+  /**
+   * Brings an issued invoice in line with the load's approved charges (B48: a charge approved
+   * after the invoice went out never reached it, so the shipper and Receivables showed different
+   * totals). Same number, GST treatment and advance; the lines, totals and PDF are redrawn and
+   * the open amount re-reconciled. Refused once the invoice is settled.
+   */
+  async recalculateInvoice(actor: LoadsmartActor, invoiceId: string) {
+    try {
+      const invoice = await this.assertInvoice(invoiceId);
+      if (INVOICE_SETTLED_STATUSES.includes(invoice.status)) {
+        throw new ConflictError(`This invoice is already ${invoice.status.replace('_', ' ')}`);
+      }
+      const sourcing = await this.assertWonLoad(invoice.loadId);
+      const preview = await this.buildPreview(
+        sourcing,
+        invoice.gstSplit?.reverseCharge ? 'reverse_charge' : 'forward_charge',
+      );
+      const undecided = preview.blockers.filter((blocker) => blocker.includes('charge'));
+      if (undecided.length) throw new ConflictError(`Not ready: ${undecided.join('; ')}`);
+      if (!preview.draft) throw new ConflictError(`Not ready: ${preview.blockers.join('; ')}`);
+      // The advance on the invoice stays what it was when issued.
+      const draft = rebalance(preview.draft, Number(invoice.advanceReceived));
+      if (
+        Number(invoice.chargesAmount) === draft.charges &&
+        Number(invoice.totalAmount) === draft.total
+      ) {
+        return invoice;
+      }
+      const file = await this.uploadInvoicePdf(
+        actor.id,
+        sourcing.tenantId,
+        sourcing.load,
+        invoice.invoiceNumber,
+        draft,
+        invoice.creditDays ?? preview.creditDays,
+        invoice.createdAt,
+      );
+      await this.repository.invoices.update(
+        { id: invoice.id },
+        {
+          chargesAmount: String(draft.charges),
+          taxableAmount: String(draft.taxable),
+          gstAmount: String(draft.gst),
+          totalAmount: String(draft.total),
+          balanceDue: String(draft.balanceDue),
+          lines: draft.lines,
+          gstSplit: draft.split,
+          fileKey: file.key,
+        },
+      );
+      await this.auditService.log({
+        tenantId: invoice.tenantId,
+        userId: actor.id,
+        action: 'LS_INVOICE_RECALCULATED',
+        resourceType: 'ls_invoice',
+        oldData: { id: invoice.id, charges: invoice.chargesAmount, total: invoice.totalAmount },
+        newData: { id: invoice.id, charges: draft.charges, total: draft.total },
+      });
+      return await this.refreshInvoice(actor.id, {
+        ...invoice,
+        balanceDue: String(draft.balanceDue),
+      });
+    } catch (error) {
+      rethrow(error, 'Failed to recalculate the invoice');
     }
   }
 
@@ -1231,6 +1327,11 @@ export class LsReceivablesService extends LsServiceBase {
     );
     if (undecided.length)
       blockers.push(`${undecided.length} charge(s) still waiting for the shipper`);
+    // A charge Tracking raised that Super Admin hasn't passed to the shipper yet would be left off
+    // the invoice and land on the shipper's total later (B48) — it must be decided first.
+    const withAdmin = charges.filter((charge) => charge.status === 'pending_admin');
+    if (withAdmin.length)
+      blockers.push(`${withAdmin.length} charge(s) still waiting for Super Admin`);
     if (terms?.podType === 'original' && !load.originalPodReceivedAt) {
       blockers.push('this shipper is billed on the original POD, which is not in yet');
     }

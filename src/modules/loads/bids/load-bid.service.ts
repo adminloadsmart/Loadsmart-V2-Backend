@@ -24,6 +24,7 @@ import {
 import {
   LoadVerificationService,
   truckVerifiedOf,
+  vahanFailedError,
 } from '../verification/load-verification.service';
 import {
   BidView,
@@ -280,6 +281,35 @@ export class LoadBidService {
     );
     const truckVerified = truckVerifiedOf(check);
     return truckVerified === null ? bid : this.bidRepository.update(bid, { truckVerified });
+  }
+
+  /**
+   * The truck a bid will carry, checked on VAHAN before the bid is saved — so a bid is never saved
+   * with a truck VAHAN fails (409, with the reasons). VAHAN unreachable gives null: the bid is
+   * saved and Accept stays off until the truck is checked again. A check of the same truck in the
+   * last 24 h is reused, so a repeat is fast.
+   */
+  private async truckVerdictBeforeSave(
+    load: LoadEntity,
+    vehicleNumber: string,
+    bidId: string | null,
+  ): Promise<boolean | null> {
+    const check = await this.verification.verifyTruck(load.tenantId, load.id, vehicleNumber, bidId);
+    if (check.status === 'failed') throw vahanFailedError(vehicleNumber, check, 'transporter');
+    return truckVerifiedOf(check);
+  }
+
+  /** The verdict a bid saved with `vehicleNumber` (new, or kept from `live`) will carry: checked
+   *  now unless it is the live bid's own truck, already passed. */
+  private async bidTruckVerdict(
+    load: LoadEntity,
+    vehicleNumber: string | null,
+    live: LoadBidEntity | null,
+  ): Promise<boolean | null> {
+    const truck = vehicleNumber ?? live?.vehicleNumber ?? null;
+    if (!truck) return null;
+    if (live && truck === live.vehicleNumber && live.truckVerified === true) return true;
+    return this.truckVerdictBeforeSave(load, truck, live?.id ?? null);
   }
 
   private async assertLoad(tenantId: string, loadId: string): Promise<LoadEntity> {
@@ -669,6 +699,14 @@ export class LoadBidService {
     input: RecordBidInput,
   ): Promise<BidView> {
     try {
+      // A bid typed in on the web names its truck (checked on VAHAN before it is saved). On
+      // WhatsApp the rate comes first and the transporter is asked for the truck next.
+      if (!input.vehicleNumber?.trim()) {
+        throw new ValidationError('Truck number is mandatory to log a bid', {
+          reason: 'vehicle_missing',
+          field: 'vehicleNumber',
+        });
+      }
       const load = await this.assertLoad(tenantId, loadId);
       if (load.postingType === 'indent') {
         throw new ConflictError(
@@ -699,26 +737,27 @@ export class LoadBidService {
         recipientId = recipient.id;
       }
 
-      const vehicleNumber = input.vehicleNumber ? normalizePlate(input.vehicleNumber) : null;
-      if (vehicleNumber) await this.assertTruckFree(load, vehicleNumber);
+      const vehicleNumber = normalizePlate(input.vehicleNumber);
+      await this.assertTruckFree(load, vehicleNumber);
 
       const rate = String(input.rate);
       const live = await this.bidRepository.findLive(tenantId, loadId, input.transporterId);
+      // VAHAN before anything is saved: a truck it fails refuses the bid.
+      const truckVerified = await this.bidTruckVerdict(load, vehicleNumber, live);
       const step = {
         at: now.toISOString(),
         by: actorId,
         kind: live ? ('revised' as const) : ('bid' as const),
         rate,
       };
-      const saved = live
+      const bid = live
         ? await this.bidRepository.update(live, {
             rate,
             rateHistory: [...(live.rateHistory ?? []), step] as never,
             // A new rate from the transporter replaces any counter still waiting.
             ...(live.counterStatus === 'pending' ? { counterStatus: null, counterRate: null } : {}),
             vehicleNumber: vehicleNumber ?? live.vehicleNumber,
-            truckVerified:
-              vehicleNumber && vehicleNumber !== live.vehicleNumber ? null : live.truckVerified,
+            truckVerified,
             enteredBy: actorId,
             entryReason: input.reason ?? null,
           })
@@ -731,14 +770,13 @@ export class LoadBidService {
             transporterId: input.transporterId,
             rate,
             vehicleNumber,
+            truckVerified,
             channel: 'web',
             expiresAt: bidWindowClosesAt(window),
             enteredBy: actorId,
             entryReason: input.reason ?? null,
             rateHistory: [step],
           });
-      const bid = await this.checkBidTruck(saved);
-
       await this.recordBidActivity(load, actorId, bid, { revised: Boolean(live) });
       return this.toView(bid, now, null);
     } catch (error) {
@@ -786,6 +824,8 @@ export class LoadBidService {
       }
       const rate = input.rate === undefined ? live!.rate : String(input.rate);
       const rateChanged = !live || rate !== live.rate;
+      // VAHAN before anything is saved, as for a web bid: a truck it fails refuses the bid.
+      const truckVerified = await this.bidTruckVerdict(load, vehicleNumber, live);
       // No entering user: the transporter quoted on WhatsApp (channel `whatsapp`).
       const step = {
         at: now.toISOString(),
@@ -793,7 +833,7 @@ export class LoadBidService {
         kind: live ? ('revised' as const) : ('bid' as const),
         rate,
       };
-      const saved = live
+      const bid = live
         ? await this.bidRepository.update(live, {
             rate,
             ...(rateChanged
@@ -806,8 +846,7 @@ export class LoadBidService {
                 }
               : {}),
             vehicleNumber: vehicleNumber ?? live.vehicleNumber,
-            truckVerified:
-              vehicleNumber && vehicleNumber !== live.vehicleNumber ? null : live.truckVerified,
+            truckVerified,
           })
         : await this.bidRepository.create({
             tenantId,
@@ -818,14 +857,13 @@ export class LoadBidService {
             transporterId: input.transporterId,
             rate,
             vehicleNumber,
+            truckVerified,
             channel: 'whatsapp',
             expiresAt: closesAt,
             enteredBy: null,
             entryReason: 'Quoted by the transporter on WhatsApp',
             rateHistory: [step],
           });
-      // The truck is checked on VAHAN at once, as for a web bid ("Vahan runs at once").
-      const bid = await this.checkBidTruck(saved);
       await this.recordBidActivity(load, null, bid, {
         revised: Boolean(live),
         channel: 'whatsapp',
@@ -864,9 +902,9 @@ export class LoadBidService {
       }
       const vehicleNumber = normalizePlate(vehicleNumberInput);
       await this.assertTruckFree(load, vehicleNumber);
-      const updated = await this.checkBidTruck(
-        await this.bidRepository.update(bid, { vehicleNumber, truckVerified: null }),
-      );
+      // VAHAN before the bid takes the truck: a truck it fails leaves the bid as it was.
+      const truckVerified = await this.truckVerdictBeforeSave(load, vehicleNumber, bid.id);
+      const updated = await this.bidRepository.update(bid, { vehicleNumber, truckVerified });
       await this.loadActivityService.record(tenantId, loadId, actorId, 'BID_RECORDED', null, null, {
         bidId,
         transporterId: bid.transporterId,

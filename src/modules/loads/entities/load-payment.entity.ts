@@ -70,6 +70,10 @@ export class LoadPaymentEntity {
   @Column({ type: 'varchar', length: 100, nullable: true })
   account!: string | null;
 
+  /** Who paid it — the person or company, as the shipper names them (a cash payment above all). */
+  @Column({ name: 'paid_by', type: 'varchar', length: 150, nullable: true })
+  paidBy!: string | null;
+
   /** Balance: the amount under each head (freight, charges), before the deduction. */
   @Column({ type: 'jsonb', nullable: true })
   heads!: PaymentHeads | null;

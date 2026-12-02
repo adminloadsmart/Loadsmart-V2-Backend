@@ -137,6 +137,36 @@ describe('LaneMatchService.matchBrokers', () => {
   });
 });
 
+describe('a load end saved without a map point (B14)', () => {
+  // A Zirakpur → Ludhiana lane; one load's pickup came with Google's district name and no point.
+  const points = new Map([
+    [cityKey({ city: 'Zirakpur' }), { lat: 30.64, lng: 76.82 }],
+    [cityKey({ city: 'Ludhiana' }), { lat: 30.9, lng: 75.85 }],
+    [cityKey({ city: 'Sahibzada Ajit Singh Nagar', state: 'Punjab' }), { lat: 30.7, lng: 76.72 }],
+  ]);
+  const geo = {
+    pointsOf: async (queries: readonly { city: string; state?: string | null }[]) =>
+      new Map(queries.map((query) => [cityKey(query), points.get(cityKey(query)) ?? null])),
+  };
+  const lane = broker({ laneOrigin: 'Zirakpur', laneDestinations: ['Ludhiana'] });
+
+  it('is located from its city, so the same lane matches the same brokers', async () => {
+    const { dataSource } = fakeDataSource({ brokers: [lane] });
+    const service = new LaneMatchService(dataSource, geo);
+    const withPoint = routeOf(
+      { city: 'Sahibzada Ajit Singh Nagar', state: 'Punjab', latitude: 30.7, longitude: 76.72 },
+      { city: 'Ludhiana', state: 'Punjab', latitude: 30.9, longitude: 75.85 },
+    );
+    const withoutPoint = routeOf(
+      { city: 'Sahibzada Ajit Singh Nagar', state: 'Punjab', latitude: null, longitude: null },
+      { city: 'Ludhiana', state: 'Punjab', latitude: null, longitude: null },
+    );
+    const [a, b] = await service.matchBrokersMany([withPoint, withoutPoint]);
+    expect(a.map((m) => m.brokerId)).toEqual(['broker-1']);
+    expect(b.map((m) => m.brokerId)).toEqual(['broker-1']);
+  });
+});
+
 describe('LaneMatchService.matchTransporters', () => {
   const lane = (from: string, to: string, deletedAt: Date | null = null) => ({
     originCity: from,

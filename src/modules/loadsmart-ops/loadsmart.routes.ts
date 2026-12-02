@@ -629,6 +629,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.payerPod),
     asyncHandler(c.recordPayerPod),
   );
+  // B48: redraw an issued invoice from the load's approved charges.
+  router.post(
+    '/invoices/:invoiceId/recalculate',
+    team(LS_RECEIVABLES),
+    validate(v.invoice),
+    asyncHandler(c.recalculateInvoice),
+  );
   router.patch(
     '/invoices/:invoiceId/delivery',
     team(LS_RECEIVABLES),
@@ -733,7 +740,20 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.chargeApprovals),
     asyncHandler(c.chargeApprovals),
   );
-  // A shipper's cancellation of a load Loadsmart has won waits for Super Admin.
+  // Super Admin cancels a Loadsmart load from the console (until Loaded), at once.
+  router.get(
+    '/loads/:loadId/cancellation',
+    team(LS_MONEY_APPROVE, LS_SETTINGS_MANAGE),
+    validate(v.load),
+    asyncHandler(c.cancellationOptions),
+  );
+  router.post(
+    '/loads/:loadId/cancel',
+    team(LS_MONEY_APPROVE, LS_SETTINGS_MANAGE),
+    validate(v.cancelLoad),
+    asyncHandler(c.cancelLoad),
+  );
+  // Requests left from the old flow (a shipper's cancellation used to wait for Super Admin).
   router.get(
     '/cancellation-requests',
     team(LS_MONEY_APPROVE, LS_SETTINGS_MANAGE),

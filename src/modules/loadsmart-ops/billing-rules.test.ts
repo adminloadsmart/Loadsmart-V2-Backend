@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildInvoiceDraft,
+  rebalance,
   gstRows,
   placeOfSupplyLabel,
   type InvoiceDraftInput,
@@ -59,5 +60,24 @@ describe('invoice GST split', () => {
   it('leaves GST out of the total under reverse charge, adds it under forward charge', () => {
     expect(buildInvoiceDraft({ ...base, reverseCharge: true }).total).toBe(10_000);
     expect(buildInvoiceDraft(base).total).toBe(10_500);
+  });
+});
+
+describe('recalculating an issued invoice (B48)', () => {
+  it('keeps the advance it was issued with and adds an approved charge', () => {
+    const draft = buildInvoiceDraft({
+      freight: { label: 'Transportation', amount: 11_800 },
+      charges: [{ head: 'loading', amount: 500 }],
+      instructions: [],
+      gstPercent: 5,
+      reverseCharge: true,
+      loadsmartStateCode: '03',
+      shipperStateCode: '03',
+      advanceReceived: 9_000,
+    });
+    const fixed = rebalance(draft, 8_260);
+    expect(fixed.total).toBe(12_300);
+    expect(fixed.advanceReceived).toBe(8_260);
+    expect(fixed.balanceDue).toBe(4_040);
   });
 });

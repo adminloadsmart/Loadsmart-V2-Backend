@@ -3,6 +3,7 @@ import { ORG_ADMIN_ROLE } from '../../shared/constants/roles';
 import { UserEntity } from '../auth/entities/user.entity';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadDocumentEntity } from '../loads/documents/load-document.entity';
+import type { StageActorType } from '../loads/core/stage-rules';
 import { LoadStageHistoryEntity } from '../loads/entities/load-stage-history.entity';
 import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadRoute, LoadStatus } from '../loads/utils/loads.types';
@@ -57,6 +58,8 @@ export interface AllLoadsRow {
   advanceStatus: PartnerPaymentStatus | null;
   balanceStatus: PartnerPaymentStatus | null;
   lastStageAt: Date | null;
+  /** Who moved the load to Cancelled (stage history actor), when it is cancelled. */
+  cancelledByActor: StageActorType | null;
   updatedAt: Date;
 }
 
@@ -174,6 +177,16 @@ export class ConsoleRepository {
         (sub) =>
           sub.select('MAX(h.enteredAt)').from(LoadStageHistoryEntity, 'h').where('h.loadId = l.id'),
         'lastStageAt',
+      )
+      .addSelect(
+        (sub) =>
+          sub
+            .select('hc.actorType')
+            .from(LoadStageHistoryEntity, 'hc')
+            .where("hc.loadId = l.id AND hc.stage = 'cancelled'")
+            .orderBy('hc.enteredAt', 'DESC')
+            .limit(1),
+        'cancelledByActor',
       )
       .orderBy('l.updatedAt', 'DESC')
       .limit(cap);
