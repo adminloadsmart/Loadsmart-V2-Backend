@@ -549,6 +549,15 @@ export class LsSourcingService extends LsServiceBase {
     input: PartnerBidInput,
   ): Promise<PartnerBidView> {
     if (actor.role === SALES_ROLE) throw new ConflictError('Bids from salespeople are not taken');
+    // A bid logged from the console names its truck (checked on VAHAN before it is saved). A
+    // decline, no truck or call back has none to give. WhatsApp bids come in by another path: an
+    // Accept carries no truck, and the partner is asked for it next.
+    if ((input.response ?? 'bid') === 'bid' && !input.vehicleNumber) {
+      throw new ValidationError('Truck number is mandatory to log a bid', {
+        reason: 'vehicle_missing',
+        field: 'vehicleNumber',
+      });
+    }
     return this.savePartnerBid(actor.id, sourcingId, input);
   }
 

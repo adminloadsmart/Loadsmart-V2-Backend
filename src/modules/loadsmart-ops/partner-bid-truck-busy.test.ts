@@ -3,7 +3,7 @@ import type { AuditService } from '../audit/audit.service';
 import type { LoadActivityService } from '../loads/activity/load-activity.service';
 import type { LoadMemoService } from '../loads/memo/load-memo.service';
 import type { LoadVerificationService } from '../loads/verification/load-verification.service';
-import { ConflictError } from '../../shared/errors';
+import { ConflictError, ValidationError } from '../../shared/errors';
 import { loadsmartValidators } from './loadsmart.validators';
 import type { LoadsmartRepository } from './loadsmart.repository';
 import { LsSourcingService } from './ls-sourcing.service';
@@ -92,12 +92,6 @@ describe('A partner bid naming a truck already on a live trip', () => {
     expect(verification.verifyTruck).toHaveBeenCalled();
     expect(save).toHaveBeenCalledTimes(2);
   });
-
-  it('is not checked when the bid has no truck', async () => {
-    const { service, memo } = setup(true);
-    await service.recordPartnerBid(actor, 'src-1', { partnerId: 'p-1', rate: 50000 });
-    expect(memo.assertTruckFree).not.toHaveBeenCalled();
-  });
 });
 
 describe('A partner bid naming a truck VAHAN checks', () => {
@@ -164,27 +158,35 @@ describe('The partner bid truck number format', () => {
 });
 
 describe('The partner bid truck number is required', () => {
-  const ids = '219532ab-4ae6-4837-9d92-575c9e9048b9';
-  const parse = (body: object) =>
-    loadsmartValidators.partnerBid.safeParse({
-      params: { sourcingId: ids },
-      body: { partnerId: ids, ...body },
+  it('on a bid with no response given (a bid is the default), before anything is saved', async () => {
+    const { service, save, memo, verification } = setup(false);
+    const error = await service
+      .recordPartnerBid(actor, 'src-1', { partnerId: 'p-1', rate: 50000 })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({
+      statusCode: 400,
+      message: 'Truck number is mandatory to log a bid',
+      details: { reason: 'vehicle_missing', field: 'vehicleNumber' },
     });
-
-  it('on a bid with no response given (a bid is the default)', () => {
-    const result = parse({ rate: 50000 });
-    expect(result.success).toBe(false);
-    expect(!result.success && result.error.issues[0]).toMatchObject({
-      path: ['body', 'vehicleNumber'],
-      message: 'A bid needs a truck number',
-    });
+    expect(memo.assertTruckFree).not.toHaveBeenCalled();
+    expect(verification.verifyTruck).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 
-  it('on an explicit bid', () => {
-    expect(parse({ response: 'bid', rate: 50000 }).success).toBe(false);
+  it('on an explicit bid', async () => {
+    const { service } = setup(false);
+    await expect(
+      service.recordPartnerBid(actor, 'src-1', { partnerId: 'p-1', rate: 50000, response: 'bid' }),
+    ).rejects.toThrow('Truck number is mandatory to log a bid');
   });
 
-  it.each(['declined', 'no_truck', 'call_back_later'])('but not on a %s response', (response) => {
-    expect(parse({ response }).success).toBe(true);
-  });
+  it.each(['declined', 'no_truck', 'call_back_later'] as const)(
+    'but not on a %s response',
+    async (response) => {
+      const { service, save } = setup(false);
+      await service.recordPartnerBid(actor, 'src-1', { partnerId: 'p-1', response });
+      expect(save).toHaveBeenCalledTimes(1);
+    },
+  );
 });

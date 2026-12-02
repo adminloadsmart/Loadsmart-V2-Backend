@@ -197,13 +197,9 @@ export const loadsmartValidators = {
       .refine((body) => (body.response ?? 'bid') !== 'bid' || body.rate !== undefined, {
         message: 'A bid needs a rate',
         path: ['rate'],
-      })
-      // A bid names its truck (checked on VAHAN before it is saved); a decline, no truck or call
-      // back has none to give.
-      .refine((body) => (body.response ?? 'bid') !== 'bid' || body.vehicleNumber !== undefined, {
-        message: 'A bid needs a truck number',
-        path: ['vehicleNumber'],
       }),
+    // A bid's truck number is required — checked in recordPartnerBid, so the error reads like the
+    // other truck refusals (its own message and details) rather than a generic "Validation failed".
   }),
   // --- Placement board ---
   placementBoard: z.object({
