@@ -1417,14 +1417,14 @@ export class LoadPostingService {
       }
       if (input.pickupArea) {
         before([...LOAD_CANCELLABLE_STAGES], 'The pickup address');
-        data.pickupAddress = { ...posting.pickupAddress, ...this.area(input.pickupArea) };
+        data.pickupAddress = this.areaEdit(posting.pickupAddress, input.pickupArea);
       }
       if (input.dropArea) {
         before(
           [...LOAD_CANCELLABLE_STAGES, 'loaded', 'in_transit_unloading', 'reached_unloading'],
           'The drop address',
         );
-        data.dropAddress = { ...posting.dropAddress, ...this.area(input.dropArea) };
+        data.dropAddress = this.areaEdit(posting.dropAddress, input.dropArea);
       }
       const points =
         input.pickup || input.drop
@@ -1566,6 +1566,24 @@ export class LoadPostingService {
         ),
     );
     return { pickup, drop, customer };
+  }
+
+  /**
+   * An area edit on a posted address. Edit Load has one box for the place's text — it shows the
+   * first of areaLocality, addressLine1 and label that has a value — and sends the edit as
+   * `areaLocality` alone. That text replaces the field the box showed, so the address never reads
+   * the old and the new text side by side ("Savitry Greens 2, Savitry Greens 10"). A request that
+   * names `addressLine1` too is merged field by field.
+   */
+  private areaEdit(posted: PostAddress, input: AddressAreaInput): PostAddress {
+    const merged: PostAddress = { ...posted, ...this.area(input) };
+    if (input.areaLocality === undefined || input.addressLine1 !== undefined) return merged;
+    const has = (value: string | null | undefined) => Boolean(value?.trim());
+    if (has(posted.areaLocality)) return merged;
+    if (has(posted.addressLine1)) {
+      return { ...merged, addressLine1: input.areaLocality, areaLocality: null };
+    }
+    return { ...merged, label: input.areaLocality, areaLocality: null };
   }
 
   /** Only the area-level parts of an address; blank strings clear nothing. */

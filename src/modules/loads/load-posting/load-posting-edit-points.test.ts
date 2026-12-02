@@ -195,4 +195,50 @@ describe('LoadPostingService.editDetails — pickup / drop points', () => {
       }),
     ).rejects.toThrow(/can't be the same place/);
   });
+
+  it('an area edit replaces the text Edit Load showed, never adding to it', async () => {
+    const edit = async (address: object, input: object, side: 'pickup' | 'drop' = 'pickup') => {
+      const key = side === 'pickup' ? 'pickupAddress' : 'dropAddress';
+      const { service, updatePosting } = fixture(awarded, { ...posting, [key]: address });
+      await service.editDetails('t-1', 'u-1', 'p-1', { [`${side}Area`]: input });
+      return updatePosting.mock.calls[0][2][key];
+    };
+    const base = { city: 'Zirakpur', state: 'Punjab', pinCode: '140603' };
+    // Only a label (a Google pick): the label was in the box.
+    expect(
+      await edit(
+        { ...base, label: 'Savitry Greens 2', addressLine1: null, areaLocality: null },
+        { areaLocality: 'Savitry Greens 10' },
+      ),
+    ).toMatchObject({ label: 'Savitry Greens 10', addressLine1: null, areaLocality: null });
+    // A street line (a master point): the street was in the box.
+    expect(
+      await edit(
+        { ...base, label: 'Demo Plant Mohali', addressLine1: 'Phase-8, Industrial Area' },
+        { areaLocality: 'Phase-1' },
+      ),
+    ).toMatchObject({ label: 'Demo Plant Mohali', addressLine1: 'Phase-1', areaLocality: null });
+    // An area already: it is replaced, the rest stays.
+    expect(
+      await edit(
+        { ...base, label: 'Plant', addressLine1: 'Plot 4', areaLocality: 'Sector 5' },
+        { areaLocality: 'Sector 9' },
+      ),
+    ).toMatchObject({ label: 'Plant', addressLine1: 'Plot 4', areaLocality: 'Sector 9' });
+    // Both parts named: merged field by field, as before.
+    expect(
+      await edit(
+        { ...base, label: 'Plant', addressLine1: 'Plot 4', areaLocality: null },
+        { addressLine1: 'Plot 7', areaLocality: 'Sector 2' },
+      ),
+    ).toMatchObject({ label: 'Plant', addressLine1: 'Plot 7', areaLocality: 'Sector 2' });
+    // The drop too.
+    expect(
+      await edit(
+        { ...base, label: 'Okhla DC', addressLine1: null, areaLocality: null },
+        { areaLocality: 'Okhla Phase 2' },
+        'drop',
+      ),
+    ).toMatchObject({ label: 'Okhla Phase 2', areaLocality: null });
+  });
 });
