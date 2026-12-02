@@ -210,6 +210,8 @@ export type LoadEvent =
     }
   /** LS_N_0070 (in app) — the memo expired unanswered. */
   | { kind: 'memo_expired'; tenantId: string; loadId: string; memoId: string }
+  /** LS_N_0071 (in app) — the shipper accepted the memo; the truck is assigned. */
+  | { kind: 'memo_accepted'; tenantId: string; loadId: string; memoId: string; at: Date }
   /** MEMO-01 Not available (in app) — the truck on the expired memo is no longer free. */
   | { kind: 'memo_truck_unavailable'; tenantId: string; loadId: string; memoId: string }
   /** LS_N_0104 — the contracted transporter rejected the indent and the load opened to the
@@ -288,6 +290,11 @@ export interface LoadAlertSnapshot {
   driverName: string | null;
   driverPhone: string | null;
   createdBy: string | null;
+  /** A Loadsmart-route load (isLoadsmartLoad) — its no-tracking alerts go to Tracking, not the
+   *  shipper (LS_N_0073). */
+  isLoadsmartLoad: boolean;
+  /** How the truck is tracked (gps / driver_app / sim / fastag); null = no tracking. */
+  trackingSource: string | null;
   originCity: string | null;
   destinationCity: string | null;
   /** Lorry receipt (E-LR) number — optional even once the E-LR file is uploaded. */

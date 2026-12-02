@@ -52,6 +52,10 @@ import { formatDueDate, formatReportingTime, formatRupees } from './offer-format
 
 const valueOr = (value: string | null | undefined): string => value || TEMPLATE_VALUE_NOT_GIVEN;
 
+/** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
+ *  The tracking team will supply the code; until then a fixed value keeps the button valid. */
+const TRACKING_CODE_PENDING = 'pending';
+
 /** The IST calendar day `days` after a YYYY-MM-DD date (its start), for formatting. */
 function dateAfter(isoDate: string, days: number): Date {
   return new Date(startOfIstDate(isoDate).getTime() + days * ONE_DAY_MS);
@@ -349,11 +353,11 @@ export class LoadPartyWhatsapp {
       this.transporterRecipient(transporter),
       {
         shipper_name: await this.shipperNameOf(notice),
-        vehicle_no: valueOr(load.vehicleNumber),
         origin: notice.origin,
         destination: notice.destination,
+        vehicle_no: valueOr(load.vehicleNumber),
         reporting_time: reportingTime,
-        load_uuid: load.id,
+        tracking_code: TRACKING_CODE_PENDING,
       },
       { once: true },
     );

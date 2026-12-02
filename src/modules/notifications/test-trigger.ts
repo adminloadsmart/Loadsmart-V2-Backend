@@ -210,6 +210,7 @@ const ALL_SHEET_IDS: Partial<Record<NotificationTypeKey, string>> = {
   'load.memo_to_accept': 'LS_N_0069',
   'load.memo_expiring': 'LS_N_0069 reminder',
   'load.memo_timed_out': 'LS_N_0070',
+  'load.truck_assigned': 'LS_N_0071',
   'load.memo_truck_unavailable': 'MEMO-01 Not available',
   'call.reminder': 'Call reminder',
   'load.vehicle_in_transit': 'LS_N_0026',
@@ -398,6 +399,12 @@ export function allSampleContexts(
       price: '₹45,000',
     },
     'load.memo_timed_out': { ...sampleLoad, memoId: SAMPLE_ID },
+    'load.truck_assigned': {
+      ...sampleLoad,
+      memoId: SAMPLE_ID,
+      driverName: 'Ramesh Yadav',
+      driverPhone: '9876543210',
+    },
     'load.memo_truck_unavailable': { ...sampleLoad, memoId: SAMPLE_ID },
     'load.load_posted': {
       ...sampleLoad,

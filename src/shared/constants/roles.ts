@@ -45,6 +45,10 @@ export const STAFF_ASSIGNABLE_ROLES: readonly string[] = STAFF_TEAMS;
 // agent) — Approval verifies onboarding documents (notes §5); Admin can do anything Approval can.
 export const KYC_REVIEWER_TEAMS: readonly string[] = [APPROVAL_TEAM, ADMIN_TEAM];
 
+// Who may be an organization's physical KYC field agent: the Sales team (its members are all a
+// salesperson or an ASM — TEAM_ROLES below).
+export const PHYSICAL_KYC_AGENT_TEAMS: readonly string[] = [SALES_ROLE];
+
 // The member's Role (users.team_role) — the design's Add team member form: Team member, Salesperson,
 // ASM or Super Admin (named Admin here). The Role picks the team: a Team member chooses one ops
 // team; Salesperson/ASM are the sales team; Admin is the Admin team. No access effect beyond the

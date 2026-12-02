@@ -361,7 +361,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     expect(requests[1]).toMatchObject({
       templateKey: 'LS_N_0123',
       recipient: { kind: 'transporter' },
-      variables: { shipper_name: 'ABC Steels', vehicle_no: 'PB10AB1234', load_uuid: 'load-2' },
+      variables: { shipper_name: 'ABC Steels', vehicle_no: 'PB10AB1234', tracking_code: 'pending' },
     });
 
     store.load = loadOf({ id: 'load-3', postingType: 'own_fleet', route: 'own_fleet' });
