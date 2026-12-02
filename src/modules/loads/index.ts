@@ -1,3 +1,6 @@
+import { createNewTripPushHook } from './alerts/new-trip-push';
+import { PhotoRejectionNotifier } from './alerts/photo-not-accepted';
+import { WhatsappResubmissionService } from './documents/whatsapp-resubmission.service';
 import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
 import { LoadCallRepository } from './calls/load-call.repository';
@@ -154,6 +157,8 @@ export function createLoadsModule(
     loadAlertScheduler.onStageEntered,
     // Saves loads.tracking_source when a truck is assigned.
     createTrackingSourceHook(dataSource, loadRepository),
+    // LS_N_0128 — "New trip" push to the driver app once the memo is accepted.
+    createNewTripPushHook(loadRepository, deps.driverTripNotifier),
   ];
   const runStageHooks = async (load: LoadEntity, to: LoadStatus) => {
     for (const hook of stageHooks) {
@@ -181,6 +186,21 @@ export function createLoadsModule(
     deps.storageService,
     loadActivityService,
     deps.auditService,
+  );
+  // LS_N_0129 — the driver is told a rejected paper or POD must be sent again (push, else
+  // WhatsApp once messaging sets the party notifier), and a WhatsApp photo reply replaces it.
+  const photoRejectionNotifier = new PhotoRejectionNotifier(
+    loadRepository,
+    deps.driverTripNotifier,
+  );
+  loadDocumentService.setRejectionNotifier(photoRejectionNotifier.onRejected);
+  const whatsappResubmissionService = new WhatsappResubmissionService(
+    loadRepository,
+    new LoadDocumentRepository(dataSource),
+    loadDocumentService,
+    deps.storageService,
+    loadActivityService,
+    deps.onLoadEvent,
   );
 
   const loadService = new LoadService(
@@ -426,6 +446,10 @@ export function createLoadsModule(
     elrService,
     loadCancelService,
     loadDocumentService,
+    // LS_N_0129 — WhatsApp for the rejection (composition-root sets its party notifier) and the
+    // driver's photo reply (the WhatsApp router).
+    photoRejectionNotifier,
+    whatsappResubmissionService,
     protectedRouter,
     loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier, (job) =>
       loadMemoService.expireIfDue(job),

@@ -42,7 +42,8 @@ describe('LS_N_0026 vehicle in transit', () => {
     const enqueue = vi.fn();
     const notify = createLoadEventNotifier({ enqueue } as unknown as NotificationTriggers);
     await notify({ kind: 'in_transit', tenantId: 'tenant-1', loadId: 'load-1', at: departedAt });
-    expect(enqueue).toHaveBeenCalledWith('load.advance_due', 'tenant-1', { loadId: 'load-1' });
+    // LS_N_0094's advance prompt moved to Loaded.
+    expect(enqueue).not.toHaveBeenCalledWith('load.advance_due', 'tenant-1', { loadId: 'load-1' });
     expect(enqueue).toHaveBeenCalledWith('load.vehicle_in_transit', 'tenant-1', context);
   });
 

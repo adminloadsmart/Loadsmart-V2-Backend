@@ -118,7 +118,7 @@ describe('transporter import GSTIN checks', () => {
   // What the Add Transporter form makes mandatory beyond name and phone (U46).
   const formFields = {
     contacts: [{ phone: '9876500011' }],
-    truckType: { bodyType: 'open', capacityTons: 16 },
+    truckTypes: [{ bodyType: 'open', capacityTons: 16, lengthFt: '22' }],
   } as Partial<CreateTransporterInput>;
   const row = (row: number, input: CreateTransporterInput, full = true) => ({
     row,
@@ -193,14 +193,14 @@ describe('transporter import GSTIN checks', () => {
 describe('transporter bulk upload holds rows to the form (U46)', () => {
   it('lists what the form makes mandatory that a row is missing', () => {
     expect(missingFormFields({ name: 'A', phone: '9876543210' } as CreateTransporterInput)).toEqual(
-      ['Contact 1 Phone', 'Truck Body', 'Truck Capacity (T)'],
+      ['Contact 1 Phone', 'Truck 1 Body', 'Truck 1 Tonnes'],
     );
     expect(
       missingFormFields({
         name: 'A',
         phone: '9876543210',
         contacts: [{ phone: '9876500011' }],
-        truckType: { bodyType: 'open', capacityTons: 16 },
+        truckTypes: [{ bodyType: 'open', capacityTons: 16, lengthFt: '22' }],
       } as CreateTransporterInput),
     ).toEqual([]);
   });

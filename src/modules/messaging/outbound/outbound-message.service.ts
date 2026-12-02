@@ -1,3 +1,4 @@
+import type { TemplateHeaderImage } from '../providers/whatsapp-provider.interface';
 import { toIndianMsisdn } from '../../../shared/utils/phone-number';
 import { JobQueue } from '../../../jobs/queue-registry';
 import { applyChannelPolicy } from '../channel-policy';
@@ -67,6 +68,7 @@ export type OutboundContent =
       bodyParameterNames?: string[];
       quickReplyPayloads?: string[];
       headerDocument?: { link: string; filename: string };
+      headerImage?: TemplateHeaderImage;
       urlButtons?: { position: number; value: string }[];
       /** WhatsApp Flow buttons, by 1-based place in the template. */
       flowButtons?: { position: number }[];
@@ -77,6 +79,7 @@ export interface TemplateSendRequest extends OutboundLoadRef {
   templateKey: TemplateKey;
   variables: Record<string, string>;
   headerDocument?: { link: string; filename: string };
+  headerImage?: TemplateHeaderImage;
   /** Drivers only: registered on the driver app (the channel rules then keep WhatsApp off). */
   driverHasApp?: boolean;
   replyToInboundId?: string | null;
@@ -244,6 +247,7 @@ export class OutboundMessageService {
         bodyParameterNames: msg91ParameterNamesOf(request.templateKey),
         ...(quickReplyPayloads.length > 0 ? { quickReplyPayloads } : {}),
         ...(request.headerDocument ? { headerDocument: request.headerDocument } : {}),
+        ...(request.headerImage ? { headerImage: request.headerImage } : {}),
         ...(urlButtons.length > 0 ? { urlButtons } : {}),
         ...(flowButtons.length > 0 ? { flowButtons } : {}),
       },

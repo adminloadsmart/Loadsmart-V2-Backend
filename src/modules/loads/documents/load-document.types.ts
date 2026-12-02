@@ -1,3 +1,5 @@
+import type { UploadPurpose } from '../../storage/storage.constants';
+import type { LoadDocumentEntity } from './load-document.entity';
 import type { UpdateLoadData } from '../core/load.repository';
 
 /** Every document a load carries. */
@@ -22,6 +24,23 @@ export const LOAD_DOCUMENT_TYPES = [
   'claim_evidence', // Customer support's evidence on a Loadsmart claim
 ] as const;
 export type LoadDocumentType = (typeof LOAD_DOCUMENT_TYPES)[number];
+
+/** LS_N_0129 — where a document the driver sent comes from; a rejected one messages the driver
+ *  (the POD always does). */
+export const DRIVER_DOCUMENT_SOURCES: readonly LoadDocumentSource[] = ['driver_app', 'whatsapp'];
+
+/** LS_N_0129 — the upload purpose a driver's WhatsApp photo is stored under, per rejected
+ *  document type (the same purposes the app and the web use). A type not listed isn't taken on
+ *  WhatsApp. */
+export const WHATSAPP_RESUBMIT_PURPOSES: Partial<Record<LoadDocumentType, UploadPurpose>> = {
+  invoice: 'loads/invoice',
+  eway_bill: 'loads/eway-bill',
+  signed_lr: 'trips/lr',
+  loading_photo: 'loads/loading-photo',
+  weighing_slip: 'loads/weighing-slip',
+  pod_front: 'trips/pod',
+  pod_back: 'trips/pod',
+};
 
 /** How the file reached us. */
 export const LOAD_DOCUMENT_SOURCES = [
@@ -137,3 +156,33 @@ export interface LoadDocumentView {
    *  reference; the shipper's upload replaces it and takes precedence. */
   referenceOnly: boolean;
 }
+
+/** LS_N_0129 — told when a document is rejected (LoadDocumentService.review / decidePod). Never
+ *  throws. `document` is the rejected version (the POD's front for a POD rejection). */
+export type DocumentRejectionNotifier = (
+  tenantId: string,
+  document: LoadDocumentEntity,
+  reason: string,
+) => Promise<void>;
+
+/** LS_N_0129 — a photo or PDF the driver sent on WhatsApp for a rejected document. */
+export interface WhatsappResubmission {
+  tenantId: string;
+  loadId: string;
+  /** The rejected document the reply answers; null = the load's latest rejected one. */
+  documentId: string | null;
+  file: WhatsappResubmissionFile;
+}
+
+export interface WhatsappResubmissionFile {
+  bytes: Uint8Array;
+  mimeType: string;
+  fileName: string;
+}
+
+/** What happened to a WhatsApp resubmission: saved (as the rejected type's next version),
+ *  nothing rejected to replace, or a file type that document can't take. */
+export type WhatsappResubmissionResult =
+  | { status: 'saved'; docType: LoadDocumentType }
+  | { status: 'nothing_waiting' }
+  | { status: 'unsupported_file' };

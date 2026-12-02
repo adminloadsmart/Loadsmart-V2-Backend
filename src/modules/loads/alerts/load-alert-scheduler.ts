@@ -11,7 +11,8 @@ export const POD_REMINDER_JOB = 'pod-reminder';
 /**
  * Queues the no-tracking alerts as a load enters a stage (LoadStageService's onStageEntered hook,
  * and posting for own-fleet loads created at Truck assigned):
- * - Truck assigned → the shipper is asked 2 h and 1 h before pickup whether the truck reached.
+ * - Truck assigned → LS_N_0073: the shipper is asked 2 h and 1 h before the reporting time
+ *   whether the trip has started (own routes, no tracking — the resolver decides).
  * - Loaded → the same, 2 h and 1 h before the drop ETA.
  * - Reached unloading → the driver is reminded every 30 minutes to upload the E-POD.
  * Each alert checks the load again when it fires and is dropped once the stage has moved on —

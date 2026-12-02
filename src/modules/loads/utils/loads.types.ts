@@ -34,6 +34,10 @@ export type LoadPostingType = (typeof LOAD_POSTING_TYPES)[number];
  *  - `loadsmart` — Loadsmart sources, runs, invoices and pays; set when the shipper accepts
  *    Loadsmart's load memo.
  *  Null while a market load has no winner (stages 1–2 only — a DB CHECK enforces it). */
+/** Google Maps directions to a place; append the URL-encoded destination ("lat,lng" or an
+ *  address). LS_N_0128's Get directions. */
+export const GOOGLE_MAPS_DIRECTIONS_URL = 'https://www.google.com/maps/dir/?api=1&destination=';
+
 export const LOAD_ROUTES = ['loadsmart', 'own_transporter', 'indent', 'own_fleet'] as const;
 export type LoadRoute = (typeof LOAD_ROUTES)[number];
 

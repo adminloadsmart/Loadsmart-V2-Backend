@@ -132,6 +132,9 @@ class FakeStore implements LoadNoticeStore {
   async driverHasApp() {
     return this.hasApp;
   }
+  async findNewTrip() {
+    return null;
+  }
   async hasSent(loadId: string, key: TemplateKey, ref: string, since?: Date) {
     return this.sent.some(
       (row) =>
@@ -276,6 +279,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-2', postingType: 'indent', route: 'indent' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-2',
       to: 'bids_received',
@@ -287,6 +291,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-3' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-3',
       to: 'bids_received',
@@ -333,6 +338,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ route: 'loadsmart', awardedParty: 'loadsmart' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-1',
       to: 'truck_assigned',
@@ -353,6 +359,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     store.load = loadOf({ id: 'load-2' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-2',
       to: 'truck_assigned',
@@ -361,12 +368,13 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     expect(requests[1]).toMatchObject({
       templateKey: 'LS_N_0123',
       recipient: { kind: 'transporter' },
-      variables: { shipper_name: 'ABC Steels', vehicle_no: 'PB10AB1234', load_uuid: 'load-2' },
+      variables: { shipper_name: 'ABC Steels', vehicle_no: 'PB10AB1234', tracking_code: 'pending' },
     });
 
     store.load = loadOf({ id: 'load-3', postingType: 'own_fleet', route: 'own_fleet' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-3',
       to: 'truck_assigned',
@@ -383,6 +391,7 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
     store.hasApp = true;
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-1',
       to: 'loaded',
@@ -467,11 +476,12 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
       loadId: 'load-1',
       paymentId: 'p-1',
     });
+    // A screenshot proof → the _img version, with the proof as the image header.
     expect(requests[0]).toMatchObject({
-      templateKey: 'LS_N_0126',
+      templateKey: 'LS_N_0126_IMG',
       variables: { shipper_name: 'ABC Steels', amount: '20,000', utr: 'UTR9' },
-      headerDocument: { filename: 'LD-1001 payment proof.png' },
     });
+    expect(requests[0].headerImage?.link).toBeTruthy();
     await notices.notify({ kind: 'original_pod_received', tenantId: TENANT, loadId: 'load-1' });
     expect(requests[1]).toMatchObject({
       templateKey: 'LS_N_0117',
@@ -607,6 +617,7 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
     const { store, requests, notices } = setup();
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-1',
       to: 'truck_assigned',
@@ -625,6 +636,7 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
     store.load = loadOf({ id: 'load-2', route: 'loadsmart' });
     await notices.onLoadEvent({
       kind: 'stage_changed',
+      actorType: 'shipper',
       tenantId: TENANT,
       loadId: 'load-2',
       to: 'truck_assigned',

@@ -279,7 +279,15 @@ export function buildContainer(dataSource: DataSource): Container {
   });
 
   // Producers with no cross-module deps of their own.
-  const tracking = createTrackingModule(dataSource);
+  // The live ETA and position from the loadsmart-tracking service (LS_N_0025/0026/0027/0060),
+  // and the trips Tracking's bulk upload creates there.
+  const trackingClient = new HttpTrackingClient();
+  const tracking = createTrackingModule(dataSource, {
+    auditService: audit.service,
+    vahan: masters.vehicleService,
+    licences: driver.driverService,
+    trips: trackingClient,
+  });
   const payments = createPaymentsModule(dataSource);
   // Stateless Google Places proxy — no DB, no cross-module deps. Mounted in authenticatedRouters
   // below (no tenant required).
@@ -351,8 +359,6 @@ export function buildContainer(dataSource: DataSource): Container {
     triggers: notifications.triggers,
     listTyreQueue: (tenantId) => maintenance.tyreService.listQueue(tenantId),
   });
-  // The live ETA and position from the loadsmart-tracking service (LS_N_0025/0026/0027/0060).
-  const trackingClient = new HttpTrackingClient();
   // LS_N_0059/0060 — weekly idle-vehicle roll-up and the daily morning brief (digests.ts).
   const digests = createDigests({
     scheduledAlertRepository: notifications.scheduledAlertRepository,
@@ -493,6 +499,13 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0024 vehicle loaded / LS_N_0026 vehicle in transit (from tracking's geofence exit).
       // Generic in-app card for stage moves without a type of their own (spec p.30).
       'load.stage_changed': loadAlertResolvers.stageChanged,
+      'load.closed': loadAlertResolvers.loadClosed,
+      'load.upload_pod': loadAlertResolvers.uploadPod,
+      'load.upload_pod_reminder': loadAlertResolvers.uploadPod,
+      'load.upload_transporter_invoice': loadAlertResolvers.uploadTransporterInvoice,
+      'load.upload_transporter_invoice_reminder': loadAlertResolvers.uploadTransporterInvoice,
+      'load.record_payment': loadAlertResolvers.recordPayment,
+      'load.record_payment_reminder': loadAlertResolvers.recordPayment,
       // LS_N_0068 — the shipper accepted Loadsmart's bid; truck, driver and memo follow.
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
       // LS_N_0066 — a market-fleet or indent load was posted.
@@ -503,6 +516,8 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.memo_timed_out': loadAlertResolvers.memoTimedOut,
       'load.indent_rejected': loadAlertResolvers.indentRejected,
       'load.indent_accepted': loadAlertResolvers.indentAccepted,
+      'load.truck_assigned': loadAlertResolvers.truckAssigned,
+      'load.trip_started': loadAlertResolvers.tripStarted,
       'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
@@ -610,6 +625,8 @@ export function buildContainer(dataSource: DataSource): Container {
     // Posted loads go to transporters as WhatsApp offers (modules/messaging/integration).
     loadDispatchNotifier: messaging.dispatchNotifier,
   });
+  // LS_N_0128 — "New trip" on WhatsApp to a driver not on the app, as a load enters Truck assigned.
+  loads.stageHooks.push(loadNotices.onStageEntered);
 
   // A driver logging into the app moves their SIM/FASTag loads to driver_app, so the tracking
   // service starts taking the phone's points for them.
@@ -658,12 +675,15 @@ export function buildContainer(dataSource: DataSource): Container {
     partnerBoard: loadsmart.sourcingService,
     memos: loads.loadMemoService,
     shipperBids: loads.loadBidService,
+    driverDocuments: loads.whatsappResubmissionService,
   });
   loads.loadMemoService.setPartyNotifier(loadNotices.notify);
   // BID-T9 Remind (POST /loads/:loadId/details-reminder).
   loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);
   loads.loadPaymentService.setPartyNotifier(loadNotices.notify);
   loads.loadBidService.setPartyNotifier(loadNotices.notify);
+  // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
+  loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
     .schedule()
     .catch((error) => console.error('Failed to register the WhatsApp follow-up schedule', error));

@@ -22,7 +22,7 @@ import {
 } from '../../../shared/constants/roles';
 import { toInternationalIndianNumber } from '../../../shared/utils/phone-number';
 import { NotificationTemplates, NotificationTypeDefinition } from './notification-catalog.types';
-import { LoadPersonRef, NextPlannedTrip } from '../notifications.interface';
+import { NextPlannedTrip } from '../notifications.interface';
 import {
   ASSIGNMENT_BLOCK_ALERT_WINDOW_MS,
   CLAIM_REMINDER_DAYS_BEFORE,
@@ -33,6 +33,7 @@ import {
   VehicleHaltStep,
   FRONTEND_PATHS,
   NO_TRIP_POSITION_LOCATION,
+  ADVANCE_REMINDER_AFTER_MS,
   STAGE_CHANGED_CARD_LABELS,
 } from '../notifications.constants';
 import type { HaltExpectedGeofenceType } from '../../geofences/utils/geofence.types';
@@ -327,14 +328,14 @@ function accessChangeSentences({
   return sentences.join(' ');
 }
 
-/** Master record types with a pending → approve flow (LS_N_0009/0010). Transporters have none. */
-export type MasterKind = 'vehicle' | 'driver' | 'loading_point' | 'product' | 'customer';
+/** Master record types with a pending → approve flow (LS_N_0009/0010). Transporters and
+ *  products have none (products' was removed 28 Nov). */
+export type MasterKind = 'vehicle' | 'driver' | 'loading_point' | 'customer';
 
 export const MASTER_KIND_LABELS: Record<MasterKind, string> = {
   vehicle: 'Vehicle',
   driver: 'Driver',
   loading_point: 'Loading point',
-  product: 'Product',
   customer: 'Customer',
 };
 
@@ -344,13 +345,12 @@ const MASTER_RECORD_PATHS: Record<MasterKind, string> = {
   vehicle: '/masters/vehicles',
   driver: '/masters/drivers',
   loading_point: '/masters/loading-points',
-  product: '/masters/products',
   customer: '/customers',
 };
 const APPROVALS_PATH = '/settings/approvals';
 
 /** Who can approve a kind — mirrors the route gates on approve/reject: masters.approve for the
- *  four masters, customers.approve for customers. */
+ *  three masters, customers.approve for customers. */
 export function masterApprovers(kind: MasterKind): { permission: string } {
   return { permission: kind === 'customer' ? CUSTOMERS_APPROVE : MASTERS_APPROVE };
 }
@@ -477,6 +477,24 @@ export interface MemoTimedOutContext extends LoadSummary {
   memoId: string;
 }
 
+/** LS_N_0072 — the trip started for the loading point. */
+export interface TripStartedContext extends LoadSummary {
+  /** When it started (ISO) — the stage move's time. */
+  startedAt: string;
+  // Filled in by the resolver:
+  loadingPoint?: string | null;
+  createdBy?: string | null;
+}
+
+/** LS_N_0071 — the shipper accepted the load memo: the truck is assigned. */
+export interface TruckAssignedContext extends LoadSummary {
+  memoId: string;
+  // Filled in by the resolver:
+  driverName?: string | null;
+  driverPhone?: string | null;
+  createdBy?: string | null;
+}
+
 /** LS_N_0104 — the contracted transporter rejected the indent; IND-01 — it accepted (truck number
  *  in). */
 export interface IndentTransporterContext extends LoadSummary {
@@ -503,6 +521,38 @@ export interface StageChangedContext extends LoadSummary {
   changedAt: string;
 }
 
+/** LS_N_0086 — the truck reached the unloading point; the shipper uploads the POD. */
+export interface UploadPodContext extends LoadSummary {
+  /** When the truck reached the unloading point (ISO). */
+  arrivedAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0096 — the load is delivered; the shipper uploads the transporter's invoice. */
+export interface UploadInvoiceContext extends LoadSummary {
+  /** When the load reached Delivered (ISO). */
+  deliveredAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0097 — the transporter's invoice is uploaded; the shipper records the payment to it. */
+export interface RecordPaymentContext extends LoadSummary {
+  /** When the invoice was uploaded (ISO). */
+  invoiceAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0098 — the load reached Closed: everything is settled. */
+export interface LoadClosedContext extends LoadSummary {
+  /** When the load closed (ISO). */
+  closedAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
 /** Loadsmart answered the shipper's question on a charge — the charge is back for a decision. */
 export interface ChargeQueryAnsweredContext extends LoadSummary {
   chargeId: string;
@@ -522,22 +572,13 @@ export interface LoadsmartBidAcceptedContext extends LoadSummary {
   acceptedAt: string;
 }
 
+/** LS_N_0077 — the load moved to Loaded (papers in, or approved by Tracking). */
 export interface VehicleLoadedContext extends LoadSummary {
-  /** When loading was confirmed (ISO). */
+  /** When the load moved to Loaded (ISO). */
   loadedAt: string;
-  /** The driver (driver app) or staff user who confirmed it. */
-  confirmedBy: LoadPersonRef;
-  /** The placeholder expiry LoadService computes (generated + 2 h) — no real validity yet (ISO). */
-  ewayBillExpiresAt?: string | null;
   // Filled in by the resolver:
-  origin?: string | null;
-  confirmedByName?: string | null;
-  cargoTonnes?: string | null;
-  documentCount?: number;
-  elrNumber?: string | null;
-  /** The E-LR file is on the load (its number is optional). */
-  hasLorryReceipt?: boolean;
-  ewayBillNumber?: string | null;
+  loadingPoint?: string | null;
+  createdBy?: string | null;
 }
 
 /** LS_N_0021 — queued by the trip-timing sweep (trip-timing.ts) for one step of the ladder. */
@@ -558,11 +599,16 @@ export interface VehicleNotReportedContext extends LoadSummary {
   distanceAwayKm?: number | null;
 }
 
-/** LS_N_0022 — from the manual "At plant" step or tracking's geofence entry. */
+/** LS_N_0075 (own routes) / LS_N_0022 (Loadsmart loads, until LS_N_0074) — from the manual
+ *  "Reached" step or tracking's geofence arrival (10 minutes inside). */
 export interface VehicleReachedPickupContext extends LoadSummary {
   /** When the vehicle reached the loading point (ISO). */
   arrivedAt: string;
   // Filled in by the resolver:
+  /** Own transporter, indent or own fleet — LS_N_0075's copy. */
+  ownRoute?: boolean;
+  loadingPoint?: string | null;
+  createdBy?: string | null;
   origin?: string | null;
   reportingAt?: string | null;
   freeTimeEndsAt?: string | null;
@@ -923,6 +969,9 @@ export interface LoadArrivalReminderContext extends LoadSummary {
   leadMinutes: number;
   /** The pickup time or drop ETA the reminder counts down to (ISO). */
   dueAt: string;
+  // Filled in by the pickup resolver (LS_N_0073):
+  driverPhone?: string | null;
+  createdBy?: string | null;
 }
 
 /** Loadsmart's invoice falling due — the shipper's finance team is reminded before the date. */
@@ -934,7 +983,9 @@ export interface InvoiceDueContext extends LoadSummary {
   dueDate: string;
 }
 
+/** LS_N_0094 — the load reached Loaded; the advance to the transporter is to be recorded. */
 export interface AdvanceDueContext extends LoadSummary {
+  createdBy?: string | null;
   advancePercentage?: string | null;
   /** "₹41,797"; null when the load has no agreed freight yet. */
   amount?: string | null;
@@ -1122,6 +1173,56 @@ function podExceptionSentenceOf(context: PodUploadedContext): string {
  *  fullName is optional (saved in the onboarding user-details step), hence the fallback. */
 function firstNameOf(fullName: string | null): string {
   return fullName?.trim().split(/\s+/)[0] || 'there';
+}
+
+function buildUploadPodContent(context: UploadPodContext) {
+  const loadRef = context.loadCode ?? 'this load';
+  return {
+    title: `Upload the POD for ${loadRef}`,
+    body: 'Front and back. Add a remark, even if nothing is noted.',
+    highlights: [loadRef],
+    metadata: {
+      ...loadMetadataOf(context),
+      arrived_at: context.arrivedAt,
+      cta_label: 'Upload POD',
+      cta_action: 'upload_pod',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+}
+
+function buildUploadInvoiceContent(context: UploadInvoiceContext) {
+  const loadRef = context.loadCode ?? 'this load';
+  const transporter = context.transporterName ?? 'the transporter';
+  return {
+    title: `Upload ${transporter}'s invoice`,
+    body: `Add the invoice they sent for ${loadRef} to move to payment.`,
+    highlights: [transporter],
+    metadata: {
+      ...loadMetadataOf(context),
+      delivered_at: context.deliveredAt,
+      cta_label: 'Upload invoice',
+      cta_action: 'upload_transporter_invoice',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+}
+
+function buildRecordPaymentContent(context: RecordPaymentContext) {
+  const loadRef = context.loadCode ?? 'this load';
+  const transporter = context.transporterName ?? 'the transporter';
+  return {
+    title: `Record payment to ${transporter}`,
+    body: `Add the amount and the UTR, payment advice or screenshot to close ${loadRef}.`,
+    highlights: [transporter],
+    metadata: {
+      ...loadMetadataOf(context),
+      invoice_at: context.invoiceAt,
+      cta_label: 'Record payment',
+      cta_action: 'record_payment',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
 }
 
 export const NOTIFICATION_CATALOG = {
@@ -1445,14 +1546,13 @@ export const NOTIFICATION_CATALOG = {
   },
 
   // LS_N_0009 — fired (via master-approvals.ts) when a non-admin creates a vehicle, driver,
-  // loading point, product or customer, which then waits as 'pending'. To everyone who can
+  // loading point or customer, which then waits as 'pending'. To everyone who can
   // approve that kind (not the creator), in-app + push. Each approver gets at most 3 individual
   // ones per hour; beyond that they get one 'organization.master_approvals_waiting' summary.
   'organization.master_approval_requested': {
     label: 'Master addition needs approval',
     category: 'approvals',
-    description:
-      'A new vehicle, driver, loading point, product or customer is waiting for approval.',
+    description: 'A new vehicle, driver, loading point or customer is waiting for approval.',
     recipientRoles: [],
     recipientPermission: (context: MasterApprovalRequestedContext) => masterApprovers(context.kind),
     excludeUserId: (context: MasterApprovalRequestedContext) => context.createdByUserId,
@@ -1516,7 +1616,7 @@ export const NOTIFICATION_CATALOG = {
   'organization.master_approved': {
     label: 'Master approved',
     category: 'approvals',
-    description: 'A vehicle, driver, loading point, product or customer you added was approved.',
+    description: 'A vehicle, driver, loading point or customer you added was approved.',
     recipientRoles: [],
     recipientUserId: (context: MasterApprovedContext) => context.createdByUserId,
     channels: [],
@@ -1551,8 +1651,7 @@ export const NOTIFICATION_CATALOG = {
   'organization.master_rejected': {
     label: 'Master rejected',
     category: 'approvals',
-    description:
-      'A vehicle, driver, loading point, product or customer you added was not approved.',
+    description: 'A vehicle, driver, loading point or customer you added was not approved.',
     recipientRoles: [],
     recipientUserId: (context: MasterRejectedContext) => context.createdByUserId,
     channels: ['push'],
@@ -2398,6 +2497,69 @@ export const NOTIFICATION_CATALOG = {
       },
     }),
   },
+  // LS_N_0072 — the trip started for the loading point (driver's Start tap, 3 km moved, or marked
+  // by Loadsmart; not when the shipper marked it — load-alerts.ts). All routes. In app to the
+  // account and the poster, once per trip. It replaces the generic "On the way to loading" stage
+  // card. The spec's "ETA {{eta}}" is left out: tracking's ETA is to the drop, not the loading
+  // point (user, 2 Dec).
+  'load.trip_started': {
+    label: 'Truck started for loading',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The truck started for the loading point.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: TripStartedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: TripStartedContext) => context.loadId,
+    buildContent: (context: TripStartedContext) => {
+      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'The truck';
+      return {
+        title: 'Truck on the way to loading',
+        body: `${vehicleLabel} has started for ${context.loadingPoint ?? 'the loading point'}.`,
+        highlights: [vehicleLabel],
+        metadata: {
+          ...loadMetadataOf(context),
+          started_at: context.startedAt,
+          cta_label: 'Track truck',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0071 — the shipper accepted the load memo (Loadsmart, own transporter and indent loads):
+  // in app to the account and the poster. Once per accepted memo. Track truck opens the load's
+  // live map. The spec's email (accepted memo PDF attached) is skipped for now — no MSG91 email
+  // template yet (user, 2 Dec).
+  'load.truck_assigned': {
+    label: 'Truck assigned',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The load memo was accepted and the truck is assigned.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: TruckAssignedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: TruckAssignedContext) => context.memoId,
+    buildContent: (context: TruckAssignedContext) => {
+      const vehicleNo = context.vehicleNo ?? '-';
+      return {
+        title: `Truck assigned: ${vehicleNo}`,
+        body: `Driver ${context.driverName ?? '-'}, ${context.driverPhone ?? '-'}. See where the truck is now.`,
+        highlights: [vehicleNo],
+        metadata: {
+          ...loadMetadataOf(context),
+          memo_id: context.memoId,
+          driver_name: context.driverName ?? '',
+          driver_phone: context.driverPhone ?? '',
+          cta_label: 'Track truck',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
   // MEMO-01 Not available — the shipper is told the truck is no longer free and can pick another.
   'load.memo_truck_unavailable': {
     label: 'Truck no longer available',
@@ -2481,6 +2643,134 @@ export const NOTIFICATION_CATALOG = {
       };
     },
   },
+  // LS_N_0086 — the truck reached the unloading point (own transporter, indent and own fleet,
+  // stage 8): the shipper uploads the POD — front and back photos, a required remark ("no
+  // remarks" allowed) and an issue type if any. In app only, to the account and the poster; on
+  // arrival, then the reminder below after 6 hours if there is still no POD. Sits beside LS_N_0031
+  // (the "reached" update). The transporter is told by LS_N_0124 (WhatsApp, messaging module).
+  'load.upload_pod': {
+    label: 'Upload the POD',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'The truck reached the unloading point; upload the POD.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadPodContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadPodContext) => context.loadId,
+    buildContent: buildUploadPodContent,
+  },
+  // LS_N_0086 reminder — 6 hours after arrival; dropped once a POD is in.
+  'load.upload_pod_reminder': {
+    label: 'Upload the POD (reminder)',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Reminder: the truck is at the unloading point and no POD is in.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadPodContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadPodContext) => `${context.loadId}-reminder`,
+    buildContent: buildUploadPodContent,
+  },
+  // LS_N_0096 — the load is Delivered without issues (own transporter and indent, stage 9): the
+  // shipper uploads the transporter's invoice, which moves the load to Invoice generated and
+  // triggers LS_N_0097. In app only, to the account and the poster; once, then the reminder below
+  // after 3 days. (The spec also waits for the original POD on own-transporter loads; the app has
+  // no way to record that there yet, so it fires on Delivered.)
+  'load.upload_transporter_invoice': {
+    label: "Upload the transporter's invoice",
+    category: 'money',
+    intent: 'action',
+    description: "The load is delivered; upload the transporter's invoice to move to payment.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadInvoiceContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadInvoiceContext) => context.loadId,
+    buildContent: buildUploadInvoiceContent,
+  },
+  // LS_N_0096 reminder — 3 days after delivery; dropped once the invoice is uploaded.
+  'load.upload_transporter_invoice_reminder': {
+    label: "Upload the transporter's invoice (reminder)",
+    category: 'money',
+    intent: 'action',
+    description: "Reminder: the transporter's invoice is still not uploaded.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: UploadInvoiceContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: UploadInvoiceContext) => `${context.loadId}-reminder`,
+    buildContent: buildUploadInvoiceContent,
+  },
+  // LS_N_0097 — the transporter's invoice was uploaded (own transporter and indent loads, stage
+  // 11): the shipper records the payment — amount and UTR, advice or screenshot. In app only, to
+  // the account and the poster; once, then the reminder below after 3 days. Replaces the generic
+  // "Invoice generated" card on these routes (load-alerts.ts notifier).
+  'load.record_payment': {
+    label: 'Record the payment',
+    category: 'money',
+    intent: 'action',
+    description: "The transporter's invoice is uploaded; record the payment to close the load.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: RecordPaymentContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: RecordPaymentContext) => context.loadId,
+    buildContent: buildRecordPaymentContent,
+  },
+  // LS_N_0097 reminder — 3 days after the invoice upload; dropped once the payment is recorded.
+  'load.record_payment_reminder': {
+    label: 'Record the payment (reminder)',
+    category: 'money',
+    intent: 'action',
+    description: "Reminder: the transporter's invoice is still waiting for its payment.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: RecordPaymentContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: RecordPaymentContext) => `${context.loadId}-reminder`,
+    buildContent: buildRecordPaymentContent,
+  },
+  // LS_N_0098 — the load is Closed (both sides settled on a Loadsmart load; payment recorded on
+  // own routes). In app only, once per load, to the account and the poster. Download files
+  // fetches the memo, papers, POD and invoice. No WhatsApp / SMS / email template exists.
+  'load.closed': {
+    label: 'Load closed',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The load is closed: everything is settled and the files can be downloaded.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadClosedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: LoadClosedContext) => context.loadId,
+    buildContent: (context: LoadClosedContext) => {
+      const loadRef = context.loadCode ?? 'Your load';
+      return {
+        title: `Load closed: ${loadRef}`,
+        body: 'Everything is settled. Download the memo, papers and invoice any time.',
+        highlights: [loadRef],
+        metadata: {
+          ...loadMetadataOf(context),
+          closed_at: context.closedAt,
+          cta_label: 'Download files',
+          cta_action: 'download_files',
+          cta_path: `/loads/${context.loadId}`,
+          // One zip of every current file on the load, whatever its type or format (memo, papers,
+          // POD, invoices, photos, proofs) — the shipper "Download all" endpoint.
+          download_path: `/v1/loads/loads/${context.loadId}/documents-bundle/zip`,
+        },
+      };
+    },
+  },
   // LS_N_0068 — accepting Loadsmart's bid is not the confirmation; the load memo is.
   'load.loadsmart_bid_accepted': {
     label: "Loadsmart's bid accepted",
@@ -2537,90 +2827,69 @@ export const NOTIFICATION_CATALOG = {
       };
     },
   },
+  // LS_N_0077 "Truck loaded" — the load moved to Loaded on any route: own routes once the LR,
+  // e-way bill and goods invoice are in; a Loadsmart load once Tracking approves the papers (or
+  // the shipper releases the truck). In app to the account and the poster, once. View papers
+  // opens the load's papers.
   'load.vehicle_loaded': {
-    label: 'Vehicle loaded',
+    label: 'Truck loaded',
     category: 'trip_execution',
     intent: 'update',
-    description: 'Loading is confirmed and the loading documents are uploaded.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
+    description: 'The truck is loaded and the loading papers are in.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleLoadedContext) => context.createdBy ?? null,
     channels: [],
     defaultChannels: [],
     severity: 'p3_info',
     dedupeKey: (context: VehicleLoadedContext) => context.loadId,
     buildContent: (context: VehicleLoadedContext) => {
-      const vehicleNo = context.vehicleNo ?? 'The vehicle';
-      const quantity = context.cargoTonnes ? ` ${Number(context.cargoTonnes)} t` : '';
-      const documents = context.documentCount
-        ? ` and uploaded ${context.documentCount} documents`
-        : '';
-      // Only the papers actually on the load: "Lorry receipt LR-1 is generated and e-way bill
-      // EWB-9 is valid until 16 Oct, 16:30."
-      const papers = [
-        context.elrNumber
-          ? `lorry receipt ${context.elrNumber} is generated`
-          : context.hasLorryReceipt
-            ? 'the lorry receipt is uploaded'
-            : null,
-        context.ewayBillNumber
-          ? `e-way bill ${context.ewayBillNumber} ${
-              context.ewayBillExpiresAt
-                ? `is valid until ${formatIndiaDateTime(context.ewayBillExpiresAt)}`
-                : 'is uploaded'
-            }`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(' and ');
-      const papersSentence = papers ? ` ${papers.charAt(0).toUpperCase()}${papers.slice(1)}.` : '';
+      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'The truck';
+      const loadingPoint = context.loadingPoint ?? 'the loading point';
       return {
-        title: `${vehicleNo} loaded at ${context.origin ?? 'the loading point'}`,
-        body: `${context.confirmedByName ?? 'The driver'} confirmed${quantity} loaded at ${formatIndiaTime(context.loadedAt)}${documents}.${papersSentence}`,
-        highlights: [vehicleNo],
+        title: 'Truck loaded',
+        body: `${vehicleLabel} is loaded at ${loadingPoint}. Papers are in.`,
+        highlights: [vehicleLabel],
         metadata: {
           ...loadMetadataOf(context),
-          origin: context.origin ?? '',
-          driver_name: context.confirmedByName ?? '',
-          quantity: context.cargoTonnes ?? '',
-          uom: 't',
+          loading_point: context.loadingPoint ?? '',
           loaded_at: context.loadedAt,
-          doc_count: String(context.documentCount ?? 0),
-          lr_no: context.elrNumber ?? '',
-          eway_bill_number: context.ewayBillNumber ?? '',
-          eway_bill_expires_at: context.ewayBillExpiresAt ?? '',
-          cta_label: 'View lorry receipt',
+          cta_label: 'View papers',
           cta_path: `/loads/${context.loadId}`,
         },
       };
     },
   },
 
-  // 2 h and 1 h before pickup with no tracking — queued when a truck is assigned (load-alerts.ts
-  // resolver drops it once the truck is marked at the loading point). Asks the shipper whether the
-  // truck has started and reached, and to mark it reached.
+  // LS_N_0073 "Has the truck started?" — queued when a truck is assigned, for 2 h and 1 h before
+  // the reporting time. Own transporter, indent and own-fleet loads with no tracking on the truck;
+  // the resolver drops it once the trip is started (Mark started, source shipper), when the
+  // truck is tracked, and on Loadsmart loads (there the alert is Tracking's). In app only.
   'load.pickup_reminder': {
-    label: 'Pickup reminder',
+    label: 'Has the truck started?',
     category: 'trip_execution',
-    intent: 'update',
-    description: 'Truck not yet marked at the loading point 2 hours and 1 hour before pickup.',
-    recipientRoles: [DISPATCH_ROLE, DOCUMENTS_OPS_ROLE],
-    channels: [...ALL_CHANNELS],
-    defaultChannels: ['push'],
+    intent: 'action',
+    description:
+      "Trip not started 2 hours and 1 hour before the reporting time, on a truck we can't track.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadArrivalReminderContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
     severity: 'p2_action',
     dedupeKey: (context: LoadArrivalReminderContext) =>
       `${context.loadId}-${context.leadMinutes}-${context.dueAt}`,
     buildContent: (context: LoadArrivalReminderContext) => {
-      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'The truck';
-      const hours = context.leadMinutes >= 120 ? '2 hours' : '1 hour';
+      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'the truck';
       return {
-        title: `Pickup in ${hours}: has ${vehicleLabel} reached?`,
-        body: `Load ${context.loadCode} is due for loading at ${formatIndiaTime(context.dueAt)}. Call the driver, then mark the truck started or reached the loading point.`,
+        title: `Has ${vehicleLabel} started?`,
+        body: `We can't track this truck. It reports at ${formatIndiaTime(context.dueAt)}.`,
         highlights: [vehicleLabel],
         metadata: {
           ...loadMetadataOf(context),
           due_at: context.dueAt,
-          cta_label: 'Mark reached',
+          driver_phone: context.driverPhone ?? '',
+          cta_label: 'Mark started',
           cta_path: `/loads/${context.loadId}`,
+          secondary_cta_label: context.driverPhone ? 'Call driver' : '',
         },
       };
     },
@@ -2768,24 +3037,38 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // LS_N_0022 — the vehicle reached the loading point: fired by the manual "Reached loading" step
-  // (LoadService.updateStatus) or tracking's `trip.arrived_at_pickup` geofence entry (which also
-  // moves the load to "Reached loading point"), whichever comes first — once per trip. Early/late is against
-  // the reporting time (see DEFAULT_REPORTING_TIME_IST); free time is the company's loading free
-  // hours from arrival (auth.organizations, 4 h by default). In-app + push, P3, to trip.track
-  // holders.
+  // LS_N_0075 "Truck reached loading point" (own transporter, indent, own fleet) — the manual
+  // "Reached" step or tracking's geofence arrival (10 minutes inside), whichever comes first; once
+  // per trip. In app to the account and the poster; Upload papers opens the load, where the LR,
+  // e-way bill and goods invoice go. A Loadsmart load keeps the older LS_N_0022 copy (early/late
+  // against the reporting time, free loading time) until LS_N_0074 is built (user, 2 Dec).
   'load.vehicle_reached_pickup': {
-    label: 'Vehicle reached loading point',
+    label: 'Truck reached loading point',
     category: 'trip_execution',
     intent: 'update',
-    description: 'The vehicle has arrived at the loading point.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
-    channels: ['push'],
-    defaultChannels: ['push'],
+    description: 'The truck has reached the loading point.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleReachedPickupContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
     severity: 'p3_info',
     dedupeKey: (context: VehicleReachedPickupContext) => context.loadId,
     buildContent: (context: VehicleReachedPickupContext) => {
+      if (context.ownRoute) {
+        const loadingPoint = context.loadingPoint ?? 'the loading point';
+        return {
+          title: `Truck reached ${loadingPoint}`,
+          body: 'Load it, then upload the LR, e-way bill and goods invoice.',
+          highlights: [loadingPoint],
+          metadata: {
+            ...loadMetadataOf(context),
+            loading_point: context.loadingPoint ?? '',
+            arrived_at: context.arrivedAt,
+            cta_label: 'Upload papers',
+            cta_path: `/loads/${context.loadId}`,
+          },
+        };
+      }
       const vehicleNo = context.vehicleNo ?? 'The vehicle';
       let earlyLate = '';
       if (context.reportingAt) {
@@ -3920,52 +4203,38 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // Transporter advance due — fired when a market/indent load goes in transit (loading
-  // confirmed, which is when an advance can first be recorded) and no advance is paid yet.
-  // In-app + push to payments.manage holders, P2.
+  // LS_N_0094 "Record the advance" — the load reached Loaded on an own transporter or indent load
+  // (the resolver drops own fleet, Loadsmart loads, no advance share, or an advance already
+  // recorded). In app to the account and the poster, P2; one reminder the next day if nothing is
+  // recorded. Record advance opens the load (amount, UTR, proof); recording it sends the
+  // transporter LS_N_0126. It replaces the older LS_N_0042 alert (user, 2 Dec).
   'load.advance_due': {
-    label: 'Advance payment due',
+    label: 'Record the advance',
     category: 'money',
     intent: 'action',
-    description: "A transporter's advance can be released for a load in transit.",
+    description: 'Record the advance you paid the transporter once the truck is loaded.',
     ctaStyle: 'primary',
-    // LS_N_0042: payments approvers plus org admin, P1 (the truck is held), In app/Push/Email/SMS,
-    // reminder at 4 hours while still unpaid (the resolver drops it once the advance is paid).
-    recipientRoles: [ORG_ADMIN_ROLE],
-    recipientPermission: () => ({ permission: PAYMENTS_MANAGE }),
-    channels: ['push', 'email', 'sms'],
-    defaultChannels: ['push'],
-    severity: 'p1_critical',
-    reminderAfterMs: 4 * 60 * 60 * 1000,
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: AdvanceDueContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    reminderAfterMs: ADVANCE_REMINDER_AFTER_MS,
     dedupeKey: (context: AdvanceDueContext) => context.loadId,
     buildContent: (context: AdvanceDueContext) => {
-      const amountLabel = context.amount ?? 'The';
-      const advanceShareLabel = context.advancePercentage
-        ? `${Number(context.advancePercentage)}%`
-        : 'the';
-      const payeeAccountLabel = [
-        context.bankName,
-        context.accountLast4 ? `••${context.accountLast4}` : null,
-      ]
-        .filter(Boolean)
-        .join(' ');
+      const transporter = context.transporterName ?? 'the transporter';
+      const loadRef = context.loadCode ?? 'this load';
       return {
-        title: `Advance of ${amountLabel} requested on ${context.loadCode}`,
-        body: `${context.transporterName ?? 'The transporter'} is due ${advanceShareLabel} advance${
-          context.route ? ` on ${context.route}` : ''
-        }${context.vehicleNo ? ` (${context.vehicleNo})` : ''}. Loading is confirmed.${
-          payeeAccountLabel ? ` Pay to ${payeeAccountLabel}.` : ''
-        }`,
-        highlights: [context.amount, context.vehicleNo].filter((highlight): highlight is string =>
-          Boolean(highlight),
-        ),
+        title: `Record the advance to ${transporter}`,
+        body: `Once you've paid, add the amount and UTR for ${loadRef}.`,
+        highlights: [loadRef],
         metadata: {
           ...loadMetadataOf(context),
           advance_percentage: context.advancePercentage ?? '',
           advance_amount: context.amount ?? '',
           bank_name: context.bankName ?? '',
           bank_account_last4: context.accountLast4 ?? '',
-          cta_label: 'Approve advance',
+          cta_label: 'Record advance',
           cta_path: `/loads/${context.loadId}`,
         },
       };

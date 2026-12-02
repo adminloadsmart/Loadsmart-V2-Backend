@@ -61,6 +61,7 @@ export const AUDIT_ACTIONS = [
   'DRIVER_LINK_DECLINED',
   'DRIVER_ACCOUNT_DELETED',
   'DRIVER_BULK_IMPORTED',
+  'TRACKING_TRIPS_BULK_IMPORTED',
   'LOADING_POINT_APPROVED',
   'LOADING_POINT_REJECTED',
   'LOADING_POINT_BULK_IMPORTED',
@@ -248,5 +249,6 @@ export const AUDIT_RESOURCE_TYPES = [
   'gst_verification',
   'transporter_contract',
   'geofence',
+  'tracking_trip',
 ] as const;
 export type AuditResourceType = (typeof AUDIT_RESOURCE_TYPES)[number];

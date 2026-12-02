@@ -172,7 +172,7 @@ describe('contract delete while a load is running', () => {
 });
 
 describe('product make inactive while a load is running', () => {
-  const product = { id: 'p-1', status: 'active', approvalStatus: 'approved' };
+  const product = { id: 'p-1', status: 'active' };
   function productService(activeLoads: unknown[]) {
     const update = vi.fn().mockResolvedValue({ ...product, status: 'inactive' });
     const svc = new ProductService(

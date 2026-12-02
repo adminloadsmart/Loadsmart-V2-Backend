@@ -25,7 +25,6 @@ import {
   OWN_FLEET_OWNERSHIP_TYPES,
 } from '../maintenance/maintenance.types';
 import { LoadingPointEntity } from '../masters/loading-point/entities/loading-point.entity';
-import { ProductEntity } from '../masters/product/entities/product.entity';
 import { VehicleDocumentEntity } from '../masters/vehicle/entities/vehicle-document.entity';
 import { VehicleVerificationSnapshotEntity } from '../masters/vehicle/entities/vehicle-verification-snapshot.entity';
 import { VehicleEntity } from '../masters/vehicle/entities/vehicle.entity';
@@ -86,7 +85,6 @@ export class ScheduledAlertRepository {
   private readonly notifications: Repository<NotificationEntity>;
   private readonly driverRelations: Repository<DriverTenantRelationEntity>;
   private readonly loadingPoints: Repository<LoadingPointEntity>;
-  private readonly products: Repository<ProductEntity>;
   private readonly customers: Repository<CustomerEntity>;
 
   constructor(dataSource: DataSource) {
@@ -103,7 +101,6 @@ export class ScheduledAlertRepository {
     this.notifications = dataSource.getRepository(NotificationEntity);
     this.driverRelations = dataSource.getRepository(DriverTenantRelationEntity);
     this.loadingPoints = dataSource.getRepository(LoadingPointEntity);
-    this.products = dataSource.getRepository(ProductEntity);
     this.customers = dataSource.getRepository(CustomerEntity);
   }
 
@@ -188,8 +185,8 @@ export class ScheduledAlertRepository {
   }
 
   /** Records still pending approval of one master kind, matching each service's own "pending"
-   *  (products use approval_status; drivers their organisation relation awaiting staff review,
-   *  as driver-tenant-relation.repository.ts's pending list does). */
+   *  (drivers use their organisation relation awaiting staff review, as
+   *  driver-tenant-relation.repository.ts's pending list does). */
   countPendingMasters(tenantId: string, kind: MasterKind): Promise<number> {
     switch (kind) {
       case 'vehicle':
@@ -201,10 +198,6 @@ export class ScheduledAlertRepository {
       case 'loading_point':
         return this.loadingPoints.count({
           where: { tenantId, status: 'pending', deletedAt: IsNull() },
-        });
-      case 'product':
-        return this.products.count({
-          where: { tenantId, approvalStatus: 'pending_approval', deletedAt: IsNull() },
         });
       case 'customer':
         return this.customers.count({

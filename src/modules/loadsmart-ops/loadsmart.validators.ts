@@ -174,7 +174,20 @@ export const loadsmartValidators = {
       .object({
         partnerId: uuid,
         rate: z.number().positive().optional(),
-        vehicleNumber: z.string().trim().min(4).max(20).optional(),
+        // Spaces and hyphens dropped, upper-cased; only letters and digits, 4–20 long. Whether it is
+        // a real truck is VAHAN's call (savePartnerBid refuses one VAHAN fails) — no plate pattern
+        // here, so BH-series, temporary and older numbers VAHAN knows are never refused by us.
+        vehicleNumber: z
+          .string()
+          .transform((value) => value.replace(/[\s-]+/g, '').toUpperCase())
+          .pipe(
+            z
+              .string()
+              .min(4, 'Enter a valid truck number, e.g. MH12AB1234')
+              .max(20, 'Enter a valid truck number, e.g. MH12AB1234')
+              .regex(/^[A-Z0-9]+$/, 'A truck number has only letters and digits'),
+          )
+          .optional(),
         // "Record a broker response": what they said, how it came in, a note.
         response: z.enum(BROKER_RESPONSES).optional(),
         channel: z.enum(BROKER_RESPONSE_CHANNELS).optional(),
@@ -185,6 +198,8 @@ export const loadsmartValidators = {
         message: 'A bid needs a rate',
         path: ['rate'],
       }),
+    // A bid's truck number is required — checked in recordPartnerBid, so the error reads like the
+    // other truck refusals (its own message and details) rather than a generic "Validation failed".
   }),
   // --- Placement board ---
   placementBoard: z.object({

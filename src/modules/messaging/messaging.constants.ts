@@ -137,7 +137,42 @@ export const VALUE_ASKED_BY_TEMPLATE = {
   LS_N_0107: 'dispatch',
   LS_N_0121: 'dispatch',
   BID_T9: 'dispatch',
+  // The driver's photo (or PDF) reply to "Photo not accepted" is the rejected document's next
+  // version (a slip: any attachment).
+  LS_N_0129: 'slip',
 } as const;
+
+/** LS_N_0129 — a driver's photo reply isn't matched to loads in these stages (nothing can be
+ *  asked for again any more). */
+export const DRIVER_PHOTO_CLOSED_STATUSES = [
+  'created',
+  'bids_received',
+  'closed',
+  'cancelled',
+] as const;
+
+/** LS_N_0129 — the file name a driver's WhatsApp photo is stored under when it came without one. */
+export const DRIVER_PHOTO_FALLBACK_NAME = 'whatsapp-photo';
+
+/** LS_N_0126 — a payment proof stored as a PDF goes as the _pdf version (else _img). */
+export const PDF_FILE_PATTERN = /\.pdf$/i;
+
+/** LS_N_0129 — not in the template: which rejected document the message asked for, so a reply to
+ *  it replaces that one (message_log.variables). */
+export const DOCUMENT_ID_VARIABLE = 'document_id';
+
+/** LS_N_0129's {{doc_type}} per load document type (the driver app names them per language). */
+export const DRIVER_DOCUMENT_NAMES: Record<string, string> = {
+  invoice: 'Goods invoice',
+  eway_bill: 'E-way bill',
+  signed_lr: 'Signed LR',
+  loading_photo: 'Loading photo',
+  weighing_slip: 'Weighing slip',
+  pod_front: 'POD',
+  pod_back: 'POD back',
+  stamped_invoice: 'Stamped invoice',
+  damage_photo: 'Damage photo',
+};
 
 /** Key in message_log.variables marking a load info text that also asks for a value
  *  ("Done. Send the truck number if you have it."). */
@@ -250,6 +285,10 @@ export const SHIPPER_VISIBLE_RECIPIENT_KINDS: readonly MessageRecipientKind[] = 
 export const SHIPPER_NAME_FALLBACK = 'your customer';
 /** A template variable can't be empty (MSG91 / Meta reject an empty parameter). */
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
+
+/** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
+ *  The tracking team will supply the code; until then a fixed value keeps the button valid. */
+export const TRACKING_CODE_PENDING = 'pending';
 
 /** {{odc}} and {{note}} on the v2 transporter templates (load-flow spec, BID-T1 / LS_N_0120). */
 export const ODC_YES_TEXT = 'Yes, over-dimensional cargo';

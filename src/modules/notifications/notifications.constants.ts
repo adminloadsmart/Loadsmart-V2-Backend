@@ -257,15 +257,41 @@ export const NO_TRIP_POSITION_LOCATION = 'the start of this trip (no GPS receive
 
 /** "Every stage change sends the shipper an in-app notification" (load module spec p.30). These
  *  stages get the generic load.stage_changed card; every other stage already has its own type
- *  (truck assigned, reached loading, loaded, in transit, reached unloading, delivered / POD). */
+ *  (truck assigned, reached loading, loaded, in transit, reached unloading, delivered / POD,
+ *  closed — LS_N_0098). */
 export const STAGE_CHANGED_CARD_LABELS: Partial<Record<LoadStatus, string>> = {
   bids_received: 'Bids received',
-  in_transit_loading: 'On the way to loading',
+  // in_transit_loading has its own card: LS_N_0072 load.trip_started.
   invoice_generated: 'Invoice generated',
   payment: 'Payment received, being verified',
-  closed: 'Load closed',
   cancelled: 'Load cancelled',
 };
+
+/** LS_N_0094 — the "Record the advance" reminder, the next day if nothing is recorded. */
+export const ADVANCE_REMINDER_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/** LS_N_0086 — the "Upload the POD" reminder goes this long after the truck reached the unloading
+ *  point, if no POD is in. */
+export const POD_UPLOAD_REMINDER_DELAY_MS = 6 * 60 * 60 * 1000;
+
+/** LS_N_0086 — the routes where the shipper's own side records the POD (every route but
+ *  Loadsmart, where Loadsmart's Tracking team handles it). */
+export const SHIPPER_UPLOADS_POD_ROUTES: readonly string[] = [
+  'own_transporter',
+  'indent',
+  'own_fleet',
+];
+
+/** LS_N_0096 — the "Upload the transporter's invoice" reminder goes this long after the load is
+ *  delivered, if the invoice still isn't uploaded. */
+export const UPLOAD_INVOICE_REMINDER_DELAY_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** LS_N_0097 — the "Record payment" reminder goes this long after the transporter's invoice is
+ *  uploaded, if the payment still isn't recorded. */
+export const RECORD_PAYMENT_REMINDER_DELAY_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** LS_N_0097 — the routes where the shipper pays the transporter (and uploads its invoice). */
+export const SHIPPER_PAYS_ROUTES: readonly string[] = ['own_transporter', 'indent'];
 
 /** LS_N_0069 — the P1 in-app reminder goes this long before an open load memo expires. */
 export const MEMO_EXPIRING_ALERT_LEAD_MS = 20 * 60 * 1000;

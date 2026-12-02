@@ -43,7 +43,12 @@ import {
   rethrow,
   ValidationError,
 } from '../../shared/errors';
-import { ORG_ADMIN_ROLE, SALES_ROLE, KYC_REVIEWER_TEAMS } from '../../shared/constants/roles';
+import {
+  ORG_ADMIN_ROLE,
+  SALES_ROLE,
+  KYC_REVIEWER_TEAMS,
+  PHYSICAL_KYC_AGENT_TEAMS,
+} from '../../shared/constants/roles';
 import { paginate } from './utils/admin.types';
 import {
   AssignReviewerInput,
@@ -68,6 +73,13 @@ import { NotificationTriggers } from '../notifications/notifications.interface';
  *  their own assignments (reviewerScopeFilter / assertOrgAccessible). */
 function overseesKyc(user: AuthenticatedUser): boolean {
   return isPlatformAdministrator(user) || hasPermission(user, KYC_OVERSEE);
+}
+
+/** A shipper who signed up with a referral code doesn't go through physical KYC. */
+export function skipsPhysicalKyc(
+  organization: Pick<OrganizationEntity, 'referralCodeId'>,
+): boolean {
+  return organization.referralCodeId !== null;
 }
 
 export class AdminService {
@@ -279,6 +291,15 @@ export class AdminService {
       );
     }
     throw new NotFoundError(`Organization ${organization.id} not found`);
+  }
+
+  /** Referred organizations skip physical KYC entirely — no field agent, no field visit. */
+  private assertPhysicalKycRequired(organization: Pick<OrganizationEntity, 'referralCodeId'>) {
+    if (skipsPhysicalKyc(organization)) {
+      throw new ValidationError(
+        'This organization signed up with a referral code, so it skips physical KYC',
+      );
+    }
   }
 
   /** Fetches this org's documents and splits out which ones aren't yet verified — shared by
@@ -563,6 +584,7 @@ export class AdminService {
         field: 'onlineKycVerifierId',
         action: 'ONLINE_KYC_VERIFIER_ASSIGNED',
         journeyStage: 'online_kyc_handover',
+        eligibleTeams: KYC_REVIEWER_TEAMS,
       });
     } catch (error) {
       rethrow(error, 'Failed to assign online verifier');
@@ -579,6 +601,7 @@ export class AdminService {
         field: 'physicalKycAgentId',
         action: 'PHYSICAL_KYC_AGENT_ASSIGNED',
         journeyStage: 'physical_kyc_handover',
+        eligibleTeams: PHYSICAL_KYC_AGENT_TEAMS,
       });
     } catch (error) {
       rethrow(error, 'Failed to assign physical agent');
@@ -593,18 +616,23 @@ export class AdminService {
       field: 'onlineKycVerifierId' | 'physicalKycAgentId';
       action: AuditAction;
       journeyStage: OrganizationJourneyStage;
+      /** The online verifier comes from Approval/Admin (notes §5); the physical KYC field agent
+       *  from Sales (salesperson or ASM). */
+      eligibleTeams: readonly string[];
     },
   ) {
     try {
       const existing = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, existing, 'online');
+      if (opts.field === 'physicalKycAgentId') this.assertPhysicalKycRequired(existing);
 
-      // Only an active Approval/Admin team member can review KYC (notes §5: Approval verifies
-      // onboarding documents). getUserById already 404s a deleted user.
+      // getUserById already 404s a deleted user.
       const target = await this.authService.getUserById(userId);
-      if (target.tenantId !== null || !KYC_REVIEWER_TEAMS.includes(target.role.name)) {
+      if (target.tenantId !== null || !opts.eligibleTeams.includes(target.role.name)) {
         throw new ValidationError(
-          `User ${userId} must be on one of these teams to review KYC: ${KYC_REVIEWER_TEAMS.join(', ')}`,
+          opts.field === 'physicalKycAgentId'
+            ? `User ${userId} must be a salesperson or ASM to be the physical KYC field agent`
+            : `User ${userId} must be on one of these teams to review KYC: ${opts.eligibleTeams.join(', ')}`,
         );
       }
 
@@ -644,6 +672,7 @@ export class AdminService {
     try {
       const organization = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, organization, 'physical');
+      this.assertPhysicalKycRequired(organization);
       if (!organization.onlineKycCompletedAt) {
         throw new ValidationError('Cannot approve physical KYC before online KYC is completed');
       }
@@ -675,7 +704,8 @@ export class AdminService {
     }
   }
 
-  /** Unlocks only once every submitted document is verified AND physicalKycApprovedAt is set —
+  /** Unlocks only once every submitted document is verified AND physicalKycApprovedAt is set
+   *  (unless the org signed up with a referral code — those skip physical KYC) —
    *  the online-review and physical-review halves of the gate, both unconditional (bind
    *  platform_admin too — see approvePhysicalKyc's doc comment on why these aren't folded into
    *  assertOrgAccessible). Called by the "source verifier" (the assigned online verifier) or
@@ -685,7 +715,8 @@ export class AdminService {
       const organization = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, organization, 'online');
       await this.assertDocumentsVerified(organizationId);
-      if (!organization.physicalKycApprovedAt) {
+      // A shipper who signed up with a referral code skips physical KYC (no field agent, no visit).
+      if (!skipsPhysicalKyc(organization) && !organization.physicalKycApprovedAt) {
         throw new ValidationError('Cannot approve: physical KYC has not been approved yet');
       }
 

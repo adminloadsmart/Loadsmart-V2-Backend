@@ -105,10 +105,6 @@ export class ProductRepository {
       .where('product.tenant_id = :tenantId', { tenantId });
     applyArchivedFilter(qb, 'product', input.archived);
     if (input.status) qb.andWhere('product.status = :status', { status: input.status });
-    if (input.approvalStatus)
-      qb.andWhere('product.approval_status = :approvalStatus', {
-        approvalStatus: input.approvalStatus,
-      });
     if (input.search)
       qb.andWhere(
         '(product.product_details ILIKE :search OR product.hsn_code ILIKE :search OR subItem.name ILIKE :search)',
@@ -181,13 +177,6 @@ export class ProductRepository {
         );
       return this.findById(tenantId, id, manager);
     });
-  }
-  async transition(tenantId: string, id: string, data: Partial<ProductEntity>) {
-    const result = await this.products.update(
-      { id, tenantId, deletedAt: IsNull(), approvalStatus: 'pending_approval' },
-      data,
-    );
-    return result.affected === 1 ? this.findById(tenantId, id) : null;
   }
   async softDelete(tenantId: string, id: string, actorId: string) {
     await this.dataSource.transaction(async (manager) => {

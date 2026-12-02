@@ -27,8 +27,9 @@ import { TransporterGstVerificationService } from './transporter-gst-verificatio
 export function missingFormFields(input: CreateTransporterInput): string[] {
   const missing: string[] = [];
   if (!input.contacts?.[0]?.phone?.trim()) missing.push('Contact 1 Phone');
-  if (!input.truckType?.bodyType) missing.push('Truck Body');
-  if (input.truckType?.capacityTons == null) missing.push('Truck Capacity (T)');
+  const truck = input.truckTypes?.[0];
+  if (!truck?.bodyType) missing.push('Truck 1 Body');
+  if (truck?.capacityTons == null) missing.push('Truck 1 Tonnes');
   return missing;
 }
 

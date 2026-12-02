@@ -56,12 +56,20 @@ export function templateBodyComponents(
   );
 }
 
+/** An image header's link. */
+export interface Msg91HeaderImage {
+  link: string;
+}
+
 /** What a template carries beyond its body variables. */
 export interface Msg91TemplateExtras {
   /** The approved template's placeholder names, in variable order. Unset = {{var_1}}, {{var_2}}… */
   bodyParameterNames?: string[];
   /** A document header (payment proof): a link MSG91/Meta can fetch, and the name it shows. */
   headerDocument?: { link: string; filename: string };
+  /** An image header (a payment screenshot — LS_N_0126's _img version): a link MSG91/Meta can
+   *  fetch. */
+  headerImage?: Msg91HeaderImage;
   /** The dynamic part of URL buttons: `position` is the button's 1-based place in the template. */
   urlButtons?: { position: number; value: string }[];
   /** WhatsApp Flow buttons (a form opened from the message), by 1-based place in the template. */
@@ -86,6 +94,9 @@ export function templateExtraComponents(extras: Msg91TemplateExtras): Msg91Whats
           },
         }
       : {}),
+    // ⚠️ Same shape as the document header, `type: 'image'` and no filename — check it against
+    // MSG91's panel "Code (JSON)" sample for the _img template before going live.
+    ...(extras.headerImage ? { header_1: { type: 'image', value: extras.headerImage.link } } : {}),
     ...Object.fromEntries(
       (extras.urlButtons ?? []).map((button) => [
         `button_${button.position}`,

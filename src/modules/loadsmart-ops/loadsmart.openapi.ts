@@ -144,7 +144,7 @@ const ROWS: Row[] = [
     permissions: [LS_PLACEMENT],
     schema: v.partnerBid,
     description:
-      "Record a broker response: response (bid — the default — declined, no_truck, call_back_later), rate (required for a bid), channel (manual_entry, phone, whatsapp, email), note, and a truck (checked on VAHAN). Every response goes in the broker's bid history; only a bid becomes (or revises) the broker's live bid. Bids from salespeople are refused.",
+      "Record a broker response: response (bid — the default — declined, no_truck, call_back_later), rate (required for a bid), channel (manual_entry, phone, whatsapp, email), note, and vehicleNumber (required for a bid; letters and digits only, checked on VAHAN before the bid is saved — a truck VAHAN fails is refused). Every response goes in the broker's bid history; only a bid becomes (or revises) the broker's live bid. Bids from salespeople are refused.",
   },
   {
     method: 'post',
@@ -566,7 +566,7 @@ const ROWS: Row[] = [
     permissions: [LS_APPROVAL],
     schema: v.shipperTruckOptions,
     description:
-      'The truck-type picker: body, then tyres or axle, then tonnes, then length — each step narrowed by the earlier picks.',
+      'The truck-type picker: body (Open, Closed, Single / Multi / Triple axle), then tonnes, then length — each step narrowed by the earlier picks.',
   },
   {
     method: 'get',
@@ -1234,7 +1234,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.editLoadDetails,
     description:
-      "Edits a load on Tracking's desk: the reporting time (pickupAt, on the hour or half hour) and the pickup / drop area (address line, locality, PIN, coordinates). The city and state stay. Same stage limits as the shipper's edit after a truck is awarded.",
+      "Edits a load on Tracking's desk: the reporting time (pickupAt, on the hour or half hour) and the pickup / drop area (address line, locality, PIN, coordinates), or another pickup / drop (`pickup`, `drop`: a saved point or a `newAddress`, as on Post a load) in the same city and state. The city and state stay. Same stage limits as the shipper's edit after a truck is awarded.",
   },
   {
     method: 'patch',
