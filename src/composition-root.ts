@@ -503,6 +503,7 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.memo_timed_out': loadAlertResolvers.memoTimedOut,
       'load.indent_rejected': loadAlertResolvers.indentRejected,
       'load.indent_accepted': loadAlertResolvers.indentAccepted,
+      'load.truck_assigned': loadAlertResolvers.truckAssigned,
       'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.

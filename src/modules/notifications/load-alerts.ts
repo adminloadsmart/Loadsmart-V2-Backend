@@ -38,6 +38,7 @@ import {
   MemoToAcceptContext,
   MemoTimedOutContext,
   IndentTransporterContext,
+  TruckAssignedContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -132,6 +133,12 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             await triggers.enqueue('load.memo_expiring', tenantId, context, { delayMs });
           return;
         }
+        case 'memo_accepted':
+          await triggers.enqueue('load.truck_assigned', tenantId, {
+            loadId,
+            memoId: event.memoId,
+          });
+          return;
         case 'indent_accepted':
           await triggers.enqueue('load.indent_accepted', tenantId, {
             loadId,
@@ -473,6 +480,27 @@ export function createLoadAlertResolvers(
         ...context,
         ...summary,
         agreedFreight: snapshot.freightValue ? formatRupees(Number(snapshot.freightValue)) : null,
+      };
+    },
+
+    /** LS_N_0071 — null unless this memo is the accepted one (a later memo version, or a memo
+     *  answered differently, is not announced). The truck and driver come from the memo. */
+    truckAssigned: async (
+      tenantId: string,
+      context: TruckAssignedContext,
+    ): Promise<TruckAssignedContext | null> => {
+      const [snapshot, memo] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findMemo(tenantId, context.memoId),
+      ]);
+      if (!snapshot || !memo || memo.status !== 'accepted') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: memo.vehicleNumber || snapshot.vehicleNumber,
+        driverName: memo.driverName || snapshot.driverName,
+        driverPhone: memo.driverMobile || snapshot.driverPhone,
+        createdBy: snapshot.createdBy,
       };
     },
 
@@ -1034,16 +1062,28 @@ export function createLoadAlertResolvers(
       };
     },
 
-    /** Null once the truck is marked at the loading point (or the load moved on). */
+    /** LS_N_0073 "Has the truck started?" — own transporter, indent and own-fleet loads whose
+     *  truck has no tracking. Null once the trip is started (the load left Truck assigned), when
+     *  the truck is tracked, or on a Loadsmart load (that alert is Tracking's, not the shipper's). */
     pickupReminder: async (
       tenantId: string,
       context: LoadArrivalReminderContext,
     ): Promise<LoadArrivalReminderContext | null> => {
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
-      if (!snapshot || !['truck_assigned', 'in_transit_loading'].includes(snapshot.status)) {
+      if (
+        !snapshot ||
+        snapshot.status !== 'truck_assigned' ||
+        snapshot.isLoadsmartLoad ||
+        snapshot.trackingSource
+      ) {
         return null;
       }
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        driverPhone: snapshot.driverPhone,
+        createdBy: snapshot.createdBy,
+      };
     },
 
     /** Null once the shipper has submitted the payment (or the load moved on). */

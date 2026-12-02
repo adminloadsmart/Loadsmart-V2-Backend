@@ -1280,6 +1280,14 @@ export class LoadMemoService {
         memo.id,
         { ...input, reference: memo.reference, acceptedVia },
       );
+      // LS_N_0071 — the shipper's in-app card.
+      await this.onLoadEvent?.({
+        kind: 'memo_accepted',
+        tenantId,
+        loadId,
+        memoId: memo.id,
+        at: now,
+      });
       await this.auditService.log({
         tenantId,
         userId: actorId,

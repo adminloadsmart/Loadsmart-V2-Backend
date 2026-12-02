@@ -477,6 +477,15 @@ export interface MemoTimedOutContext extends LoadSummary {
   memoId: string;
 }
 
+/** LS_N_0071 — the shipper accepted the load memo: the truck is assigned. */
+export interface TruckAssignedContext extends LoadSummary {
+  memoId: string;
+  // Filled in by the resolver:
+  driverName?: string | null;
+  driverPhone?: string | null;
+  createdBy?: string | null;
+}
+
 /** LS_N_0104 — the contracted transporter rejected the indent; IND-01 — it accepted (truck number
  *  in). */
 export interface IndentTransporterContext extends LoadSummary {
@@ -923,6 +932,9 @@ export interface LoadArrivalReminderContext extends LoadSummary {
   leadMinutes: number;
   /** The pickup time or drop ETA the reminder counts down to (ISO). */
   dueAt: string;
+  // Filled in by the pickup resolver (LS_N_0073):
+  driverPhone?: string | null;
+  createdBy?: string | null;
 }
 
 /** Loadsmart's invoice falling due — the shipper's finance team is reminded before the date. */
@@ -2398,6 +2410,38 @@ export const NOTIFICATION_CATALOG = {
       },
     }),
   },
+  // LS_N_0071 — the shipper accepted the load memo (Loadsmart, own transporter and indent loads):
+  // in app to the account and the poster. Once per accepted memo. Track truck opens the load's
+  // live map. The spec's email (accepted memo PDF attached) is skipped for now — no MSG91 email
+  // template yet (user, 2 Dec).
+  'load.truck_assigned': {
+    label: 'Truck assigned',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The load memo was accepted and the truck is assigned.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: TruckAssignedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: TruckAssignedContext) => context.memoId,
+    buildContent: (context: TruckAssignedContext) => {
+      const vehicleNo = context.vehicleNo ?? '-';
+      return {
+        title: `Truck assigned: ${vehicleNo}`,
+        body: `Driver ${context.driverName ?? '-'}, ${context.driverPhone ?? '-'}. See where the truck is now.`,
+        highlights: [vehicleNo],
+        metadata: {
+          ...loadMetadataOf(context),
+          memo_id: context.memoId,
+          driver_name: context.driverName ?? '',
+          driver_phone: context.driverPhone ?? '',
+          cta_label: 'Track truck',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
   // MEMO-01 Not available — the shipper is told the truck is no longer free and can pick another.
   'load.memo_truck_unavailable': {
     label: 'Truck no longer available',
@@ -2595,32 +2639,36 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // 2 h and 1 h before pickup with no tracking — queued when a truck is assigned (load-alerts.ts
-  // resolver drops it once the truck is marked at the loading point). Asks the shipper whether the
-  // truck has started and reached, and to mark it reached.
+  // LS_N_0073 "Has the truck started?" — queued when a truck is assigned, for 2 h and 1 h before
+  // the reporting time. Own transporter, indent and own-fleet loads with no tracking on the truck;
+  // the resolver drops it once the trip is started (Mark started, source shipper), when the
+  // truck is tracked, and on Loadsmart loads (there the alert is Tracking's). In app only.
   'load.pickup_reminder': {
-    label: 'Pickup reminder',
+    label: 'Has the truck started?',
     category: 'trip_execution',
-    intent: 'update',
-    description: 'Truck not yet marked at the loading point 2 hours and 1 hour before pickup.',
-    recipientRoles: [DISPATCH_ROLE, DOCUMENTS_OPS_ROLE],
-    channels: [...ALL_CHANNELS],
-    defaultChannels: ['push'],
+    intent: 'action',
+    description:
+      "Trip not started 2 hours and 1 hour before the reporting time, on a truck we can't track.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadArrivalReminderContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
     severity: 'p2_action',
     dedupeKey: (context: LoadArrivalReminderContext) =>
       `${context.loadId}-${context.leadMinutes}-${context.dueAt}`,
     buildContent: (context: LoadArrivalReminderContext) => {
-      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'The truck';
-      const hours = context.leadMinutes >= 120 ? '2 hours' : '1 hour';
+      const vehicleLabel = context.vehicleNo ?? context.loadCode ?? 'the truck';
       return {
-        title: `Pickup in ${hours}: has ${vehicleLabel} reached?`,
-        body: `Load ${context.loadCode} is due for loading at ${formatIndiaTime(context.dueAt)}. Call the driver, then mark the truck started or reached the loading point.`,
+        title: `Has ${vehicleLabel} started?`,
+        body: `We can't track this truck. It reports at ${formatIndiaTime(context.dueAt)}.`,
         highlights: [vehicleLabel],
         metadata: {
           ...loadMetadataOf(context),
           due_at: context.dueAt,
-          cta_label: 'Mark reached',
+          driver_phone: context.driverPhone ?? '',
+          cta_label: 'Mark started',
           cta_path: `/loads/${context.loadId}`,
+          secondary_cta_label: context.driverPhone ? 'Call driver' : '',
         },
       };
     },

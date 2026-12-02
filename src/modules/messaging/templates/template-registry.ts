@@ -437,14 +437,24 @@ export const TEMPLATE_REGISTRY = {
     body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
     buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
   },
+  // LS_N_0123 — the shipper accepted the memo; the winning own transporter / indent transporter
+  // sends the truck (MSG91 ls_n_0123_confirmed_send_truck_transporter, named parameters). Replaces
+  // the old ls_n_0123. Track truck → https://loadsmart.in/track/{{1}}, {{1}} = the tracking code.
   LS_N_0123: {
     audience: TRANSPORTER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['shipper_name', 'vehicle_no', 'origin', 'destination', 'reporting_time'],
-    body: 'Confirmed by {{shipper_name}}: truck {{vehicle_no}} for {{origin}} to {{destination}}. Report by {{reporting_time}}. Track the trip with this link.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    variables: ['shipper_name', 'origin', 'destination', 'vehicle_no', 'reporting_time'],
+    catalogParameterNames: true,
+    body:
+      '✅ *Confirmed, send the truck*\n\n' +
+      '🏢 By: {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '⏰ Report by: {{reporting_time}}\n\n' +
+      '🔗 Track the trip with the link below.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
   LS_N_0130: {
     audience: ['driver'],
