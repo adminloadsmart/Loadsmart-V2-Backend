@@ -1,0 +1,198 @@
+import { describe, expect, it, vi } from 'vitest';
+import { LoadPostingService } from './load-posting.service';
+
+// Edit Load: another loading / unloading point — a saved one or a new address, as on Post a load —
+// always in the posted city (PATCH /loads/post/:id/details).
+
+const PUNE = {
+  id: 'lp-pune',
+  title: 'Chakan Plant',
+  city: 'Pune',
+  state: 'Maharashtra',
+  status: 'active',
+};
+const PUNE_2 = { ...PUNE, id: 'lp-pune-2', title: 'Talegaon DC' };
+const MUMBAI = { ...PUNE, id: 'lp-mum', title: 'Bhiwandi', city: 'Mumbai' };
+const INACTIVE = { ...PUNE_2, id: 'lp-off', status: 'inactive' };
+const DROP_DELHI = { id: 'dp-del', location: 'Okhla DC', city: 'Delhi', state: 'Delhi' };
+const DROP_DELHI_2 = { ...DROP_DELHI, id: 'dp-del-2', location: 'Narela DC' };
+const DROP_JAIPUR = { id: 'dp-jai', location: 'Jaipur DC', city: 'Jaipur', state: 'Rajasthan' };
+
+const posting = {
+  id: 'p-1',
+  mode: 'market_fleet',
+  customerId: 'c-1',
+  pickupLoadingPointId: PUNE.id,
+  pickupAddress: { label: PUNE.title, city: 'Pune', state: 'Maharashtra' },
+  dropCustomerDeliveryPointId: DROP_DELHI.id,
+  dropLoadingPointId: null,
+  dropAddress: { label: DROP_DELHI.location, city: 'Delhi', state: 'Delhi' },
+};
+
+const newAddress = (label: string, city: string, state: string) => ({
+  label,
+  areaLocality: 'Sector 5',
+  city,
+  state,
+  pinCode: '411001',
+  latitude: 18.5,
+  longitude: 73.8,
+  source: 'google' as const,
+});
+
+function fixture(loads: Record<string, unknown>[], posted: object = posting) {
+  const service = Object.create(LoadPostingService.prototype) as LoadPostingService;
+  const points = [PUNE, PUNE_2, MUMBAI, INACTIVE];
+  const drops = [DROP_DELHI, DROP_DELHI_2, DROP_JAIPUR];
+  const updatePosting = vi.fn();
+  const updateLoad = vi.fn();
+  const fencePoints = vi.fn();
+  const saved: Array<Record<string, unknown>> = [];
+  const manager = {
+    getRepository: () => ({
+      create: (row: Record<string, unknown>) => row,
+      save: async (row: Record<string, unknown>) => {
+        saved.push(row);
+        return { ...row, id: `new-${saved.length}` };
+      },
+    }),
+  };
+  Object.assign(service, {
+    repository: {
+      findPostingById: async () => posted,
+      listLoadsByPosting: async () => loads,
+      findLoadingPoint: async (_t: string, id: string) => points.find((p) => p.id === id) ?? null,
+      findUnloadingPoint: async (_t: string, customerId: string, id: string) =>
+        customerId === 'c-1' ? (drops.find((d) => d.id === id) ?? null) : null,
+      findCustomers: async (_t: string, ids: string[]) =>
+        ids.includes('c-1') ? [{ id: 'c-1', name: 'ACME' }] : [],
+      updatePosting,
+    },
+    loadRepository: { update: updateLoad },
+    loadActivityService: { record: vi.fn() },
+    auditService: { log: vi.fn() },
+    dataSource: { transaction: (fn: (m: unknown) => unknown) => fn(manager) },
+    describeExisting: async () => ({}),
+    fencePoints,
+  });
+  return { service, updatePosting, updateLoad, fencePoints, saved, manager };
+}
+
+const open = [{ id: 'l-1', code: 'LOAD-1', status: 'created', awardedBidId: null }];
+const awarded = [{ id: 'l-1', code: 'LOAD-1', status: 'truck_assigned', awardedBidId: 'b-1' }];
+
+describe('LoadPostingService.editDetails — pickup / drop points', () => {
+  it('takes another saved point in the posted city, clears the per-load override, fences it', async () => {
+    const { service, updatePosting, updateLoad, fencePoints, manager } = fixture(awarded);
+    await service.editDetails('t-1', 'u-1', 'p-1', {
+      pickup: { loadingPointId: PUNE_2.id },
+      drop: { customerDeliveryPointId: DROP_DELHI_2.id },
+    });
+    expect(updatePosting).toHaveBeenCalledWith(
+      't-1',
+      'p-1',
+      expect.objectContaining({
+        pickupLoadingPointId: PUNE_2.id,
+        pickupAddress: expect.objectContaining({ label: 'Talegaon DC', city: 'Pune' }),
+        dropCustomerDeliveryPointId: DROP_DELHI_2.id,
+        dropLoadingPointId: null,
+      }),
+      manager,
+    );
+    expect(updateLoad).toHaveBeenCalledWith(
+      't-1',
+      'l-1',
+      expect.objectContaining({ loadingPointId: null, loadingContactName: null }),
+      manager,
+    );
+    expect(fencePoints).toHaveBeenCalledOnce();
+  });
+
+  it('never moves to another city — before or after bids, saved point or new address', async () => {
+    for (const loads of [open, awarded]) {
+      const { service, updatePosting } = fixture(loads);
+      await expect(
+        service.editDetails('t-1', 'u-1', 'p-1', { pickup: { loadingPointId: MUMBAI.id } }),
+      ).rejects.toThrow(/city can't change — pick a loading point in Pune, Maharashtra/);
+      await expect(
+        service.editDetails('t-1', 'u-1', 'p-1', {
+          pickup: { newAddress: newAddress('Bhiwandi', 'Mumbai', 'Maharashtra') },
+        }),
+      ).rejects.toThrow(/city can't change/);
+      await expect(
+        service.editDetails('t-1', 'u-1', 'p-1', {
+          drop: { customerDeliveryPointId: DROP_JAIPUR.id },
+        }),
+      ).rejects.toThrow(/pick an unloading point in Delhi/);
+      expect(updatePosting).not.toHaveBeenCalled();
+    }
+  });
+
+  it('saves a new address as a master point, as Post a load does', async () => {
+    const { service, updatePosting, saved, fencePoints } = fixture(awarded);
+    await service.editDetails('t-1', 'u-1', 'p-1', {
+      pickup: { newAddress: newAddress('Gate 2', 'Pune', 'Maharashtra') },
+      drop: { newAddress: newAddress('Dock 4', 'Delhi', 'Delhi') },
+    });
+    // A new Loading Point master for the pickup, the customer's new unloading point for the drop.
+    expect(saved).toEqual([
+      expect.objectContaining({ title: 'Gate 2', city: 'Pune' }),
+      expect.objectContaining({ customerId: 'c-1', location: 'Dock 4', city: 'Delhi' }),
+    ]);
+    expect(updatePosting).toHaveBeenCalledWith(
+      't-1',
+      'p-1',
+      expect.objectContaining({
+        pickupLoadingPointId: 'new-1',
+        dropCustomerDeliveryPointId: 'new-2',
+        dropLoadingPointId: null,
+      }),
+      expect.anything(),
+    );
+    expect(fencePoints).toHaveBeenCalledOnce();
+  });
+
+  it("refuses an inactive point, another customer's drop, and past-stage changes", async () => {
+    await expect(
+      fixture(open).service.editDetails('t-1', 'u-1', 'p-1', {
+        pickup: { loadingPointId: INACTIVE.id },
+      }),
+    ).rejects.toThrow(/Only an active loading point/);
+    await expect(
+      fixture(open).service.editDetails('t-1', 'u-1', 'p-1', {
+        drop: { loadingPointId: PUNE_2.id },
+      }),
+    ).rejects.toThrow(/customer's unloading points/);
+    await expect(
+      fixture([{ id: 'l-1', code: 'LOAD-1', status: 'loaded' }]).service.editDetails(
+        't-1',
+        'u-1',
+        'p-1',
+        { pickup: { loadingPointId: PUNE_2.id } },
+      ),
+    ).rejects.toThrow(/pickup point can't change once LOAD-1 is loaded/);
+    await expect(
+      fixture([{ id: 'l-1', code: 'LOAD-1', status: 'reached_unloading' }]).service.editDetails(
+        't-1',
+        'u-1',
+        'p-1',
+        { drop: { customerDeliveryPointId: DROP_DELHI_2.id } },
+      ),
+    ).rejects.toThrow(/unloading point can't change/);
+  });
+
+  it("refuses a drop at the pickup's own place (no customer: drop at a loading point)", async () => {
+    const own = {
+      ...posting,
+      customerId: null,
+      dropCustomerDeliveryPointId: null,
+      dropLoadingPointId: PUNE_2.id,
+      dropAddress: { label: PUNE_2.title, city: 'Pune', state: 'Maharashtra' },
+    };
+    await expect(
+      fixture(open, own).service.editDetails('t-1', 'u-1', 'p-1', {
+        drop: { loadingPointId: PUNE.id },
+      }),
+    ).rejects.toThrow(/can't be the same place/);
+  });
+});

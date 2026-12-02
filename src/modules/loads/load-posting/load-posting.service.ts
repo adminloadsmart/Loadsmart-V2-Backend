@@ -76,6 +76,23 @@ interface ResolvedPlace {
   newAddress: NewAddressInput | null;
 }
 
+/** Loadsmart's desk edits with no shipper permissions (a new pickup address is saved pending). */
+const NO_PERMISSIONS = { role: 'viewer', permissions: [] } as unknown as PermissionHolder;
+
+/** "The city can't change" — a load's pickup / drop stays in the city and state it was posted
+ *  with (its bids, rates and contracts were given for that lane); only the address moves. */
+function assertSameCity(place: ResolvedPlace, posted: PostAddress, side: string): void {
+  const norm = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
+  if (
+    norm(place.address.city) !== norm(posted.city) ||
+    norm(place.address.state) !== norm(posted.state)
+  ) {
+    throw new ValidationError(
+      `The city can't change — pick ${side} in ${[posted.city, posted.state].filter(Boolean).join(', ')}`,
+    );
+  }
+}
+
 export interface AssignedDriver {
   id: string | null;
   name: string | null;
@@ -1178,6 +1195,9 @@ export class LoadPostingService {
         : null;
       const pickup = await this.resolvePickup(tenantId, input.pickup);
       const drop = await this.resolveDrop(tenantId, customer, input.drop);
+      // Edit keeps the lane: the pickup and drop may move, but never to another city.
+      assertSameCity(pickup, posting.pickupAddress, 'a loading point');
+      assertSameCity(drop, posting.dropAddress, 'an unloading point');
       this.assertPlacesDiffer(pickup, drop);
       let contractRate: string | null = null;
       if (posting.mode === 'indent') {
@@ -1359,11 +1379,14 @@ export class LoadPostingService {
     actorId: string,
     postingId: string,
     input: EditPostingDetailsInput,
+    /** Who edits — a new pickup address skips the masters' approval queue when they could approve
+     *  it (as on Post a load). None (Loadsmart's desk): it is saved pending. */
+    actor: PermissionHolder | null = null,
   ): Promise<PostLoadResult> {
     try {
       const posting = await this.repository.findPostingById(tenantId, postingId);
       if (!posting) throw new NotFoundError(`Posting ${postingId} not found`);
-      if (!input.pickupAt && !input.pickupArea && !input.dropArea) {
+      if (!input.pickupAt && !input.pickupArea && !input.dropArea && !input.pickup && !input.drop) {
         throw new ValidationError('Nothing to change');
       }
       const loads = (await this.repository.listLoadsByPosting(tenantId, postingId)).filter(
@@ -1403,10 +1426,51 @@ export class LoadPostingService {
         );
         data.dropAddress = { ...posting.dropAddress, ...this.area(input.dropArea) };
       }
+      const points =
+        input.pickup || input.drop
+          ? await this.editedPoints(tenantId, posting, input, before)
+          : null;
       await this.dataSource.transaction(async (manager) => {
+        // A new address becomes a master point, as on Post a load, so the load always has an id
+        // (and pin) for its pickup and drop — what the load page, driver app and tracking read.
+        if (points?.pickup) {
+          data.pickupLoadingPointId = await this.savePickup(
+            tenantId,
+            actorId,
+            actor ?? NO_PERMISSIONS,
+            points.pickup,
+            manager,
+          );
+          data.pickupAddress = points.pickup.address;
+        }
+        if (points?.drop) {
+          const saved = await this.saveDrop(
+            tenantId,
+            actorId,
+            points.customer,
+            points.drop,
+            manager,
+          );
+          data.dropCustomerDeliveryPointId = saved.customerDeliveryPointId;
+          data.dropLoadingPointId = saved.loadingPointId;
+          data.dropAddress = points.drop.address;
+        }
         await this.repository.updatePosting(tenantId, postingId, data, manager);
+        // A new pickup replaces any loading point (and its contact) changed on a load by itself, so
+        // the posting's point is the one in force everywhere — load page, driver app and tracking.
+        const pickupMoved = data.pickupLoadingPointId !== undefined;
         for (const load of loads) {
-          await this.loadRepository.update(tenantId, load.id, { updatedBy: actorId }, manager);
+          await this.loadRepository.update(
+            tenantId,
+            load.id,
+            {
+              updatedBy: actorId,
+              ...(pickupMoved
+                ? { loadingPointId: null, loadingContactName: null, loadingContactPhone: null }
+                : {}),
+            },
+            manager,
+          );
           await this.loadActivityService.record(
             tenantId,
             load.id,
@@ -1427,16 +1491,81 @@ export class LoadPostingService {
         oldData: {
           postingId,
           pickupAt: posting.pickupAt,
+          pickupLoadingPointId: posting.pickupLoadingPointId,
           pickupAddress: posting.pickupAddress,
+          dropCustomerDeliveryPointId: posting.dropCustomerDeliveryPointId,
+          dropLoadingPointId: posting.dropLoadingPointId,
           dropAddress: posting.dropAddress,
         },
         newData: { postingId, ...data },
       });
       const fresh = (await this.repository.findPostingById(tenantId, postingId))!;
+      // A new point gets its pin and arrival geofence (tracking's arrival at the new place).
+      if (points) await this.fencePoints(tenantId, fresh, actorId);
       return { ...(await this.describeExisting(tenantId, fresh)), duplicate: false };
     } catch (error) {
       rethrow(error, 'Failed to edit the load');
     }
+  }
+
+  /**
+   * Another pickup and/or drop for Edit Load — a saved point or a new address, as on Post a load
+   * (saved as a master point by the caller, in its transaction). The city and state never change:
+   * the load's lane (bids, rates, contracts) was set for them. Same stage limits as the area edits.
+   */
+  private async editedPoints(
+    tenantId: string,
+    posting: LoadPostingEntity,
+    input: EditPostingDetailsInput,
+    before: (stages: LoadStatus[], what: string) => void,
+  ): Promise<{
+    pickup: ResolvedPlace | null;
+    drop: ResolvedPlace | null;
+    customer: CustomerEntity | null;
+  }> {
+    const assertUsable = (point: { status?: string } | null) => {
+      if (point?.status && !['active', 'pending'].includes(point.status)) {
+        throw new ConflictError('Only an active loading point can be used');
+      }
+    };
+    const posted = (address: PostAddress, masterId: string | null): ResolvedPlace => ({
+      address,
+      masterId,
+      newAddress: null,
+    });
+    let pickup: ResolvedPlace | null = null;
+    let drop: ResolvedPlace | null = null;
+    let customer: CustomerEntity | null = null;
+
+    if (input.pickup) {
+      before([...LOAD_CANCELLABLE_STAGES], 'The pickup point');
+      if (input.pickup.loadingPointId) {
+        assertUsable(await this.repository.findLoadingPoint(tenantId, input.pickup.loadingPointId));
+      }
+      pickup = await this.resolvePickup(tenantId, input.pickup);
+      assertSameCity(pickup, posting.pickupAddress, 'a loading point');
+    }
+    if (input.drop) {
+      before([...LOAD_CANCELLABLE_STAGES, 'loaded', 'in_transit_unloading'], 'The unloading point');
+      if (posting.customerId) {
+        [customer] = await this.repository.findCustomers(tenantId, [posting.customerId]);
+        if (!customer) throw new NotFoundError(`Customer ${posting.customerId} not found`);
+      }
+      if (input.drop.loadingPointId) {
+        assertUsable(await this.repository.findLoadingPoint(tenantId, input.drop.loadingPointId));
+      }
+      drop = await this.resolveDrop(tenantId, customer, input.drop);
+      assertSameCity(drop, posting.dropAddress, 'an unloading point');
+    }
+    this.assertPlacesDiffer(
+      pickup ?? posted(posting.pickupAddress, posting.pickupLoadingPointId),
+      drop ??
+        posted(
+          posting.dropAddress,
+          posting.dropCustomerDeliveryPointId ?? posting.dropLoadingPointId,
+        ),
+    );
+    return { pickup, drop, customer };
   }
 
   /** Only the area-level parts of an address; blank strings clear nothing. */

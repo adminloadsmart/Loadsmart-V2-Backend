@@ -55,6 +55,7 @@ export class LoadPostingController {
         req.user!.id,
         req.params.postingId as string,
         req.body as EditPostingDetailsInput,
+        req.user!,
       ),
     );
 
