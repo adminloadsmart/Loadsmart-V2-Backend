@@ -89,11 +89,18 @@ export interface StageRuleLoad {
   shortageOrDamage: ShortageOrDamageStatus | null;
   deliveryIssueSettledAt: Date | null;
   transporterInvoiceFileKey: string | null;
+  /** The agreed advance share; 0 or null means there is no advance to pay. */
+  advancePercentage: string | null;
   advancePaidAt: Date | null;
   balancePaidAt: Date | null;
   partnerBalancePaidAt: Date | null;
   cancelledAt: Date | null;
 }
+
+/** Own transporter / indent: is there an advance to pay before the load can close? None when the
+ *  agreed advance is 0% (the shipper is never asked for one then). */
+export const advanceDue = (load: Pick<StageRuleLoad, 'advancePercentage'>) =>
+  Number(load.advancePercentage ?? 0) > 0;
 
 /** Fields a rule itself writes with the move (the route, whose award it is). */
 export type StageEffect = Partial<Pick<StageRuleLoad, 'route' | 'awardedParty' | 'postingType'>>;
@@ -477,7 +484,10 @@ export const STAGE_RULES: readonly StageRule[] = [
     actors: ['shipper', 'ls_team', 'system'],
     requires: (load) => [
       ...missingClosingPapers(load),
-      ...need([!!load.advancePaidAt, 'advance payment'], [!!load.balancePaidAt, 'balance payment']),
+      ...need(
+        [!!load.advancePaidAt || !advanceDue(load), 'advance payment'],
+        [!!load.balancePaidAt, 'balance payment'],
+      ),
     ],
   },
   {

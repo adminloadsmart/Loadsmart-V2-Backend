@@ -25,6 +25,7 @@ const base: StageRuleLoad = {
   shortageOrDamage: null,
   deliveryIssueSettledAt: null,
   transporterInvoiceFileKey: null,
+  advancePercentage: null,
   advancePaidAt: null,
   balancePaidAt: null,
   partnerBalancePaidAt: null,

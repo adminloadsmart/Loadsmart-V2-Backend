@@ -19,6 +19,7 @@ import { LoadPaymentRepository } from './load-payment.repository';
 import { LoadRepository } from '../core/load.repository';
 import { LoadActivityService } from '../activity/load-activity.service';
 import { LoadStageService } from '../core/load-stage.service';
+import { advanceDue } from '../core/stage-rules';
 import { LoadEntity } from '../entities/load.entity';
 import { LoadPaymentEntity } from '../entities/load-payment.entity';
 import type { AmountDue } from '../utils/trip-view';
@@ -93,6 +94,13 @@ export class LoadPaymentService {
       }
       if (load.advancePaidAt) {
         throw new ConflictError('Advance has already been recorded for this load');
+      }
+      // The balance is what's left after the advance: an advance added after it would pay the
+      // transporter twice (or pay what the balance wrote off as a deduction).
+      if (load.balancePaidAt && load.route !== 'loadsmart') {
+        throw new ConflictError(
+          "The balance is already recorded — it settled what was owed, so there's no advance to add",
+        );
       }
       if (input.proofFileKey) {
         await assertConfirmedUpload(
@@ -204,6 +212,13 @@ export class LoadPaymentService {
       }
       if (load.balancePaidAt) {
         throw new ConflictError('Balance has already been recorded for this load');
+      }
+      // The balance is freight − advance + charges − deduction: with the advance still to be
+      // recorded it would come out as the whole freight, and the advance would then pay it twice.
+      if (advanceDue(load) && !load.advancePaidAt) {
+        throw new ConflictError(
+          "Record the advance first — the balance is what's left of the freight after it",
+        );
       }
       const proofError = paymentProofError(input);
       if (proofError) throw new ValidationError(proofError);
@@ -381,16 +396,17 @@ export class LoadPaymentService {
       return open && Number(open) > 0 ? { kind: 'invoice', amount: open } : null;
     }
     if (load.route !== 'own_transporter' && load.route !== 'indent') return null;
+    // The advance comes first: the balance can't be recorded until it is (recordBalance).
+    if (load.loadingConfirmedAt && !load.advancePaidAt && advanceDue(load)) {
+      const summary = await this.summaryOf(load);
+      const advance = ((summary.freightTotal ?? 0) * Number(load.advancePercentage)) / 100;
+      return advance > 0 ? { kind: 'advance', amount: advance.toFixed(2) } : null;
+    }
     if (MONEY_LOAD_STATUSES.includes(load.status) && !load.balancePaidAt) {
       const summary = await this.summaryOf(load);
       return summary.balanceDue > 0
         ? { kind: 'balance', amount: summary.balanceDue.toFixed(2) }
         : null;
-    }
-    if (load.loadingConfirmedAt && !load.advancePaidAt && Number(load.advancePercentage ?? 0) > 0) {
-      const summary = await this.summaryOf(load);
-      const advance = ((summary.freightTotal ?? 0) * Number(load.advancePercentage)) / 100;
-      return advance > 0 ? { kind: 'advance', amount: advance.toFixed(2) } : null;
     }
     return null;
   };
