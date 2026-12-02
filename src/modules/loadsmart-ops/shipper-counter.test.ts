@@ -150,8 +150,8 @@ describe('several Loadsmart bids with the shipper', () => {
       id: 'pb-2',
       rate: '1700.00',
       status: 'received',
-      truckVerified: null,
-      vehicleNumber: null,
+      truckVerified: true,
+      vehicleNumber: 'MH12AB1234',
       partner: { name: 'Gill Goods Carriers' },
     });
     await service.sendBid('user-1', 'sourcing-1', { partnerBidId: 'pb-2' });

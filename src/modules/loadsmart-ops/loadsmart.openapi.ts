@@ -144,7 +144,7 @@ const ROWS: Row[] = [
     permissions: [LS_PLACEMENT],
     schema: v.partnerBid,
     description:
-      "Record a broker response: response (bid — the default — declined, no_truck, call_back_later), rate (required for a bid), channel (manual_entry, phone, whatsapp, email), note, and a truck (checked on VAHAN). Every response goes in the broker's bid history; only a bid becomes (or revises) the broker's live bid. Bids from salespeople are refused.",
+      "Record a broker response: response (bid — the default — declined, no_truck, call_back_later), rate (required for a bid), channel (manual_entry, phone, whatsapp, email), note, and vehicleNumber (required for a bid; letters and digits only, checked on VAHAN before the bid is saved — a truck VAHAN fails is refused). Every response goes in the broker's bid history; only a bid becomes (or revises) the broker's live bid. Bids from salespeople are refused.",
   },
   {
     method: 'post',
