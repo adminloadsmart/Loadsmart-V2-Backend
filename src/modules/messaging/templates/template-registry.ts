@@ -53,9 +53,9 @@ export interface TemplateDefinition {
   /** The template's header is an image (LS_N_0126's _img version). */
   headerImage?: boolean;
   /** A shipper message that may go on WhatsApp before the load memo (an exception to the "no
-   *  WhatsApp to the shipper before the memo" rule). None today: user decision 23 Nov — the memo
-   *  (LS_N_0069) is the shipper's first WhatsApp; LS_N_0067 / LS_N_0103 are held (logged as
-   *  suppressed). Set it back on those two to send them again. */
+   *  WhatsApp to the shipper before the memo" rule). Only LS_N_0104 (user, 2 Dec). User decision
+   *  23 Nov — the memo (LS_N_0069) is otherwise the shipper's first WhatsApp; LS_N_0067 /
+   *  LS_N_0103 are held (logged as suppressed). Set it back on those two to send them again. */
   sendsBeforeMemo?: boolean;
   /** The approved template to send instead while this one isn't approved yet: no MSG91 name for
    *  it, or MSG91 / Meta answers that the template isn't available (a v2 waiting on approval). The
@@ -294,12 +294,15 @@ export const TEMPLATE_REGISTRY = {
   // MEMO-02 — the shipper rejected the memo: the broker (Loadsmart load) or transporter whose truck
   // was on it is told (MSG91 memo_02_load_not_available, named parameters). Information only.
   // LS_N_0104 — the contracted transporter rejected the indent; the load is open to others (MSG91
-  // ls_n_0104_indent_rejected, named parameters, no button). Replaces the old ls_n_0104.
+  // ls_n_0104_indent_rejected, named parameters, no button). Replaces the old ls_n_0104. The
+  // artifact sends it on WhatsApp ("P2 Action", WhatsApp + in app; user, 2 Dec): an action, and
+  // allowed before the memo, since an indent is rejected before any memo exists.
   LS_N_0104: {
     audience: ['shipper_user'],
-    intent: 'update',
+    intent: 'action',
     category: 'UTILITY',
     kind: 'template',
+    sendsBeforeMemo: true,
     variables: ['origin', 'destination', 'transporter_name'],
     catalogParameterNames: true,
     body:
