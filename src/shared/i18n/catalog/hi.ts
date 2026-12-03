@@ -98,6 +98,12 @@ export const hi = {
       title: 'अनुरोध अस्वीकार हुआ',
       body: '{tenantName} से जुड़ने का आपका अनुरोध अस्वीकार कर दिया गया।',
     },
+    // LS_N_0133 — the load or its truck was cancelled.
+    tripCancelled: {
+      title: 'ट्रिप रद्द हुई',
+      body: '{loadingPoint} न जाएं। ट्रक {vehicleNumber} की अब ज़रूरत नहीं है।',
+      theLoadingPoint: 'लोडिंग पॉइंट',
+    },
     documentRejected: {
       title: '{docType} फिर से भेजें',
       body: 'फोटो स्वीकार नहीं हुई: {rejectReason}।',

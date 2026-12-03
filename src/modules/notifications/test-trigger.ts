@@ -219,6 +219,7 @@ const ALL_SHEET_IDS: Partial<Record<NotificationTypeKey, string>> = {
   'load.upload_transporter_invoice_reminder': 'LS_N_0096 reminder',
   'load.record_payment': 'LS_N_0097',
   'load.record_payment_reminder': 'LS_N_0097 reminder',
+  'load.load_cancelled': 'LS_N_0101',
   'load.memo_truck_unavailable': 'MEMO-01 Not available',
   'call.reminder': 'Call reminder',
   'load.vehicle_in_transit': 'LS_N_0026',
@@ -422,6 +423,7 @@ export function allSampleContexts(
     'load.record_payment': { ...sampleLoad, invoiceAt: new Date().toISOString() },
     'load.record_payment_reminder': { ...sampleLoad, invoiceAt: new Date().toISOString() },
     'load.closed': { ...sampleLoad, closedAt: new Date().toISOString() },
+    'load.load_cancelled': { ...sampleLoad, cancelledAt: new Date().toISOString() },
     'load.truck_assigned': {
       ...sampleLoad,
       memoId: SAMPLE_ID,

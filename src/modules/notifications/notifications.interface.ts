@@ -154,7 +154,9 @@ export type LoadEvent =
       generatedAt: Date;
       expiresAt: Date;
     }
-  | { kind: 'pod_uploaded'; tenantId: string; loadId: string; at: Date }
+  /** The POD came in. `byDriver`: the driver sent it (app or WhatsApp photo), not a shipper user —
+   *  LS_N_0124 goes only for the shipper's side's upload. */
+  | { kind: 'pod_uploaded'; tenantId: string; loadId: string; at: Date; byDriver: boolean }
   /** LS_N_0040/0041 — staff rejected or accepted the pending E-POD at `at` (its podReviewedAt). */
   | {
       kind: 'pod_reviewed';

@@ -37,9 +37,9 @@ import {
   LoadNoticeStore,
   LoadPartner,
   NoticeContact,
+  PartnerBidderContact,
   NewTripNotice,
   NoticeLoad,
-  NoticeRecipientKind,
 } from './load-notices.interface';
 
 /** "Gurugram 122001" — the area (or city) and PIN, as on the offers. */
@@ -367,16 +367,24 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
     }));
   }
 
-  async listPartnerBidders(loadId: string): Promise<NoticeContact[]> {
+  async listPartnerBidders(loadId: string): Promise<PartnerBidderContact[]> {
     const sourcing = await this.dataSource
       .getRepository(LsSourcingEntity)
       .findOne({ where: { loadId }, select: { id: true } });
     if (!sourcing) return [];
     const bids = await this.dataSource.getRepository(LsPartnerBidEntity).find({
       where: { sourcingId: sourcing.id },
-      select: { id: true, partnerId: true },
+      select: { id: true, partnerId: true, vehicleNumber: true },
+      order: { createdAt: 'DESC' },
     });
-    const ids = [...new Set(bids.map((bid) => bid.partnerId))];
+    // Newest bid first: each partner's latest truck number wins.
+    const vehicleByPartner = new Map<string, string | null>();
+    for (const bid of bids) {
+      if (!vehicleByPartner.get(bid.partnerId)) {
+        vehicleByPartner.set(bid.partnerId, bid.vehicleNumber);
+      }
+    }
+    const ids = [...vehicleByPartner.keys()];
     if (ids.length === 0) return [];
     const partners = await this.dataSource
       .getRepository(LsPartnerEntity)
@@ -385,37 +393,7 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       id: partner.id,
       name: partner.name,
       phone: partner.phone,
+      vehicleNumber: vehicleByPartner.get(partner.id) ?? null,
     }));
-  }
-
-  async listWhatsappRecipients(
-    loadId: string,
-    kinds: readonly NoticeRecipientKind[],
-  ): Promise<(NoticeContact & { kind: NoticeRecipientKind })[]> {
-    if (kinds.length === 0) return [];
-    const rows = await this.dataSource.getRepository(MessageLogEntity).find({
-      where: {
-        loadId,
-        channel: 'whatsapp',
-        recipientKind: In([...kinds]),
-        recipientRefId: Not(IsNull()),
-        status: Not('suppressed'),
-      },
-      select: { recipientKind: true, recipientRefId: true, recipientName: true, address: true },
-      order: { createdAt: 'DESC' },
-    });
-    // Latest row first, so each recipient is reached at the number we last used for them.
-    const seen = new Map<string, NoticeContact & { kind: NoticeRecipientKind }>();
-    for (const row of rows) {
-      const key = `${row.recipientKind}:${row.recipientRefId}`;
-      if (seen.has(key)) continue;
-      seen.set(key, {
-        kind: row.recipientKind as NoticeRecipientKind,
-        id: row.recipientRefId!,
-        name: row.recipientName,
-        phone: row.address,
-      });
-    }
-    return [...seen.values()];
   }
 }

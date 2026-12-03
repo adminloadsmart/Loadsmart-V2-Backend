@@ -97,6 +97,12 @@ export const en = {
       title: 'Request declined',
       body: 'Your request to join {tenantName} was declined.',
     },
+    // LS_N_0133 — the load or its truck was cancelled.
+    tripCancelled: {
+      title: 'Trip cancelled',
+      body: "Don't go to {loadingPoint}. Truck {vehicleNumber} is no longer needed.",
+      theLoadingPoint: 'the loading point',
+    },
     documentRejected: {
       title: 'Send the {docType} again',
       body: "The photo wasn't accepted: {rejectReason}.",

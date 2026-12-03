@@ -12,7 +12,7 @@ import {
   LoadNoticeStore,
   NoticeContact,
   NoticeLoad,
-  NoticeRecipientKind,
+  PartnerBidderContact,
 } from './load-notices.interface';
 import { LoadPartyWhatsapp } from './load-party-whatsapp';
 
@@ -149,7 +149,10 @@ class FakeStore implements LoadNoticeStore {
   }
   liveBids = { count: 1, bestRate: '42000' as string | null };
   transporterBidders = [TRANSPORTER, { id: 'transporter-2', name: 'Other', phone: '9876500005' }];
-  partnerBidders = [PARTNER, { id: 'partner-2', name: 'Kaur Logistics', phone: '9876500006' }];
+  partnerBidders: PartnerBidderContact[] = [
+    { ...PARTNER, vehicleNumber: 'PB10AB1234' },
+    { id: 'partner-2', name: 'Kaur Logistics', phone: '9876500006', vehicleNumber: null },
+  ];
   async liveBidSummary() {
     return this.liveBids;
   }
@@ -170,10 +173,6 @@ class FakeStore implements LoadNoticeStore {
   }
   async listPartnerBidders() {
     return this.partnerBidders;
-  }
-  messaged: (NoticeContact & { kind: NoticeRecipientKind })[] = [];
-  async listWhatsappRecipients(_loadId: string, kinds: readonly NoticeRecipientKind[]) {
-    return this.messaged.filter((row) => kinds.includes(row.kind));
   }
 }
 
@@ -333,7 +332,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
   it('LS_N_0110 (partner, Loadsmart load) and LS_N_0123 (own transporter) once the memo is accepted', async () => {
     const { store, requests, notices } = setup();
     // Only the chosen bidders here (the "not chosen" messages have their own test).
-    store.partnerBidders = [PARTNER];
+    store.partnerBidders = [{ ...PARTNER, vehicleNumber: 'PB10AB1234' }];
     store.transporterBidders = [TRANSPORTER];
     store.load = loadOf({ route: 'loadsmart', awardedParty: 'loadsmart' });
     await notices.onLoadEvent({
@@ -384,6 +383,44 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
   });
 });
 
+describe('LoadPartyWhatsapp — load cancelled (LS_N_0118)', () => {
+  const cancelled = (loadId: string) => ({
+    kind: 'stage_changed' as const,
+    actorType: 'shipper' as const,
+    tenantId: TENANT,
+    loadId,
+    to: 'cancelled' as const,
+    at,
+  });
+
+  it('the truck owner and every bidder, once each, with the truck or "Not assigned"', async () => {
+    const { store, requests, notices } = setup();
+    await notices.onLoadEvent(cancelled('load-1'));
+    expect(requests.map((request) => [request.templateKey, request.recipient.refId])).toEqual([
+      ['LS_N_0118', 'transporter-1'],
+      ['LS_N_0118', 'transporter-2'],
+    ]);
+    expect(requests[0]!.variables).toEqual({
+      from_area: 'Gurugram 122001',
+      to_area: 'Ludhiana',
+      vehicle_no: 'PB10AB1234',
+    });
+    expect(requests[1]!.variables.vehicle_no).toBe('Not assigned');
+
+    store.load = loadOf({ id: 'load-2', route: 'loadsmart', awardedParty: 'loadsmart' });
+    await notices.onLoadEvent(cancelled('load-2'));
+    expect(requests.slice(2).map((request) => request.recipient.refId)).toEqual([
+      'partner-1',
+      'partner-2',
+    ]);
+    expect(requests[3]!.variables.vehicle_no).toBe('Not assigned');
+
+    store.load = loadOf({ id: 'load-3', postingType: 'own_fleet', route: 'own_fleet' });
+    await notices.onLoadEvent(cancelled('load-3'));
+    expect(requests).toHaveLength(4);
+  });
+});
+
 describe('LoadPartyWhatsapp — papers, POD and payments', () => {
   it('LS_N_0130: papers approved on a Loadsmart load → the driver, held when on the app', async () => {
     const { store, requests, notices } = setup();
@@ -408,16 +445,96 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
     });
   });
 
-  it('LS_N_0124: POD uploaded on an own-transporter load; never on a Loadsmart load', async () => {
+  it('LS_N_0124: the shipper uploaded the POD on an own-transporter load; never by the driver or on a Loadsmart load', async () => {
     const { store, requests, notices } = setup();
-    await notices.onLoadEvent({ kind: 'pod_uploaded', tenantId: TENANT, loadId: 'load-1', at });
+    const podUploaded = (loadId: string, byDriver: boolean) =>
+      notices.onLoadEvent({ kind: 'pod_uploaded', tenantId: TENANT, loadId, at, byDriver });
+    store.load = loadOf({ elrNumber: 'LR-77' });
+    await podUploaded('load-1', true);
+    expect(requests).toHaveLength(0);
+    await podUploaded('load-1', false);
     expect(requests[0]).toMatchObject({
       templateKey: 'LS_N_0124',
       recipient: { kind: 'transporter' },
+      variables: {
+        lr_no: 'LR-77',
+        shipper_name: 'ABC Steels',
+        vehicle_no: 'PB10AB1234',
+        origin: 'Gurugram 122001',
+        destination: 'Ludhiana',
+      },
     });
     store.load = loadOf({ id: 'load-2', route: 'loadsmart' });
-    await notices.onLoadEvent({ kind: 'pod_uploaded', tenantId: TENANT, loadId: 'load-2', at });
+    await podUploaded('load-2', false);
     expect(requests).toHaveLength(1);
+  });
+
+  it('LS_N_0125: the issue settled on an own-transporter load, with "0" when there is no deduction', async () => {
+    const { store, requests, notices } = setup();
+    const delivered = (loadId: string) =>
+      notices.onLoadEvent({
+        kind: 'stage_changed',
+        actorType: 'shipper',
+        tenantId: TENANT,
+        loadId,
+        to: 'delivered_ok',
+        at,
+      });
+    // A clean POD reaches Delivered OK too: no settlement, no message.
+    store.load = loadOf({ route: 'own_transporter' });
+    await delivered('load-1');
+    expect(requests).toHaveLength(0);
+    const settled = {
+      route: 'own_transporter',
+      shortageOrDamage: 'shortage',
+      deliveryIssueSettledAt: at,
+      elrNumber: 'LR-77',
+    } as const;
+    store.load = loadOf({ ...settled, deliveryIssueDeductionAmount: '4500.00' });
+    await delivered('load-1');
+    expect(requests[0]).toMatchObject({
+      templateKey: 'LS_N_0125',
+      recipient: { kind: 'transporter' },
+      variables: {
+        lr_no: 'LR-77',
+        shipper_name: 'ABC Steels',
+        vehicle_no: 'PB10AB1234',
+        issue_type: 'Shortage',
+        deduction_amount: '4,500',
+      },
+    });
+    store.load = loadOf({ ...settled, id: 'load-2', deliveryIssueDeductionAmount: null });
+    await delivered('load-2');
+    expect(requests[1]!.variables.deduction_amount).toBe('0');
+    store.load = loadOf({ ...settled, id: 'load-3', route: 'loadsmart' });
+    await delivered('load-3');
+    expect(requests).toHaveLength(2);
+  });
+
+  it('LS_N_0133: the driver from before the cancel, held when on the app', async () => {
+    const { store, requests, notices } = setup();
+    const trip = {
+      driverId: null,
+      driverName: 'Ramesh',
+      driverPhone: '9876500003',
+      vehicleNumber: 'PB10AB1234',
+    };
+    // A truck cancel clears the load's driver; the notice still names them.
+    store.load = loadOf({ driverName: null, driverNumber: null, vehicleNumber: null });
+    await notices.notify({ kind: 'trip_cancelled', tenantId: TENANT, loadId: 'load-1', trip });
+    expect(requests[0]).toMatchObject({
+      templateKey: 'LS_N_0133',
+      recipient: { kind: 'driver', refId: '9876500003', phone: '9876500003' },
+      variables: { vehicle_no: 'PB10AB1234', origin: 'Gurugram 122001' },
+      driverHasApp: false,
+    });
+    // Once per driver and load.
+    await notices.notify({ kind: 'trip_cancelled', tenantId: TENANT, loadId: 'load-1', trip });
+    expect(requests).toHaveLength(1);
+    store.hasApp = true;
+    store.load = loadOf({ id: 'load-2' });
+    await notices.notify({ kind: 'trip_cancelled', tenantId: TENANT, loadId: 'load-2', trip });
+    expect(requests[1]).toMatchObject({ templateKey: 'LS_N_0133', driverHasApp: true });
   });
 
   it('POD approved with damage on a Loadsmart load: LS_N_0114 then LS_N_0115 with the due date', async () => {
@@ -498,7 +615,13 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
       notices.notify({ kind: 'original_pod_received', tenantId: TENANT, loadId: 'load-1' }),
     ).resolves.toBeUndefined();
     await expect(
-      notices.onLoadEvent({ kind: 'pod_uploaded', tenantId: TENANT, loadId: 'load-1', at }),
+      notices.onLoadEvent({
+        kind: 'pod_uploaded',
+        tenantId: TENANT,
+        loadId: 'load-1',
+        at,
+        byDriver: false,
+      }),
     ).resolves.toBeUndefined();
   });
 });

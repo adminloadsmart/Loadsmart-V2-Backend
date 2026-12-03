@@ -93,6 +93,16 @@ const RENDERERS: DriverMessageRenderers = {
       rejectReason: params.rejectReason,
     }),
   }),
+  // LS_N_0133 — title `Trip cancelled`, body `Don't go to {{loading_point}}. Truck
+  // {{vehicle_no}} is no longer needed.`; the app's See my trips opens the trip list.
+  'driver.trip.cancelled': (params, locale) => ({
+    title: t(locale, 'driverNotifications.tripCancelled.title'),
+    body: t(locale, 'driverNotifications.tripCancelled.body', {
+      loadingPoint:
+        params.loadingPoint ?? t(locale, 'driverNotifications.tripCancelled.theLoadingPoint'),
+      vehicleNumber: params.vehicleNumber ?? params.loadCode,
+    }),
+  }),
   'driver.account.invited': (params, locale) => ({
     title: t(locale, 'driverNotifications.invited.title'),
     body: t(locale, 'driverNotifications.invited.body', { ...params }),

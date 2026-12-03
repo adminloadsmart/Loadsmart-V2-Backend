@@ -285,6 +285,16 @@ export const SHIPPER_VISIBLE_RECIPIENT_KINDS: readonly MessageRecipientKind[] = 
 export const SHIPPER_NAME_FALLBACK = 'your customer';
 /** A template variable can't be empty (MSG91 / Meta reject an empty parameter). */
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
+/** LS_N_0118's {{vehicle_no}} for a bidder whose bid names no truck yet (user, 3 Dec). */
+export const LOAD_CANCELLED_NO_TRUCK = 'Not assigned';
+/** LS_N_0125's {{issue_type}}: the delivery issue noted on the POD. */
+export const ISSUE_TYPE_LABELS: Readonly<Record<string, string>> = {
+  shortage: 'Shortage',
+  damage: 'Damage',
+  wet: 'Wet goods',
+  both: 'Shortage and damage',
+  pilferage: 'Pilferage',
+};
 
 /** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
  *  The tracking team will supply the code; until then a fixed value keeps the button valid. */

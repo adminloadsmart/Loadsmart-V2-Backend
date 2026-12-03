@@ -264,7 +264,7 @@ export const STAGE_CHANGED_CARD_LABELS: Partial<Record<LoadStatus, string>> = {
   // in_transit_loading has its own card: LS_N_0072 load.trip_started.
   invoice_generated: 'Invoice generated',
   payment: 'Payment received, being verified',
-  cancelled: 'Load cancelled',
+  // cancelled has its own card: LS_N_0101 load.load_cancelled.
 };
 
 /** LS_N_0094 — the "Record the advance" reminder, the next day if nothing is recorded. */

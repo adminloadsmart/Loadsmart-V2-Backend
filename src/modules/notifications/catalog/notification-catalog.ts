@@ -486,6 +486,14 @@ export interface TripStartedContext extends LoadSummary {
   createdBy?: string | null;
 }
 
+/** LS_N_0101 — the shipper cancelled the load (or Super Admin approved the request). */
+export interface LoadCancelledContext extends LoadSummary {
+  /** When it was cancelled (ISO) — the stage move's time. */
+  cancelledAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
 /** LS_N_0071 — the shipper accepted the load memo: the truck is assigned. */
 export interface TruckAssignedContext extends LoadSummary {
   memoId: string;
@@ -2523,6 +2531,34 @@ export const NOTIFICATION_CATALOG = {
           ...loadMetadataOf(context),
           started_at: context.startedAt,
           cta_label: 'Track truck',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0101 — the load was cancelled (every route): in app to the account and the poster, once.
+  // Brokers / transporters hear on WhatsApp (LS_N_0118), the driver separately (LS_N_0133).
+  'load.load_cancelled': {
+    label: 'Load cancelled',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'A load was cancelled.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadCancelledContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: LoadCancelledContext) => context.loadId,
+    buildContent: (context: LoadCancelledContext) => {
+      const loadRef = context.loadCode ?? 'Your load';
+      return {
+        title: 'Load cancelled',
+        body: `${loadRef} is cancelled. We've told the transporter and stopped tracking.`,
+        highlights: [loadRef],
+        metadata: {
+          ...loadMetadataOf(context),
+          cancelled_at: context.cancelledAt,
+          cta_label: 'View load',
           cta_path: `/loads/${context.loadId}`,
         },
       };
