@@ -154,4 +154,24 @@ export function registerContractOpenApi(registry: OpenAPIRegistry): void {
       409: { description: 'In use by a running load', ...errorContent },
     },
   });
+  registry.registerPath({
+    method: 'post',
+    path: `${BASE}/{contractId}/restore`,
+    tags: [TAGS.MASTERS],
+    operationId: 'masters.restoreContract',
+    ...permissionGated(
+      [MASTERS_WRITE],
+      'Restore a deleted contract. Requires masters.write. Its transporter must be active, and ' +
+        'the lane rules are checked again.',
+    ),
+    request: { params: contractValidators.restore.shape.params },
+    responses: {
+      200: { description: 'Restored contract' },
+      404: { description: 'Not found', ...errorContent },
+      409: {
+        description: 'Not archived, transporter inactive, or lane rule violated',
+        ...errorContent,
+      },
+    },
+  });
 }
