@@ -320,7 +320,10 @@ export type CallParty = (typeof CALL_PARTIES)[number];
 
 /** Outcome of a call: not picked up / picked up / a price was given. */
 export const CALL_OUTCOMES = ['not_picked_up', 'picked_up', 'price'] as const;
-export type CallOutcome = (typeof CALL_OUTCOMES)[number];
+/** LS_N_0083 — a "Call driver" tap from a notification: the dialler opened, nothing more is
+ *  known (not offered on the Log a call form). */
+export const CALL_DIALLED_OUTCOME = 'dialled';
+export type CallOutcome = (typeof CALL_OUTCOMES)[number] | typeof CALL_DIALLED_OUTCOME;
 
 /** Who logged a call: the shipper's own team, or one of Loadsmart's teams. */
 export const CALL_TEAMS = [

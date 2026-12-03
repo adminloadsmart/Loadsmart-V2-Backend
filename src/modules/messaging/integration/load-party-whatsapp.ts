@@ -9,6 +9,7 @@ import { LoadStatus } from '../../loads/utils/loads.types';
 import {
   FailedCheck,
   CancelledTrip,
+  EwayBillAtRiskNotice,
   LoadPartyNotice,
   LoadPartyNotifier,
 } from '../../loads/utils/load-party-notifier.interface';
@@ -34,8 +35,11 @@ import {
   POD_ISSUE_LABELS,
   DOCUMENT_ID_VARIABLE,
   DRIVER_DOCUMENT_NAMES,
+  EWB_CHECK_VARIABLE,
   ISSUE_TYPE_LABELS,
+  ADD_RECEIVER_REMINDER_BEFORE_MS,
   LOAD_CANCELLED_NO_TRUCK,
+  SEND_POD_REMINDER_AFTER_MS,
   PDF_FILE_PATTERN,
   TEMPLATE_VALUE_NOT_GIVEN,
   TRACKING_CODE_PENDING,
@@ -52,7 +56,11 @@ import {
   MemoReminderScheduler,
   FileLinker,
   LoadCancelledTarget,
+  LoadNoticeReminderJob,
+  LoadNoticeReminderScheduler,
   LoadNoticeStore,
+  ReceiverReminderHook,
+  TripEtaLookup,
   NoticeContact,
   NoticeLoad,
   NoticeSendOptions,
@@ -100,7 +108,28 @@ export class LoadPartyWhatsapp {
     private readonly scheduleTruckCheckReminder?: MemoReminderScheduler,
     /** BID-T9 30 minutes after LS_N_0121. */
     private readonly scheduleDetailsReminder?: DetailsReminderScheduler,
+    /** LS_N_0132 again 3 h after arrival; LS_N_0081 again 4 h before the ETA. */
+    private readonly scheduleLoadNoticeReminder?: LoadNoticeReminderScheduler,
+    /** Tracking's ETA at the drop (LS_N_0080's {{eta}}, LS_N_0081's reminder time). */
+    private readonly tripEta?: TripEtaLookup,
   ) {}
+
+  private receiverReminderHook?: ReceiverReminderHook;
+
+  /** LS_N_0081 — the in-app reminder, raised with the WhatsApp one (notifications module). */
+  setReceiverReminderHook(hook: ReceiverReminderHook): void {
+    this.receiverReminderHook = hook;
+  }
+
+  /** The delayed LS_N_0132 / LS_N_0081 ask (whatsapp-schedules queue). Never throws. */
+  async runLoadNoticeReminder(job: LoadNoticeReminderJob): Promise<void> {
+    try {
+      if (job.kind === 'send_pod') await this.sendPod(job.tenantId, job.loadId);
+      else await this.addReceiver(job.tenantId, job.loadId, true);
+    } catch (error) {
+      this.logger.error(`[messaging] ${job.kind} reminder for load ${job.loadId} failed`, error);
+    }
+  }
 
   /** Load events (LoadStageService / LoadService / LoadBidService) → the notices they trigger. */
   readonly onLoadEvent: LoadEventNotifier = async (event: LoadEvent) => {
@@ -223,6 +252,11 @@ export class LoadPartyWhatsapp {
         return this.bidRejected(event.tenantId, event.loadId, event.bidId);
       case 'assigned':
         return this.bidAccepted(event.tenantId, event.loadId);
+      case 'in_transit':
+        await this.goodsOnTheWay(event.tenantId, event.loadId);
+        return this.addReceiver(event.tenantId, event.loadId, false);
+      case 'reached_delivery_point':
+        return this.truckAtDrop(event.tenantId, event.loadId);
       case 'pod_uploaded':
         if (event.byDriver) return;
         return this.podUploaded(event.tenantId, event.loadId);
@@ -232,6 +266,95 @@ export class LoadPartyWhatsapp {
       default:
         return;
     }
+  }
+
+  /** LS_N_0080: the load entered In-transit for unloading — every shipper user, once, with the
+   *  live tracking link (a placeholder code until Tracking supplies it; user, 3 Dec). */
+  private async goodsOnTheWay(tenantId: string, loadId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    if (!notice) return;
+    const { load } = notice;
+    const etaAt = (await this.tripEta?.(tenantId, loadId)) ?? null;
+    for (const user of await this.store.listAccountUsersWithPhone(tenantId)) {
+      await this.send(
+        notice,
+        'LS_N_0080',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(load.elrNumber),
+          vehicle_no: valueOr(load.vehicleNumber),
+          origin: notice.origin,
+          eta: formatReportingTime(etaAt),
+          tracking_code: TRACKING_CODE_PENDING,
+        },
+        { once: true },
+      );
+    }
+  }
+
+  /** LS_N_0081: In-transit for unloading with no unloading contact or appointment — every shipper
+   *  user is asked for the receiver, once; then again 4 h before the ETA (else the deliver-by
+   *  time) while still missing, with the in-app reminder (user, 3 Dec). */
+  private async addReceiver(tenantId: string, loadId: string, reminder: boolean): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load || load.status !== 'in_transit_unloading') return;
+    if (load.unloadingContactPhone || load.unloadingAppointmentId) return;
+    // The reminder job is one per load (its job id), so only the first ask is `once`.
+    for (const user of await this.store.listAccountUsersWithPhone(tenantId)) {
+      await this.send(
+        notice,
+        'LS_N_0081',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(load.elrNumber),
+          vehicle_no: valueOr(load.vehicleNumber),
+          destination: notice.destination,
+        },
+        { once: !reminder },
+      );
+    }
+    if (reminder) {
+      await this.receiverReminderHook?.(tenantId, loadId);
+      return;
+    }
+    const dueAt = (await this.tripEta?.(tenantId, loadId)) ?? notice.deliverByAt;
+    if (!dueAt || !this.scheduleLoadNoticeReminder) return;
+    const delayMs = dueAt.getTime() - ADD_RECEIVER_REMINDER_BEFORE_MS - this.now().getTime();
+    await this.scheduleLoadNoticeReminder(
+      { tenantId, loadId, kind: 'add_receiver' },
+      Math.max(delayMs, 0),
+    );
+  }
+
+  /** LS_N_0132 on arrival at the unloading point, and its 3 h reminder. */
+  private async truckAtDrop(tenantId: string, loadId: string): Promise<void> {
+    await this.sendPod(tenantId, loadId);
+    await this.scheduleLoadNoticeReminder?.(
+      { tenantId, loadId, kind: 'send_pod' },
+      SEND_POD_REMINDER_AFTER_MS,
+    );
+  }
+
+  /** LS_N_0132: the driver is asked for the POD while the truck is at the unloading point with
+   *  none in. WhatsApp only when the driver isn't on the driver app (the app gets the push). */
+  private async sendPod(tenantId: string, loadId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load?.driverNumber) return;
+    if (load.status !== 'reached_unloading' || load.podFileKey) return;
+    await this.send(
+      notice,
+      'LS_N_0132',
+      {
+        kind: 'driver',
+        refId: load.driverId ?? load.driverNumber,
+        name: load.driverName,
+        phone: load.driverNumber,
+      },
+      { lr_no: valueOr(load.elrNumber), vehicle_no: valueOr(load.vehicleNumber) },
+      { driverHasApp: await this.store.driverHasApp(load.driverNumber) },
+    );
   }
 
   /** LS_N_0107 (Loadsmart's bid, to the partner behind it) / LS_N_0121 (a transporter's bid). */
@@ -439,6 +562,28 @@ export class LoadPartyWhatsapp {
     );
   }
 
+  /** LS_N_0084: the e-way bill ends before the truck reaches the destination — every shipper
+   *  user, at each check (12 h and 4 h before expiry; the trigger's dedupe keeps each check once). */
+  private async ewayBillAtRisk(alert: EwayBillAtRiskNotice): Promise<void> {
+    const notice = await this.store.findLoad(alert.tenantId, alert.loadId);
+    if (!notice) return;
+    const { load } = notice;
+    const check = `${alert.expiresAt}-${alert.step}`;
+    for (const user of await this.store.listAccountUsersWithPhone(alert.tenantId)) {
+      const earlier = await this.store.sentVariables(load.id, 'LS_N_0084', user.id);
+      if (earlier.some((sent) => sent[EWB_CHECK_VARIABLE] === check)) continue;
+      await this.send(notice, 'LS_N_0084', this.shipperRecipient(user), {
+        lr_no: valueOr(load.elrNumber),
+        vehicle_no: valueOr(load.vehicleNumber),
+        ewb_expiry: formatReportingTime(new Date(alert.expiresAt)),
+        destination: notice.destination,
+        eta: formatReportingTime(alert.etaAt ? new Date(alert.etaAt) : null),
+        // Not in the template: which check this is.
+        [EWB_CHECK_VARIABLE]: check,
+      });
+    }
+  }
+
   /** LS_N_0125: the shipper settled the delivery issue (own transporter, indent) — the load left
    *  Delivered with issues for Delivered OK with a settlement on record. Once. */
   private async issueSettled(tenantId: string, loadId: string): Promise<void> {
@@ -644,6 +789,8 @@ export class LoadPartyWhatsapp {
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
+      case 'eway_bill_at_risk':
+        return this.ewayBillAtRisk(notice);
       case 'trip_cancelled':
         return this.tripCancelled(notice.tenantId, notice.loadId, notice.trip);
       case 'document_rejected':

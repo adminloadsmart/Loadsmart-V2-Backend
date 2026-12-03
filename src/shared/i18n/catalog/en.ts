@@ -119,11 +119,10 @@ export const en = {
       stamped_invoice: 'stamped invoice',
       damage_photo: 'damage photo',
     },
+    // LS_N_0132 "Send the POD" (artifact copy).
     podReminder: {
-      title: 'Upload the E-POD',
-      body: 'Load {loadCode} is at the unloading point. Upload the POD front and back once unloading is done.',
-      bodyWithVehicle:
-        'Load {loadCode} ({vehicleNumber}) is at the unloading point. Upload the POD front and back once unloading is done.',
+      title: 'Send the POD',
+      body: 'After unloading, take photos of the POD, front and back.',
     },
     loadAssigned: {
       title: 'New load assigned',

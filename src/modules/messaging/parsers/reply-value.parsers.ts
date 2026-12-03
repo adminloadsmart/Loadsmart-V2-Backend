@@ -7,11 +7,18 @@ import {
   LIST_ROW_ID_PREFIX,
   LOAD_CODE_IN_TEXT_PATTERN,
   RATE_FORM_FIELDS,
+  RECEIVER_FORM_FIELDS,
   TRUCK_FORM_FIELDS,
   RATE_SUFFIX_MULTIPLIER,
   TYPED_RATE_RANGE,
 } from '../messaging.constants';
-import { OFFER_ACTIONS, OfferAction, RateFormReply, ReplyValueKind } from '../messaging.types';
+import {
+  OFFER_ACTIONS,
+  OfferAction,
+  RateFormReply,
+  ReceiverFormReply,
+  ReplyValueKind,
+} from '../messaging.types';
 
 const onlyDigits = (value: string): string => value.replace(/\D/g, '');
 
@@ -241,4 +248,17 @@ export function parseRateForm(response: Record<string, unknown> | null): RateFor
 export function parseTruckForm(response: Record<string, unknown> | null): string | null {
   const rawTruck = response?.[TRUCK_FORM_FIELDS.truckNumber];
   return typeof rawTruck === 'string' ? (findTruckNumber(rawTruck)?.truckNumber ?? null) : null;
+}
+
+/** The receiver form's answer (WhatsApp Flow ls_receiver_form, LS_N_0081): the name, and the
+ *  mobile as 10 digits — null where a field is empty or the mobile isn't a valid one. */
+export function parseReceiverForm(response: Record<string, unknown> | null): ReceiverFormReply {
+  const rawName = response?.[RECEIVER_FORM_FIELDS.name];
+  const rawPhone = response?.[RECEIVER_FORM_FIELDS.phone];
+  const name = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : null;
+  const digits =
+    typeof rawPhone === 'string' || typeof rawPhone === 'number'
+      ? onlyDigits(String(rawPhone)).slice(-INDIAN_MOBILE_DIGITS)
+      : '';
+  return { name, phone: INDIAN_MOBILE_PATTERN.test(digits) ? digits : null };
 }

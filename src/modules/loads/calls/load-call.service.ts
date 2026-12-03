@@ -1,7 +1,8 @@
 import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../../shared/errors';
 import { NotificationTriggers } from '../../notifications/notifications.interface';
 import { LoadActivityService } from '../activity/load-activity.service';
-import { CallOutcome, LoadsmartCallTeam } from '../utils/loads.types';
+import { CALL_DIALLED_OUTCOME, CallOutcome, LoadsmartCallTeam } from '../utils/loads.types';
+import { DIALLED_FROM_NOTIFICATION_NOTE } from './load-call.constants';
 import { CallPartyRef, LoadCallEntity } from './load-call.entity';
 import { LoadCallRepository } from './load-call.repository';
 
@@ -63,6 +64,30 @@ export class LoadCallService {
           { delayMs: Math.max(1, call.reminderAt.getTime() - this.now().getTime()) },
         );
       }
+      return (await this.toViews([call]))[0];
+    } catch (error) {
+      rethrow(error, 'Failed to log the call');
+    }
+  }
+
+  /** LS_N_0083 — a shipper user tapped "Call driver" on a notification: the call is logged (the
+   *  dialler opened; the outcome isn't known) with the load's driver, and noted on the timeline. */
+  async logDriverDialled(tenantId: string, userId: string, loadId: string): Promise<CallView> {
+    try {
+      const load = await this.repository.findLoad(loadId, tenantId);
+      if (!load) throw new NotFoundError(`Load ${loadId} not found`);
+      if (!load.driverNumber) throw new ConflictError('This load has no driver number to call');
+      const call = await this.save(load.tenantId, userId, loadId, 'shipper', {
+        parties: [
+          {
+            role: 'driver',
+            ...(load.driverName ? { name: load.driverName } : {}),
+            phone: load.driverNumber,
+          },
+        ],
+        notes: DIALLED_FROM_NOTIFICATION_NOTE,
+        outcome: CALL_DIALLED_OUTCOME,
+      });
       return (await this.toViews([call]))[0];
     } catch (error) {
       rethrow(error, 'Failed to log the call');

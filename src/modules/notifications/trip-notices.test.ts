@@ -243,30 +243,17 @@ describe('tracking trip notices → notifications', () => {
     expect(dev.body).toContain('Dewas bypass');
   });
 
-  it('trip.delivery_late queues LS_N_0030', async () => {
+  it("trip.delivery_late is ignored: LS_N_0082 comes from the backend's own check", async () => {
     const { enqueue, handlers } = setup();
     await handlers['trip.delivery_late']!(
       event('trip.delivery_late', {
         loadId: 'load-1',
         sequence: 2,
         delayMin: 3000,
-        etaAt: AT,
         promisedAt: AT,
-        delayCause: 'deviation',
-        causeMin: 240,
-        speedKmh: 30,
       }),
     );
-    expect(enqueue).toHaveBeenCalledWith('load.delivery_late', 'tenant-1', {
-      loadId: 'load-1',
-      sequence: 2,
-      delayMin: 3000,
-      etaAt: AT,
-      promisedAt: AT,
-      delayCause: 'deviation',
-      causeMin: 240,
-      speedKmh: 30,
-    });
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it('notices missing their load are skipped', async () => {
@@ -358,32 +345,22 @@ describe('LS_N_0028 / 0029 / 0030 content', () => {
     expect(lastLocationOf(null, null)).toBe('the start of this trip (no GPS received since)');
   });
 
-  it('delivery late: personalised copy, reason and SMS/WhatsApp variables', () => {
-    const content = NOTIFICATION_CATALOG['load.delivery_late'].buildContent(
-      {
-        ...load,
-        consignee: 'Sundram Buildwell',
-        sequence: 1,
-        delayMin: 26 * 60,
-        etaAt: AT,
-        promisedAt: AT,
-        delayCause: 'halts',
-        causeMin: 9 * 60,
-        speedKmh: 28,
-        destination: 'Bhiwandi',
-      },
-      recipient,
-    );
-    expect(content.title).toBe('LD-4521 will reach Bhiwandi 1 day 2 h late');
-    expect(content.body).toMatch(
-      /^Priya, HR55QL8450 is now expected at Sundram Buildwell on .+ against a commitment of .+\. Main reason: long halts on the way \(9 h stopped\)\. Tell the consignee or move the delivery slot\.$/,
-    );
+  it('LS_N_0082 running late: the artifact copy and Track truck', () => {
+    const content = NOTIFICATION_CATALOG['load.delivery_late'].buildContent({
+      ...load,
+      sequence: 1,
+      delayMin: 26 * 60,
+      etaAt: AT,
+      promisedAt: AT,
+    });
+    expect(content.title).toBe('LD-4521 is running late');
+    expect(content.body).toMatch(/^New ETA .+\. Promised .+\.$/);
     expect(content.metadata).toMatchObject({
-      first_name: 'Priya',
       load_code: 'LD-4521',
-      consignee: 'Sundram Buildwell',
       delay: '1 day 2 h',
-      cta_label: 'Notify consignee',
+      delay_minutes: '1560',
+      late_sequence: '1',
+      cta_label: 'Track truck',
     });
   });
 });

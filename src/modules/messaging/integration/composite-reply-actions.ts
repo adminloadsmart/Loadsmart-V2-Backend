@@ -3,6 +3,7 @@ import {
   MessageRecipientKind,
   OfferAction,
   RateFormReply,
+  ReceiverFormReply,
   RecipientLoadStage,
   ReplyValueKind,
 } from '../messaging.types';
@@ -16,6 +17,7 @@ import {
   SenderIdentity,
 } from '../router/reply-router.ports';
 import { TruckAvailabilityActions } from './truck-availability-actions';
+import { ReceiverFormActions } from './receiver-form-actions';
 import { TruckReplacementActions } from './truck-replacement-actions';
 
 /**
@@ -30,7 +32,19 @@ export class CompositeReplyActions implements ReplyActions {
     private readonly truckAvailability?: TruckAvailabilityActions,
     /** LS_N_0108 new truck forms — the same for brokers and transporters. */
     private readonly truckReplacement?: TruckReplacementActions,
+    /** LS_N_0081 receiver forms — shipper users. */
+    private readonly receiverForm?: ReceiverFormActions,
   ) {}
+
+  async applyReceiverForm(
+    context: RecipientLoadContext,
+    receiver: ReceiverFormReply,
+  ): Promise<ActionOutcome> {
+    if (!this.receiverForm) {
+      return { resolution: 'needs_review', note: 'receiver forms are not taken on WhatsApp' };
+    }
+    return this.receiverForm.applyReceiverForm(context, receiver);
+  }
 
   async applyTruckReplacement(
     context: RecipientLoadContext,

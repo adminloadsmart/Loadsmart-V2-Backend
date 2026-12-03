@@ -115,14 +115,11 @@ const RENDERERS: DriverMessageRenderers = {
     title: t(locale, 'driverNotifications.joinRejected.title'),
     body: t(locale, 'driverNotifications.joinRejected.body', { ...params }),
   }),
-  'driver.trip.pod_reminder': (params, locale) => ({
+  // LS_N_0132 — title `Send the POD`, body `After unloading, take photos of the POD, front and
+  // back.`; the app's Upload POD opens the load's POD upload.
+  'driver.trip.pod_reminder': (_params, locale) => ({
     title: t(locale, 'driverNotifications.podReminder.title'),
-    body: params.vehicleNumber
-      ? t(locale, 'driverNotifications.podReminder.bodyWithVehicle', {
-          loadCode: params.loadCode,
-          vehicleNumber: params.vehicleNumber,
-        })
-      : t(locale, 'driverNotifications.podReminder.body', { loadCode: params.loadCode }),
+    body: t(locale, 'driverNotifications.podReminder.body'),
   }),
   'load.assigned': loadAssignedText,
   'load.loading_contact_changed': (params, locale) => ({

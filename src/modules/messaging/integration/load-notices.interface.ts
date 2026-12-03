@@ -9,6 +9,7 @@ import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadPaymentEntity } from '../../loads/entities/load-payment.entity';
 import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
 import { AcceptMemoInput } from '../../loads/utils/load-memo.interface';
+import type { UnloadingDetailsInput } from '../../loads/utils/load.interface';
 import { LsPartnerPaymentEntity } from '../../loadsmart-ops/entities/ls-partner-payment.entity';
 import { InboundResolution } from '../messaging.types';
 import type { OutboundRecipient } from '../outbound/outbound-message.service';
@@ -52,6 +53,8 @@ export interface NoticeLoad {
   destinationQuery: string;
   /** When the truck must report at pickup. */
   reportingAt: Date | null;
+  /** The posting's deliver-by time — LS_N_0081's reminder falls back to it with no ETA. */
+  deliverByAt: Date | null;
   /** "32 ft" ({{truck_type}}). */
   truckLabel: string;
 }
@@ -253,6 +256,16 @@ export interface TruckReplacementGateway {
   ): Promise<unknown>;
 }
 
+/** LS_N_0081's receiver form: saves the receiver on the load (LoadService.setUnloadingDetails). */
+export interface ReceiverContactGateway {
+  setUnloadingDetails(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    input: UnloadingDetailsInput,
+  ): Promise<unknown>;
+}
+
 /** BID-T9's automatic reminder after LS_N_0121 — one per load. */
 export interface DetailsReminderJob {
   tenantId: string;
@@ -260,6 +273,27 @@ export interface DetailsReminderJob {
 }
 
 export type DetailsReminderScheduler = (job: DetailsReminderJob, delayMs: number) => Promise<void>;
+
+/** The delayed WhatsApp asks on a load: LS_N_0132 Send the POD (3 h after arrival) and LS_N_0081
+ *  Add the receiver (4 h before the ETA). One job per load and kind. */
+export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver';
+
+export interface LoadNoticeReminderJob {
+  tenantId: string;
+  loadId: string;
+  kind: LoadNoticeReminderKind;
+}
+
+export type LoadNoticeReminderScheduler = (
+  job: LoadNoticeReminderJob,
+  delayMs: number,
+) => Promise<void>;
+
+/** Tracking's projected arrival at the drop; null when it has none (LS_N_0080's {{eta}}). */
+export type TripEtaLookup = (tenantId: string, loadId: string) => Promise<Date | null>;
+
+/** LS_N_0081's in-app reminder (load.add_receiver_reminder), raised when the WhatsApp one goes. */
+export type ReceiverReminderHook = (tenantId: string, loadId: string) => Promise<void>;
 
 /** MEMO-01 answers from the truck's broker / transporter (LoadMemoService). */
 export interface TruckAvailabilityGateway {

@@ -211,38 +211,14 @@ export function createTrackingEventHandlers(
         lastLng: finiteOrNull(event.payload.lastLng),
       });
     },
-    // LS_N_0030 — the projected delay passed the company's limit, or doubled since the last one.
-    'trip.delivery_late': async (event) => {
-      const loadId = stringOf(event.payload.loadId);
-      const delayMin = Number(event.payload.delayMin);
-      const sequence = Number(event.payload.sequence);
-      const promisedAt = dateOf(event.payload.promisedAt);
-      if (
-        !loadId ||
-        !event.tenantId ||
-        !promisedAt ||
-        !Number.isFinite(delayMin) ||
-        !Number.isInteger(sequence)
-      ) {
-        console.warn(`tracking event ${event.eventId}: trip.delivery_late missing fields`);
-        return;
-      }
-      const cause = stringOf(event.payload.delayCause);
-      await triggers.enqueue('load.delivery_late', event.tenantId, {
-        loadId,
-        sequence,
-        delayMin,
-        etaAt: dateOf(event.payload.etaAt)?.toISOString() ?? null,
-        promisedAt: promisedAt.toISOString(),
-        delayCause: cause === 'halts' || cause === 'deviation' ? cause : 'slow_progress',
-        causeMin: finiteOrNull(event.payload.causeMin),
-        speedKmh: finiteOrNull(event.payload.speedKmh),
-      });
-    },
-    // LS_N_0027 — tracking's HALT-GPS / HALT-SIM alert (raised 30 min into an in-transit halt;
-    // SIM's up to one poll interval later). Queues the
-    // halt's 2 h and 6 h checks; each re-checks at send time that the truck is still standing
-    // there, outside a known stop, with the ETA slipping (load-alerts.ts vehicleHalted). The
+    // LS_N_0082 now comes from the backend's own 15-minute check of tracking's ETA against the
+    // promised time (late-delivery/late-delivery-check.ts; user, 3 Dec). Tracking's notice, which
+    // waits for the company's limit, is no longer turned into a card.
+    'trip.delivery_late': async () => undefined,
+    // LS_N_0083 — tracking's HALT-GPS / HALT-SIM alert (raised 30 min into an in-transit halt;
+    // SIM's up to one poll interval later). Queues the halt's one check, 30 min in; it re-checks
+    // at send time that the truck is still standing there, outside a known stop, on an own-route
+    // load (load-alerts.ts vehicleHalted). The
     // payload is tracking's alert row (snake_case). The SIM rules' alerts (INACT-SIM no SIM
     // location for 60 min, DELAY-SIM late delivery, DEV-SIM off route, NIGHT-SIM night driving) each queue one basic
     // notice at once (the resolver re-checks the load is still running); other rules' alerts
@@ -367,7 +343,7 @@ export function createTrackingEventHandlers(
             anchorLat,
             anchorLng,
             stopPlaceKind: stopPlaceKindOf(details.stopPlaceKind),
-            // SIM positions are coarse: the 2 h / 6 h "still there" check allows a wider radius.
+            // SIM positions are coarse: the "still there" check allows a wider radius.
             ...(event.payload.rule_id === 'HALT-SIM' ? { sim: true } : {}),
             step,
           },

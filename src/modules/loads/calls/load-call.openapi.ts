@@ -29,6 +29,23 @@ export function registerLoadCallOpenApi(registry: OpenAPIRegistry): void {
   });
   registry.registerPath({
     method: 'post',
+    path: `${shipper}/loads/{loadId}/calls/driver-dialled`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.logDriverDialled',
+    ...authenticated(
+      'LS_N_0083 "Call driver" tapped on a notification: logs a call to the load\'s driver with ' +
+        'outcome `dialled` (the dialler opened; nothing more is known) and notes it on the load ' +
+        'timeline as CALL_LOGGED. No body.',
+    ),
+    request: { params: v.logDriverDialled.shape.params },
+    responses: {
+      201: { description: callView },
+      404: { description: "Not this tenant's load" },
+      409: { description: 'The load has no driver number' },
+    },
+  });
+  registry.registerPath({
+    method: 'post',
     path: `${shipper}/loads/{loadId}/calls`,
     tags: [TAGS.LOADS],
     operationId: 'loads.logCall',

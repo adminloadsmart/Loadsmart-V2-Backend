@@ -32,6 +32,8 @@ const loadsmartTeams = CALL_TEAMS.filter((team) => team !== 'shipper') as [
 export const loadCallValidators = {
   listCalls: z.object({ params }),
   logShipperCall: z.object({ params, body: z.object(callBody).strict() }),
+  /** LS_N_0083 Call driver tap — no body. */
+  logDriverDialled: z.object({ params }),
   logLoadsmartCall: z.object({
     params,
     body: z.object({ ...callBody, team: z.enum(loadsmartTeams) }).strict(),

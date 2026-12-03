@@ -6,7 +6,7 @@ import type { DriverMessage } from '../../notifications/notifications.types';
 export interface PodReminderJobPayload {
   tenantId: string;
   loadId: string;
-  /** 1-based — the n-th 30-minute reminder. */
+  /** 0 = on arrival, 1 = the 3-hour reminder (LS_N_0132). */
   sequence: number;
 }
 

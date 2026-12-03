@@ -52,6 +52,7 @@ import {
   NOTIFICATION_SCHEDULES_QUEUE,
   scheduleVehicleDocumentChecks,
 } from './modules/notifications/vehicle-document-alerts';
+import { EWAY_BILL_ALERT_STEPS } from './modules/notifications/notifications.constants';
 import {
   createBreakdownResolver,
   createDriverProblemResolver,
@@ -100,6 +101,11 @@ import {
   scheduleTripTimingChecks,
   TRIP_TIMING_JOB,
 } from './modules/notifications/trip-timing';
+import {
+  createLateDeliveryCheck,
+  LATE_DELIVERY_JOB,
+  scheduleLateDeliveryChecks,
+} from './modules/notifications/late-delivery/late-delivery-check';
 import { createLoadsmartOpsModule } from './modules/loadsmart-ops';
 import { createLaneMatchingModule } from './modules/lane-matching';
 import { createSettingsModule } from './modules/settings';
@@ -370,6 +376,12 @@ export function buildContainer(dataSource: DataSource): Container {
     notifications.loadAlertRepository,
     notifications.triggers,
   );
+  // LS_N_0082 — the 15-minute late-delivery check (tracking's ETA against the promised time).
+  const lateDeliveryCheck = createLateDeliveryCheck({
+    loadAlertRepository: notifications.loadAlertRepository,
+    tracking: trackingClient,
+    triggers: notifications.triggers,
+  });
   const notificationScheduleWorker = createNotificationScheduleWorker(
     vehicleDocumentAlerts,
     {
@@ -382,6 +394,7 @@ export function buildContainer(dataSource: DataSource): Container {
       ...digestJobs(digests),
       // LS_N_0021 not reported / LS_N_0023 detention at loading — every 5 minutes.
       [TRIP_TIMING_JOB]: () => tripTimingChecks.run(),
+      [LATE_DELIVERY_JOB]: () => lateDeliveryCheck.run(),
       // Drivers whose "fit to drive again from" date has come go back to Available (00:05 IST).
       [DRIVER_AVAILABILITY_RETURN_JOB]: (today) =>
         driver.driverService.returnFitDriversToAvailable(today),
@@ -395,6 +408,9 @@ export function buildContainer(dataSource: DataSource): Container {
   );
   scheduleTripTimingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register trip-timing schedule', error),
+  );
+  scheduleLateDeliveryChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
+    console.error('Failed to register late-delivery schedule', error),
   );
   createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)
     .upsertSchedule(
@@ -426,7 +442,18 @@ export function buildContainer(dataSource: DataSource): Container {
       addressAt: (point) => places.service.addressAt(point),
       cache: redisManager,
     }),
-    (tenantId, context) => ewayBillRiskHook.notify?.(tenantId, context) ?? Promise.resolve(),
+    // LS_N_0084 — Tracking's console alert, and the shipper users' WhatsApp (ls_n_0084).
+    async (tenantId, context) => {
+      await ewayBillRiskHook.notify?.(tenantId, context);
+      await loadNotices.notify({
+        kind: 'eway_bill_at_risk',
+        tenantId,
+        loadId: context.loadId,
+        expiresAt: context.expiresAt,
+        etaAt: context.etaAt ?? null,
+        step: context.step ?? EWAY_BILL_ALERT_STEPS[0].step,
+      });
+    },
   );
   const notificationTriggerWorker = createNotificationTriggerWorker(
     notifyByType,
@@ -519,6 +546,8 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.truck_assigned': loadAlertResolvers.truckAssigned,
       'load.trip_started': loadAlertResolvers.tripStarted,
       'load.load_cancelled': loadAlertResolvers.loadCancelled,
+      'load.add_receiver': loadAlertResolvers.addReceiver,
+      'load.add_receiver_reminder': loadAlertResolvers.addReceiver,
       'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
@@ -534,9 +563,10 @@ export function buildContainer(dataSource: DataSource): Container {
       },
       'load.vehicle_loaded': loadAlertResolvers.vehicleLoaded,
       'load.vehicle_in_transit': loadAlertResolvers.vehicleInTransit,
-      // LS_N_0027 vehicle halted (from tracking's HALT-GPS alert; 2 h, and again at 6 h).
+      // LS_N_0083 truck stopped (from tracking's HALT-GPS alert; once, 30 min into the halt).
       'load.vehicle_halted': loadAlertResolvers.vehicleHalted,
-      // LS_N_0028 off route / LS_N_0029 signal lost / LS_N_0030 delivery late (tracking notices).
+      // LS_N_0028 off route / LS_N_0029 signal lost (tracking notices); LS_N_0082 running late
+      // (the 15-minute late-delivery check).
       'load.route_deviation': loadAlertResolvers.routeDeviation,
       'load.tracking_signal_lost': loadAlertResolvers.trackingSignalLost,
       'load.delivery_late': loadAlertResolvers.deliveryLate,
@@ -591,6 +621,9 @@ export function buildContainer(dataSource: DataSource): Container {
   // shipper, Loadsmart's partners, own transporters and drivers (modules/messaging/integration).
   const loadNotices = messaging.createLoadNotices({
     settings: settings.service,
+    // LS_N_0080's {{eta}} and LS_N_0081's reminder time; none when tracking can't say.
+    tripEta: async (tenantId, loadId) =>
+      (await trackingClient.getTripEta(tenantId, loadId).catch(() => null))?.etaAt ?? null,
     linkFile: (fileKey) =>
       storage.service.getPresignedDownloadUrlForKey(fileKey, WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS),
   });
@@ -677,7 +710,12 @@ export function buildContainer(dataSource: DataSource): Container {
     memos: loads.loadMemoService,
     shipperBids: loads.loadBidService,
     driverDocuments: loads.whatsappResubmissionService,
+    receiverContacts: loads.loadService,
   });
+  // LS_N_0081 — the in-app reminder goes with the WhatsApp one, 4 h before the ETA.
+  loadNotices.setReceiverReminderHook((tenantId, loadId) =>
+    notifications.triggers.enqueue('load.add_receiver_reminder', tenantId, { loadId }),
+  );
   loads.loadMemoService.setPartyNotifier(loadNotices.notify);
   // BID-T9 Remind (POST /loads/:loadId/details-reminder).
   loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);

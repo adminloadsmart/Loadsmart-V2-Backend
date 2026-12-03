@@ -83,6 +83,11 @@ export const REPLY_TEXTS = {
   transporterRejected: (loadRef: string) => `${loadRef}: Okay, noted.`,
   // LS_N_0120 Reject (load-flow spec; user, 30 Nov): the artifact's wording, no load code.
   indentRejected: 'Noted. Thanks for letting us know.',
+  // LS_N_0081's receiver form saved (artifact wording).
+  receiverSaved: "Saved. We'll keep the receiver updated.",
+  // The receiver form came without a name or a 10-digit mobile.
+  receiverFormNotReadable:
+    "Sorry, we couldn't save that. Tap Add contact again and enter the receiver's name and 10-digit mobile.",
   // The truck form (ls_truck_form) on LS_N_0120 came without a truck number we can read.
   truckFormNotReadable:
     "Sorry, we couldn't read that truck number. Tap Accept again and enter it, for example MH12AB1234.",
