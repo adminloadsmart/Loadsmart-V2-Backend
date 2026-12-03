@@ -11,6 +11,11 @@ export function createShipperLoadCallRoutes(c: LoadCallController): Router {
   const router = Router();
   router.get('/loads/:loadId/calls', validate(v.listCalls), asyncHandler(c.listShipperCalls));
   router.post('/loads/:loadId/calls', validate(v.logShipperCall), asyncHandler(c.logShipperCall));
+  router.post(
+    '/loads/:loadId/calls/driver-dialled',
+    validate(v.logDriverDialled),
+    asyncHandler(c.logDriverDialled),
+  );
   router.get('/calls/reminders', validate(v.myReminders), asyncHandler(c.myReminders));
   router.post(
     '/calls/:callId/reminder-done',

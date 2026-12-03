@@ -14,7 +14,13 @@ function setup() {
     findLoad: vi.fn(async (loadId: string, tenantId?: string) =>
       tenantId && tenantId !== 'tenant-1'
         ? null
-        : ({ id: loadId, tenantId: 'tenant-1', code: 'LOAD-0042' } as LoadEntity),
+        : ({
+            id: loadId,
+            tenantId: 'tenant-1',
+            code: 'LOAD-0042',
+            driverName: loadId === 'no-driver' ? null : 'Ramesh',
+            driverNumber: loadId === 'no-driver' ? null : '9876500000',
+          } as LoadEntity),
     ),
     create: vi.fn(async (data: Partial<LoadCallEntity>) => {
       const call = {

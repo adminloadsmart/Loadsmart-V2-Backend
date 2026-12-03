@@ -120,11 +120,10 @@ export const hi = {
       stamped_invoice: 'मुहर लगा इनवॉइस',
       damage_photo: 'नुकसान की फोटो',
     },
+    // LS_N_0132 "Send the POD".
     podReminder: {
-      title: 'E-POD अपलोड करें',
-      body: 'लोड {loadCode} अनलोडिंग पॉइंट पर है। अनलोडिंग पूरी होने के बाद POD के आगे और पीछे की फोटो अपलोड करें।',
-      bodyWithVehicle:
-        'लोड {loadCode} ({vehicleNumber}) अनलोडिंग पॉइंट पर है। अनलोडिंग पूरी होने के बाद POD के आगे और पीछे की फोटो अपलोड करें।',
+      title: 'POD भेजें',
+      body: 'अनलोडिंग के बाद POD के आगे और पीछे की फोटो लें।',
     },
     loadAssigned: {
       title: 'नया लोड असाइन हुआ',

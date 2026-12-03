@@ -47,7 +47,23 @@ export type LoadPartyNotice =
   /** LS_N_0133 — the load or its truck was cancelled: the driver who was on it is told (push
    *  when on the driver app, else WhatsApp). Carries the driver and truck as they were, since a
    *  truck cancel clears them from the load. */
-  | { kind: 'trip_cancelled'; tenantId: string; loadId: string; trip: CancelledTrip };
+  | { kind: 'trip_cancelled'; tenantId: string; loadId: string; trip: CancelledTrip }
+  /** LS_N_0084 — the e-way bill ends before the truck is projected to reach the destination (or
+   *  tracking has no live ETA): every shipper user is told, at each check (12 h and 4 h before). */
+  | {
+      kind: 'eway_bill_at_risk';
+      tenantId: string;
+      loadId: string;
+      /** ISO. */
+      expiresAt: string;
+      /** Tracking's live ETA (ISO); null when it has none. */
+      etaAt: string | null;
+      /** Which check this is ('12h' / '4h' before expiry) — each goes once. */
+      step: string;
+    };
+
+/** LS_N_0084's notice (the 'eway_bill_at_risk' member of LoadPartyNotice). */
+export type EwayBillAtRiskNotice = Extract<LoadPartyNotice, { kind: 'eway_bill_at_risk' }>;
 
 /** The driver and truck a cancelled trip had, captured before the cancel cleared them. */
 export interface CancelledTrip {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
@@ -13,6 +13,7 @@ import {
   NoticeContact,
   NoticeLoad,
   PartnerBidderContact,
+  LoadNoticeReminderJob,
 } from './load-notices.interface';
 import { LoadPartyWhatsapp } from './load-party-whatsapp';
 
@@ -58,6 +59,8 @@ class FakeStore implements LoadNoticeStore {
   }[] = [];
   replied = false;
   hasApp = false;
+  deliverByAt: Date | null = null;
+  etaAt: Date | null = null;
   awaited: AwaitedOriginalPod[] = [];
   users: Record<string, { id: string; name: string; phone: string; tenantId: string | null }> = {
     'user-1': { id: 'user-1', name: 'Asha', phone: '9876500004', tenantId: TENANT },
@@ -83,6 +86,7 @@ class FakeStore implements LoadNoticeStore {
       destination: 'Ludhiana',
       destinationQuery: '30.9,75.85',
       reportingAt: new Date('2026-11-15T04:30:00Z'),
+      deliverByAt: this.deliverByAt,
       truckLabel: '32 ft',
     };
   }
@@ -193,6 +197,7 @@ function setup(start = new Date('2026-11-18T05:00:00Z')) {
     job: { tenantId: string; loadId: string; memoId: string };
     delayMs: number;
   }[] = [];
+  const noticeReminders: { job: LoadNoticeReminderJob; delayMs: number }[] = [];
   const outbound = {
     sendTemplate: async (request: TemplateSendRequest) => {
       requests.push(request);
@@ -223,8 +228,14 @@ function setup(start = new Date('2026-11-18T05:00:00Z')) {
     async (job, delayMs) => {
       reminders.push({ job, delayMs });
     },
+    undefined,
+    undefined,
+    async (job, delayMs) => {
+      noticeReminders.push({ job, delayMs });
+    },
+    async () => store.etaAt,
   );
-  return { store, requests, sessions, notices, rollups, reminders, clock };
+  return { store, requests, sessions, notices, rollups, reminders, noticeReminders, clock };
 }
 
 const at = new Date('2026-11-18T05:00:00Z');
@@ -418,6 +429,104 @@ describe('LoadPartyWhatsapp — load cancelled (LS_N_0118)', () => {
     store.load = loadOf({ id: 'load-3', postingType: 'own_fleet', route: 'own_fleet' });
     await notices.onLoadEvent(cancelled('load-3'));
     expect(requests).toHaveLength(4);
+  });
+});
+
+describe('LoadPartyWhatsapp — on the way to the drop (LS_N_0080, LS_N_0081, LS_N_0132)', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  it('LS_N_0080 to every shipper user, once, with the ETA and the placeholder tracking code', async () => {
+    const { store, requests, notices } = setup();
+    store.load = loadOf({
+      status: 'in_transit_unloading',
+      elrNumber: 'LR-77',
+      unloadingContactPhone: '9876500009',
+    });
+    store.etaAt = new Date('2026-11-18T12:30:00Z');
+    await notices.onLoadEvent({ kind: 'in_transit', tenantId: TENANT, loadId: 'load-1', at });
+    await notices.onLoadEvent({ kind: 'in_transit', tenantId: TENANT, loadId: 'load-1', at });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      templateKey: 'LS_N_0080',
+      recipient: { kind: 'shipper_user', refId: 'user-1' },
+      variables: {
+        lr_no: 'LR-77',
+        vehicle_no: 'PB10AB1234',
+        origin: 'Gurugram 122001',
+        eta: '18 Nov, 06:00 pm',
+        tracking_code: 'pending',
+      },
+    });
+  });
+
+  it('LS_N_0081 when no receiver or appointment; the reminder 4 h before the ETA, else deliver-by', async () => {
+    const { store, requests, notices, noticeReminders, clock } = setup();
+    const inTransit = (loadId: string) =>
+      notices.onLoadEvent({ kind: 'in_transit', tenantId: TENANT, loadId, at });
+    store.load = loadOf({ status: 'in_transit_unloading', elrNumber: 'LR-77' });
+    store.etaAt = new Date(clock.now.getTime() + 10 * HOUR);
+    await inTransit('load-1');
+    expect(requests.map((request) => request.templateKey)).toEqual(['LS_N_0080', 'LS_N_0081']);
+    expect(requests[1]!.variables).toMatchObject({ lr_no: 'LR-77', destination: 'Ludhiana' });
+    expect(noticeReminders).toEqual([
+      { job: { tenantId: TENANT, loadId: 'load-1', kind: 'add_receiver' }, delayMs: 6 * HOUR },
+    ]);
+
+    // No ETA: the deliver-by time; already within 4 h → right away.
+    store.load = loadOf({ id: 'load-2', status: 'in_transit_unloading' });
+    store.etaAt = null;
+    store.deliverByAt = new Date(clock.now.getTime() + 2 * HOUR);
+    await inTransit('load-2');
+    expect(noticeReminders[1]!.delayMs).toBe(0);
+
+    // The reminder goes again while still missing, and not once a receiver is saved.
+    const hook = vi.fn(async () => undefined);
+    notices.setReceiverReminderHook(hook);
+    await notices.runLoadNoticeReminder({
+      tenantId: TENANT,
+      loadId: 'load-2',
+      kind: 'add_receiver',
+    });
+    expect(requests.at(-1)!.templateKey).toBe('LS_N_0081');
+    expect(hook).toHaveBeenCalledWith(TENANT, 'load-2');
+    const sent = requests.length;
+    store.load = loadOf({
+      id: 'load-2',
+      status: 'in_transit_unloading',
+      unloadingAppointmentId: 'APT-1',
+    });
+    await notices.runLoadNoticeReminder({
+      tenantId: TENANT,
+      loadId: 'load-2',
+      kind: 'add_receiver',
+    });
+    expect(requests).toHaveLength(sent);
+  });
+
+  it('LS_N_0132 on arrival and after 3 h while there is no POD; held for a driver on the app', async () => {
+    const { store, requests, notices, noticeReminders } = setup();
+    store.load = loadOf({ status: 'reached_unloading', elrNumber: 'LR-77', podFileKey: null });
+    await notices.onLoadEvent({
+      kind: 'reached_delivery_point',
+      tenantId: TENANT,
+      loadId: 'load-1',
+      at,
+    });
+    expect(requests[0]).toMatchObject({
+      templateKey: 'LS_N_0132',
+      recipient: { kind: 'driver', phone: '9876500003' },
+      variables: { lr_no: 'LR-77', vehicle_no: 'PB10AB1234' },
+      driverHasApp: false,
+    });
+    expect(noticeReminders).toEqual([
+      { job: { tenantId: TENANT, loadId: 'load-1', kind: 'send_pod' }, delayMs: 3 * HOUR },
+    ]);
+    store.hasApp = true;
+    await notices.runLoadNoticeReminder({ tenantId: TENANT, loadId: 'load-1', kind: 'send_pod' });
+    expect(requests[1]).toMatchObject({ templateKey: 'LS_N_0132', driverHasApp: true });
+    store.load = loadOf({ status: 'reached_unloading', podFileKey: 'pods/front.jpg' });
+    await notices.runLoadNoticeReminder({ tenantId: TENANT, loadId: 'load-1', kind: 'send_pod' });
+    expect(requests).toHaveLength(2);
   });
 });
 

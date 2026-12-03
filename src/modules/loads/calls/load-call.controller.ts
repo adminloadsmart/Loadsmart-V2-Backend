@@ -24,6 +24,16 @@ export class LoadCallController {
     respond(res, call, 201);
   };
 
+  /** LS_N_0083 — "Call driver" tapped on a notification. */
+  logDriverDialled = async (req: Request<LoadParams>, res: Response) => {
+    const call = await this.calls.logDriverDialled(
+      requireTenantId(req),
+      req.user!.id,
+      req.params.loadId,
+    );
+    respond(res, call, 201);
+  };
+
   listLoadsmartCalls = async (req: Request<LoadParams>, res: Response) => {
     respond(res, await this.calls.listForLoadsmart(req.params.loadId));
   };

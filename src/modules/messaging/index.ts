@@ -18,6 +18,8 @@ import {
   TRUCK_CHECK_REMINDER_JOB,
   DETAILS_REMINDER_JOB,
   DETAILS_REMINDER_JOB_ID_PREFIX,
+  LOAD_NOTICE_REMINDER_JOB,
+  LOAD_NOTICE_REMINDER_JOB_ID_PREFIX,
   TRUCK_CHECK_REMINDER_JOB_ID_PREFIX,
   MESSAGING_QUEUES,
 } from './messaging.constants';
@@ -62,8 +64,12 @@ import { LoadRecipientStatusListener } from './integration/load-recipient-status
 import { RequirementRecipientStatusListener } from './integration/requirement-recipient-status.listener';
 import { TemplateFallbackListener } from './outbound/template-fallback.listener';
 import { LoadPartyWhatsapp } from './integration/load-party-whatsapp';
+import { ReceiverFormActions } from './integration/receiver-form-actions';
 import {
   FileLinker,
+  ReceiverContactGateway,
+  ReceiverReminderHook,
+  TripEtaLookup,
   MemoGateway,
   ShipperBidGateway,
   TruckAvailabilityGateway,
@@ -113,9 +119,16 @@ export interface MessagingModule {
     shipperBids: ShipperBidGateway;
     /** LS_N_0129 — a driver's photo reply replaces the rejected document. */
     driverDocuments: DriverDocumentGateway;
+    /** LS_N_0081 — the receiver form saves the unloading contact (LoadService). */
+    receiverContacts: ReceiverContactGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
-  createLoadNotices(deps: { settings: SettingsReader; linkFile: FileLinker }): LoadNotices;
+  createLoadNotices(deps: {
+    settings: SettingsReader;
+    linkFile: FileLinker;
+    /** Tracking's ETA at the drop (LS_N_0080, LS_N_0081). */
+    tripEta?: TripEtaLookup;
+  }): LoadNotices;
   /** Sends loads posted on Loadsmart's board to the partners on their lane
    *  (LsSourcingService.setLoadBoardNotifier). */
   createPartnerBoardNotifier(): PartnerBoardNotifier;
@@ -161,6 +174,8 @@ export interface LoadNotices {
   schedule(): Promise<void>;
   /** BID-T9 on the shipper's Remind (LoadMemoService.remindDetails). */
   remindDetails: DetailsReminder;
+  /** LS_N_0081 — the in-app reminder raised with the WhatsApp one. */
+  setReceiverReminderHook(hook: ReceiverReminderHook): void;
 }
 
 export function createMessagingModule(dataSource: DataSource): MessagingModule {
@@ -223,6 +238,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       memos,
       shipperBids,
       driverDocuments,
+      receiverContacts,
     }) {
       const actions = new CompositeReplyActions(
         {
@@ -248,13 +264,14 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         },
         new TruckAvailabilityActions(memos, new TypeormShipperNames(dataSource)),
         new TruckReplacementActions(memos),
+        new ReceiverFormActions(receiverContacts),
       );
       pipeline.useHandler(createWhatsappReplyRouter(dataSource, actions, replySender));
     },
     createPartnerBoardNotifier() {
       return new PartnerBoardNotifier(outbound);
     },
-    createLoadNotices({ settings, linkFile }) {
+    createLoadNotices({ settings, linkFile, tripEta }) {
       const schedules = createJobQueue(MESSAGING_QUEUES.schedules);
       const notices = new LoadPartyWhatsapp(
         new TypeormLoadNoticeStore(dataSource),
@@ -283,6 +300,12 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             delay: delayMs,
             jobId: `${DETAILS_REMINDER_JOB_ID_PREFIX}${job.loadId}`,
           }),
+        (job, delayMs) =>
+          schedules.enqueue(LOAD_NOTICE_REMINDER_JOB, job, {
+            delay: delayMs,
+            jobId: `${LOAD_NOTICE_REMINDER_JOB_ID_PREFIX}${job.kind}-${job.loadId}`,
+          }),
+        tripEta,
       );
       return {
         onLoadEvent: notices.onLoadEvent,
@@ -291,6 +314,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         worker: createWhatsappScheduleWorker(notices),
         schedule: () => scheduleWhatsappFollowUps(schedules),
         remindDetails: notices.remindDetails,
+        setReceiverReminderHook: (hook) => notices.setReceiverReminderHook(hook),
       };
     },
     inboundWorker: createWhatsappInboundWorker(pipeline),

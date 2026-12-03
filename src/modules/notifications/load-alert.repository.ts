@@ -35,6 +35,7 @@ import {
   CLAIMABLE_SHORTAGE_OR_DAMAGE_STATUSES,
   DEFAULT_CLAIM_WINDOW_DAYS,
   DEFAULT_REPORTING_TIME_IST,
+  LATE_DELIVERY_NOTICE_LOOKBACK,
   INDIA_TIME_ZONE,
   TRIP_FINISHED_LOAD_STATUSES,
 } from './notifications.constants';
@@ -46,6 +47,7 @@ import {
   LicenceCheckRow,
   LoadAlertSnapshot,
   LoadPersonRef,
+  LateDeliveryNotice,
   LoadRef,
   NextPlannedTrip,
   OriginCoordinates,
@@ -214,6 +216,7 @@ export class LoadAlertRepository {
       driverName: load.driverName ?? load.driver?.fullName ?? null,
       driverPhone: load.driverNumber ?? load.driver?.phoneNumber ?? null,
       createdBy: load.createdBy,
+      hasUnloadingDetails: Boolean(load.unloadingContactPhone || load.unloadingAppointmentId),
       isLoadsmartLoad: isLoadsmartLoad(load),
       trackingSource: load.trackingSource,
       originCity,
@@ -466,6 +469,34 @@ export class LoadAlertRepository {
       });
     if (since) query.andWhere('notification.created_at > :since', { since });
     return query.getExists();
+  }
+
+  /** LS_N_0082 — every load on its way to the drop (In-transit for unloading). */
+  async findLoadsInTransitToDrop(): Promise<LoadRef[]> {
+    const loads = await this.loads.find({
+      where: { status: 'in_transit_unloading' },
+      select: { id: true, tenantId: true },
+    });
+    return loads.map((load) => ({ loadId: load.id, tenantId: load.tenantId }));
+  }
+
+  /** LS_N_0082 — the last "running late" notice on a load (one row per recipient, so the newest
+   *  rows of the type are read and matched on the load in code). Null when none was sent. */
+  async findLastLateDeliveryNotice(
+    tenantId: string,
+    loadId: string,
+  ): Promise<LateDeliveryNotice | null> {
+    const rows = await this.notifications.find({
+      where: { tenantId, type: 'load.delivery_late' },
+      select: { id: true, metadata: true },
+      order: { createdAt: 'DESC' },
+      take: LATE_DELIVERY_NOTICE_LOOKBACK,
+    });
+    const latest = rows.find((row) => row.metadata?.load_id === loadId);
+    if (!latest?.metadata) return null;
+    const sequence = Number(latest.metadata.late_sequence);
+    const delayMin = Number(latest.metadata.delay_minutes);
+    return Number.isFinite(sequence) && Number.isFinite(delayMin) ? { sequence, delayMin } : null;
   }
 
   /** LS_N_0021 — loads not yet at the loading point ("Truck assigned" / "In transit to loading")

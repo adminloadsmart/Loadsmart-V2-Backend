@@ -313,6 +313,65 @@ export const TEMPLATE_REGISTRY = {
   },
   // LS_N_0070 — the memo expired unanswered (MSG91 ls_n_0070_memo_timed_out, named parameters).
   // I still want the truck asks the truck's broker / transporter (MEMO-01) whether it is free.
+  // LS_N_0080 — the load entered In-transit for unloading: every shipper user (MSG91
+  // ls_n_0080_goods_on_the_way, named parameters; replaces the old ls_n_0080). Track truck →
+  // https://loadsmart.in/track/{{1}}, {{1}} = the tracking code (a placeholder until Tracking
+  // supplies it; user, 3 Dec). `action`: the artifact sends it on WhatsApp, and the shipper rule
+  // keeps updates in the app only.
+  LS_N_0080: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'vehicle_no', 'origin', 'eta'],
+    catalogParameterNames: true,
+    body:
+      '🚚 *Your goods are on the way*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📍 From: {{origin}}\n' +
+      '⏰ ETA: {{eta}}\n\n' +
+      '🔗 Track it live below, no login needed.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
+  },
+  // LS_N_0081 — In-transit for unloading with no unloading contact or appointment: every shipper
+  // user is asked for the receiver (MSG91 ls_n_0081_add_receiver, named parameters; replaces the
+  // old ls_n_0081). Add contact opens ls_receiver_form (receiver_name, receiver_phone); its submit
+  // saves the receiver on the load. Sent again 4 h before the ETA while still missing.
+  LS_N_0081: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'vehicle_no', 'destination'],
+    catalogParameterNames: true,
+    body:
+      "👤 *Add the receiver's contact*\n\n" +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📍 Going to: {{destination}}\n\n' +
+      "Add the receiver's name and number so we can keep them updated.",
+    buttons: [{ title: 'Add contact', flow: true }],
+  },
+  // LS_N_0084 — the e-way bill ends before the truck reaches the destination: every shipper user,
+  // 12 h and 4 h before expiry (MSG91 ls_n_0084_ewb_expiring, named parameters; replaces the old
+  // ls_n_0084). Submitted with {{destination}} (user, 3 Dec) — its place in the body is assumed.
+  // `action`: the artifact sends it on WhatsApp, and the shipper rule keeps updates in the app.
+  LS_N_0084: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'vehicle_no', 'ewb_expiry', 'destination', 'eta'],
+    catalogParameterNames: true,
+    body:
+      '⚠️ *E-way bill ends before delivery*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📄 E-way bill ends: {{ewb_expiry}}\n' +
+      '⏰ Reaches {{destination}}: {{eta}}\n\n' +
+      'Please extend it to avoid a fine.',
+  },
   LS_N_0070: {
     audience: ['shipper_user'],
     intent: 'action',
@@ -511,6 +570,23 @@ export const TEMPLATE_REGISTRY = {
       '🚛 Truck: *{{vehicle_no}}*\n' +
       '📍 From: {{origin}}\n\n' +
       "Please don't go to the loading point.",
+  },
+  // LS_N_0132 — the truck reached the unloading point: the driver is asked for the POD, on arrival
+  // and again after 3 h without one (MSG91 ls_n_0132_send_pod_driver, named parameters; replaces
+  // the old ls_n_0132). Only when the driver isn't on the driver app (the app gets the push); a
+  // photo reply is taken as the POD.
+  LS_N_0132: {
+    audience: ['driver'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'vehicle_no'],
+    catalogParameterNames: true,
+    body:
+      '📷 *Send the POD*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n\n' +
+      'After unloading, send photos of the POD here, front and back.',
   },
   LS_N_0128: {
     audience: ['driver'],

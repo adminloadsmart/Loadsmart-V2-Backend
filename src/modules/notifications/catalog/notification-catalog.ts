@@ -31,6 +31,7 @@ import {
   POD_PENDING_ALERT_HOURS,
   MS_PER_MINUTE,
   VehicleHaltStep,
+  EwayBillAlertStep,
   FRONTEND_PATHS,
   NO_TRIP_POSITION_LOCATION,
   ADVANCE_REMINDER_AFTER_MS,
@@ -440,6 +441,9 @@ export interface EwayBillExpiryContext extends LoadSummary {
   destination?: string | null;
   /** Tracking's projected arrival (ISO); null when tracking has no ETA yet (no GPS / route). */
   etaAt?: string | null;
+  /** Which LS_N_0084 check this is (12 h or 4 h before expiry). */
+  step?: EwayBillAlertStep;
+  createdBy?: string | null;
 }
 
 /** LS_N_0024 — what the load looked like when loading was confirmed. */
@@ -703,21 +707,24 @@ function delayOf(minutes: number): string {
   return `${days} ${days === 1 ? 'day' : 'days'}${hours ? ` ${hours} h` : ''}`;
 }
 
-/** LS_N_0030's "Main reason: …". */
-function delayReasonOf(context: DeliveryLateContext): string {
-  switch (context.delayCause) {
-    case 'halts':
-      return `long halts on the way (${durationOf(context.causeMin ?? 0)} stopped)`;
-    case 'deviation':
-      return `off the planned route for ${durationOf(context.causeMin ?? 0)}`;
-    default:
-      return context.speedKmh
-        ? `slow progress (about ${context.speedKmh} km/h)`
-        : 'slow progress on the route';
-  }
+/** " Check with Ramesh on 98765 00000" style driver line; '' when neither is known. */
+/** LS_N_0081's card (first ask and reminder): Add contact opens the load's contacts. */
+function addReceiverContent(
+  context: AddReceiverContext,
+): ReturnType<NotificationTypeDefinition<AddReceiverContext>['buildContent']> {
+  const destination = context.destination ?? 'the destination';
+  return {
+    title: "Add the receiver's contact",
+    body: `We'll send the receiver the truck details and live link. Add a name and number for ${destination}.`,
+    highlights: [destination],
+    metadata: {
+      ...loadMetadataOf(context),
+      cta_label: 'Add contact',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
 }
 
-/** " Check with Ramesh on 98765 00000" style driver line; '' when neither is known. */
 function driverContactOf(name?: string | null, phone?: string | null): string {
   if (name && phone) return `${name} on ${phone}`;
   return name ?? phone ?? '';
@@ -742,6 +749,16 @@ export interface VehicleInTransitContext extends LoadSummary {
   /** Tracking's projected arrival (ISO) and road km left; null when tracking has none yet. */
   etaAt?: string | null;
   remainingKm?: number | null;
+  createdBy?: string | null;
+}
+
+/** LS_N_0081 — In-transit for unloading with no unloading contact or appointment on the load. */
+export interface AddReceiverContext extends LoadSummary {
+  /** When the load entered In-transit for unloading (ISO). */
+  departedAt?: string;
+  // Filled in by the resolver:
+  destination?: string | null;
+  createdBy?: string | null;
 }
 
 /** LS_N_0027 — queued from tracking's HALT-GPS alert (tracking-events.consumer.ts), one per
@@ -759,18 +776,15 @@ export interface VehicleHaltedContext extends LoadSummary {
   /** The halt is tracked by SIM (HALT-SIM): its positions are coarse, so the "still at the same
    *  spot" check uses a wider radius. */
   sim?: boolean;
-  /** '2h' — the first alert; '6h' — only if the same halt crossed 6 hours. */
+  /** '30m' — the one alert per halt (LS_N_0083). */
   step: VehicleHaltStep;
   // Filled in by the resolver:
   /** Tracking's place name for the truck's position, else "lat, lng". */
   location?: string | null;
-  destination?: string | null;
-  /** Tracking's projected arrival (ISO) and how far it is behind the promised delivery time. */
-  revisedEtaAt?: string | null;
-  delayMin?: number | null;
   haltDurationMin?: number;
   driverName?: string | null;
   driverPhone?: string | null;
+  createdBy?: string | null;
 }
 
 /** LS_N_0028 — from tracking's `trip.route_deviation` notice (tracking-events.consumer.ts): the
@@ -873,10 +887,6 @@ export interface DeliveryLateContext extends LoadSummary {
   /** Tracking's projected arrival (ISO); null when it has no fresh ETA (already past promised). */
   etaAt: string | null;
   promisedAt: string;
-  /** What tracking measured as the main cause. */
-  delayCause: 'halts' | 'deviation' | 'slow_progress';
-  causeMin: number | null;
-  speedKmh: number | null;
   // Filled in by the resolver:
   destination?: string | null;
   createdBy?: string | null;
@@ -2313,58 +2323,45 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // LS_N_0025 — queued by LoadService when the e-way bill is generated, to send
-  // EWAY_BILL_ALERT_LEAD_MS (1 hour) before its expiry. The expiry is still the 2-hour placeholder
-  // (LoadService.getEwayBillExpiry — no ULIP validity yet), so of the sheet's 12 h / 4 h / 1 h
-  // ladder only the 1 h step can happen. At send time the resolver asks tracking for the ETA:
-  // skipped if the truck is projected to arrive before the expiry, sent if it's projected after
-  // OR tracking has no live ETA (none, or stale — no GPS for 60+ min). Also skipped once delivered or the bill was regenerated. P1 (pings
-  // through quiet hours): in-app + push + WhatsApp + SMS to trip.track and compliance.manage.
+  // LS_N_0084 (reworked LS_N_0025; user, 3 Dec) — queued by LoadService when the e-way bill is
+  // uploaded, for 12 h and 4 h before its expiry (the validity typed with the upload, else the
+  // 2-hour placeholder). At send time the resolver asks tracking for the ETA: skipped if the truck
+  // is projected to arrive before the expiry or has no live ETA, sent only if after it. Also
+  // skipped once delivered or the bill was regenerated (extended). P1, in app to the account and
+  // the poster; the WhatsApp (ls_n_0084_ewb_expiring) and Tracking's console alert go from the
+  // resolver's at-risk hook.
   'load.eway_bill_expiry': {
-    label: 'E-way bill expiry',
+    label: 'E-way bill ends before delivery',
     category: 'compliance',
     intent: 'action',
-    description: 'The e-way bill expires before the vehicle is projected to reach the destination.',
-    recipientRoles: [],
-    recipientPermission: () => [{ permission: TRIP_TRACK }, { permission: COMPLIANCE_MANAGE }],
-    channels: ['push', 'whatsapp', 'sms'],
-    defaultChannels: ['push', 'whatsapp', 'sms'],
+    description: 'The e-way bill expires before the truck is projected to reach the destination.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: EwayBillExpiryContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
     severity: 'p1_critical',
-    dedupeKey: (context: EwayBillExpiryContext) => `${context.loadId}-${context.generatedAt}`,
-    templates: {
-      sms: {
-        templateKey: 'MSG91_SMS_TEMPLATE_EWAY_BILL_EXPIRY',
-        variables: { var1: 'vehicle_no' },
-      },
-      whatsapp: {
-        templateKey: 'MSG91_WHATSAPP_TEMPLATE_EWAY_BILL_EXPIRY',
-        variables: ['first_name', 'load_code', 'eway_bill_expiry', 'eta'],
-      },
-    },
-    buildContent: (context: EwayBillExpiryContext, recipient) => {
+    dedupeKey: (context: EwayBillExpiryContext) =>
+      `${context.loadId}-${context.generatedAt}-${context.step ?? '12h'}`,
+    buildContent: (context: EwayBillExpiryContext) => {
       const ewayBillLabel = context.ewayBillNumber
         ? `E-way bill ${context.ewayBillNumber}`
         : 'The e-way bill';
-      const vehicleNo = context.vehicleNo ?? 'the vehicle';
-      const destination = context.destination ?? 'the destination';
       const expiry = formatIndiaDateTime(context.expiresAt);
+      // The resolver sends only with a live ETA past the expiry.
       const eta = context.etaAt ? formatIndiaDateTime(context.etaAt) : null;
-      const arrival = eta
-        ? `${vehicleNo} is projected to reach ${destination} at ${eta}`
-        : `there's no live ETA for ${vehicleNo} to ${destination} yet`;
       return {
-        title: `E-way bill on ${context.loadCode} expires before delivery`,
-        body: `${ewayBillLabel} is valid until ${expiry} and ${arrival}. Extend it now. A vehicle moving on a lapsed e-way bill can be detained and penalised.`,
-        highlights: [context.ewayBillNumber ?? '', vehicleNo].filter(Boolean),
+        title: 'E-way bill ends before delivery',
+        body: `${ewayBillLabel} ends ${expiry}. Truck reaches destination around ${eta ?? '-'}. Extend it to avoid a fine.`,
+        highlights: [context.ewayBillNumber ?? '', context.vehicleNo ?? ''].filter(Boolean),
         metadata: {
           ...loadMetadataOf(context),
-          first_name: firstNameOf(recipient.fullName),
           eway_bill_number: context.ewayBillNumber ?? '',
           eway_bill_expires_at: context.expiresAt,
           eway_bill_expiry: expiry,
           destination: context.destination ?? '',
-          eta: eta ?? 'not available',
+          eta: eta ?? '',
           eta_at: context.etaAt ?? '',
+          eway_step: context.step ?? '',
           cta_label: 'Extend e-way bill',
           cta_path: `/loads/${context.loadId}`,
         },
@@ -3408,100 +3405,102 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // LS_N_0026 — fired by tracking's `trip.departed_pickup` event (the vehicle left the loading
-  // point's geofence, read off the `tracking.events` stream by tracking-events.consumer.ts), or by
-  // the load being moved to In transit by hand / from the driver app (loads with no GPS) — once
-  // per load, whichever comes first. ETA and km to run come from tracking's API at send time and
-  // are left out when it has none yet. In-app only, P3, to trip.track holders.
+  // LS_N_0080 (replaces LS_N_0026's card; user, 3 Dec) — fired by tracking's
+  // `trip.departed_pickup` event (tracking-events.consumer.ts) or the load being moved to
+  // In-transit for unloading by hand / from the driver app, once per load: "Truck left for
+  // destination" to the account and the poster, with tracking's ETA when it has one. The WhatsApp
+  // side sends the live link; Track truck opens the load until the public link exists.
   'load.vehicle_in_transit': {
-    label: 'Vehicle in transit',
+    label: 'Truck left for destination',
     category: 'trip_execution',
     intent: 'update',
-    description: 'The vehicle has left the loading point.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
+    description: 'The truck left the loading point for the destination.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleInTransitContext) => context.createdBy ?? null,
     channels: [],
     defaultChannels: [],
     severity: 'p3_info',
     dedupeKey: (context: VehicleInTransitContext) => context.loadId,
     buildContent: (context: VehicleInTransitContext) => {
-      const vehicleNo = context.vehicleNo ?? 'The vehicle';
-      const towards = `In transit to ${context.destination ?? 'the destination'}${
-        context.consignee ? ` for ${context.consignee}` : ''
-      }.`;
-      const eta = context.etaAt
-        ? ` ETA ${formatIndiaDateTime(context.etaAt)}${
-            context.remainingKm != null ? `, ${Math.round(context.remainingKm)} km to run` : ''
-          }.`
-        : '';
+      const share = 'Share the live link with anyone who needs it.';
       return {
-        title: `${vehicleNo} has left ${context.origin ?? 'the loading point'}`,
-        body: `${towards}${eta}`,
-        highlights: [vehicleNo],
+        title: 'Truck left for destination',
+        body: context.etaAt ? `ETA ${formatIndiaDateTime(context.etaAt)}. ${share}` : share,
+        highlights: context.vehicleNo ? [context.vehicleNo] : [],
         metadata: {
           ...loadMetadataOf(context),
           origin: context.origin ?? '',
           destination: context.destination ?? '',
           departed_at: context.departedAt,
           eta_at: context.etaAt ?? '',
-          distance_km: context.remainingKm != null ? String(Math.round(context.remainingKm)) : '',
-          cta_label: 'Track live',
+          cta_label: 'Track truck',
           cta_path: `/loads/${context.loadId}`,
         },
       };
     },
   },
+  // LS_N_0081 — no unloading contact or appointment as the load enters In-transit for unloading:
+  // the account and the poster are asked for the receiver, once; the reminder goes 4 h before
+  // the ETA (else the deliver-by time) with the WhatsApp one, while still missing.
+  'load.add_receiver': {
+    label: "Add the receiver's contact",
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A load on its way to the drop has no receiver contact.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: AddReceiverContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: AddReceiverContext) => context.loadId,
+    buildContent: (context: AddReceiverContext) => addReceiverContent(context),
+  },
+  'load.add_receiver_reminder': {
+    label: "Add the receiver's contact (reminder)",
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Still no receiver contact, 4 hours before the ETA.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: AddReceiverContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: AddReceiverContext) => context.loadId,
+    buildContent: (context: AddReceiverContext) => addReceiverContent(context),
+  },
 
-  // LS_N_0027 — fired by tracking's HALT-GPS alert (`alert.opened` on the tracking.events stream,
-  // tracking-events.consumer.ts), which queues a check at 2 h and at 6 h from the halt's start:
-  // one alert per halt, a second only if the same halt crosses 6 hours. Each check sends only if
-  // the truck is still standing there, the spot is outside the trip's origin / destination
-  // geofences and any rest stop / toll plaza geofence (halt-exclusions.ts), and tracking projects
-  // arrival after the promised time. P2, in-app + push to trip.track holders only (no Loadsmart
-  // admin).
+  // LS_N_0083 (reworked LS_N_0027; user, 3 Dec) — tracking's HALT-GPS / HALT-SIM alert
+  // (`alert.opened`, tracking-events.consumer.ts) queues one check 30 minutes into the halt. It
+  // sends if the truck is still standing there and the spot is outside the trip's origin /
+  // destination geofences and any rest stop / toll plaza geofence (halt-exclusions.ts; kept, user
+  // 3 Dec). Own transporter, indent and own fleet only — Loadsmart-load halts go to Tracking. P3,
+  // in app to the account and the poster, once per halt.
   'load.vehicle_halted': {
-    label: 'Vehicle halted',
+    label: 'Truck stopped',
     category: 'trip_execution',
     intent: 'update',
-    description: 'A vehicle has been stopped for over 2 hours and its ETA is slipping.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
-    channels: ['push'],
-    defaultChannels: ['push'],
-    severity: 'p2_action',
+    description: 'A truck on its way to the drop has stopped for over 30 minutes.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleHaltedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
     dedupeKey: (context: VehicleHaltedContext) =>
       `${context.loadId}-${context.haltAlertId}-${context.step}`,
     buildContent: (context: VehicleHaltedContext) => {
-      const vehicleNo = context.vehicleNo ?? 'The vehicle';
+      const vehicleNo = context.vehicleNo ?? 'The truck';
       const haltDuration = durationOf(context.haltDurationMin ?? 0);
-      const haltStart = formatIndiaDateTime(context.haltStartedAt);
       const location = context.location ?? 'its last reported spot';
-      const destination = context.destination ?? 'the destination';
-      const revisedEta = context.revisedEtaAt ? formatIndiaDateTime(context.revisedEtaAt) : '';
-      const delay = context.delayMin != null ? durationOf(context.delayMin) : '';
-      const eta = revisedEta
-        ? ` ETA at ${destination} has moved to ${revisedEta}${delay ? `, which is ${delay} behind plan` : ''}.`
-        : '';
-      const driver = context.driverName
-        ? ` Driver ${context.driverName}${context.driverPhone ? ` on ${context.driverPhone}` : ''}.`
-        : context.driverPhone
-          ? ` Driver on ${context.driverPhone}.`
-          : '';
       const driverDialNumber = toInternationalIndianNumber(context.driverPhone);
       return {
-        title: `${vehicleNo} halted for ${haltDuration}`,
-        body: `Stopped near ${location} since ${haltStart}.${eta}${driver}`,
+        title: `${vehicleNo} stopped for ${haltDuration}`,
+        body: `Near ${location}. The ETA may change.`,
         highlights: [vehicleNo, haltDuration],
         metadata: {
           ...loadMetadataOf(context),
           halt_duration: haltDuration,
           location: context.location ?? '',
-          halt_start: haltStart,
           halt_started_at: context.haltStartedAt,
-          destination: context.destination ?? '',
-          revised_eta: revisedEta,
-          revised_eta_at: context.revisedEtaAt ?? '',
-          delay,
           driver_name: context.driverName ?? '',
           driver_phone: context.driverPhone ?? '',
           halt_alert_id: context.haltAlertId,
@@ -3823,62 +3822,40 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // LS_N_0030 — tracking's `trip.delivery_late` notice: the projected ETA is past the committed
-  // delivery date by more than the company's limit (Settings, auth.organizations
-  // .late_delivery_threshold_minutes; default one day), on two evaluations in a row; again only
-  // each time the delay doubles. Sent only while the load is still in transit. P2, in-app + push +
-  // WhatsApp + SMS to trip.track holders plus whoever created the load.
+  // LS_N_0082 (reworked LS_N_0030; user, 3 Dec) — the 15-minute late-delivery check
+  // (late-delivery/late-delivery-check.ts) compares tracking's ETA with the promised delivery
+  // time: once the ETA passes it, then again only each time the delay doubles. Sent only while
+  // the load is in In-transit for unloading. P2, in app to the account and the poster.
   'load.delivery_late': {
-    label: 'Delivery will be late',
+    label: 'Truck running late',
     category: 'trip_execution',
-    intent: 'update',
-    description: 'A load is projected to reach its destination well after the committed date.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
+    intent: 'action',
+    description: 'A truck is projected to reach the destination after the promised time.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
     alsoNotifyUserId: (context: DeliveryLateContext) => context.createdBy ?? null,
-    channels: ['push', 'whatsapp', 'sms'],
-    defaultChannels: ['push', 'whatsapp', 'sms'],
+    channels: [],
+    defaultChannels: [],
     severity: 'p2_action',
-    templates: {
-      whatsapp: {
-        templateKey: 'MSG91_WHATSAPP_TEMPLATE_DELIVERY_LATE',
-        variables: ['first_name', 'load_code', 'consignee', 'delay', 'revised_eta'],
-      },
-      sms: {
-        templateKey: 'MSG91_SMS_TEMPLATE_DELIVERY_LATE',
-        variables: { var1: 'load_code', var2: 'revised_eta' },
-      },
-    },
     dedupeKey: (context: DeliveryLateContext) => `${context.loadId}-${context.sequence}`,
-    buildContent: (context: DeliveryLateContext, recipient) => {
-      const firstName = firstNameOf(recipient.fullName);
-      const loadCode = context.loadCode ?? 'Your load';
-      const destination = context.destination ?? 'its destination';
-      const delay = delayOf(context.delayMin);
-      const vehicleNo = context.vehicleNo ?? 'The vehicle';
-      const consignee = context.consignee ?? destination;
+    buildContent: (context: DeliveryLateContext) => {
+      const loadRef = context.loadCode ?? 'Your load';
       const revisedEta = context.etaAt ? formatIndiaDateTime(context.etaAt) : 'not yet known';
       const promisedDate = formatIndiaDateTime(context.promisedAt);
-      const reason = delayReasonOf(context);
       return {
-        title: `${loadCode} will reach ${destination} ${delay} late`,
-        body:
-          `${firstName}, ${vehicleNo} is now expected at ${consignee} on ${revisedEta} against a commitment of ${promisedDate}.` +
-          ` Main reason: ${reason}. Tell the consignee or move the delivery slot.`,
-        highlights: [loadCode, delay],
+        title: `${loadRef} is running late`,
+        body: `New ETA ${revisedEta}. Promised ${promisedDate}.`,
+        highlights: [loadRef],
         metadata: {
           ...loadMetadataOf(context),
-          first_name: firstName,
           destination: context.destination ?? '',
-          delay,
-          delay_minutes: String(context.delayMin),
+          delay: delayOf(context.delayMin),
+          delay_minutes: String(Math.round(context.delayMin)),
           revised_eta: revisedEta,
           revised_eta_at: context.etaAt ?? '',
           promised_date: promisedDate,
           promised_at: context.promisedAt,
-          delay_reason: reason,
           late_sequence: String(context.sequence),
-          cta_label: 'Notify consignee',
+          cta_label: 'Track truck',
           cta_path: `/loads/${context.loadId}`,
         },
       };

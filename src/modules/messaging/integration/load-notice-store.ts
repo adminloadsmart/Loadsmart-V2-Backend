@@ -82,6 +82,7 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
         destination: load.code,
         destinationQuery: '',
         reportingAt: null,
+        deliverByAt: null,
         truckLabel: TRUCK_LABEL_FALLBACK,
       };
     }
@@ -91,6 +92,7 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       destination: posting.dropAddress.city || placeLabelOf(posting.dropAddress),
       destinationQuery: mapsQueryOf(posting.dropAddress),
       reportingAt: posting.pickupAt,
+      deliverByAt: posting.deliverByAt,
       truckLabel: posting.truckLengthFt ? `${posting.truckLengthFt} ft` : TRUCK_LABEL_FALLBACK,
     };
   }

@@ -59,13 +59,13 @@ function setup(loadChannelFacts?: LoadChannelFacts, sentLog?: NotificationSentLo
 const samples = allSampleContexts('2026-10-27', 'caller-1');
 
 describe('Channel rules in notify-by-type', () => {
-  it('an update (Delivery will be late) no longer goes on WhatsApp; SMS stays', async () => {
+  it('an update (Truck not reported) no longer goes on WhatsApp; SMS stays', async () => {
     const { notifyByType, sent } = setup();
     await notifyByType(
       NOTIFICATION_CATALOG,
-      'load.delivery_late',
+      'load.vehicle_not_reported',
       TENANT_ID,
-      samples['load.delivery_late'] as never,
+      samples['load.vehicle_not_reported'] as never,
     );
     expect(sent.length).toBeGreaterThan(0);
     for (const input of sent) {
@@ -114,14 +114,14 @@ describe('Channel rules in notify-by-type', () => {
     });
     await notifyByType(
       NOTIFICATION_CATALOG,
-      'load.delivery_late',
+      'load.vehicle_not_reported',
       TENANT_ID,
-      samples['load.delivery_late'] as never,
+      samples['load.vehicle_not_reported'] as never,
     );
     expect(logged.find((entry) => entry.channel === 'whatsapp')).toMatchObject({
       status: 'suppressed',
       suppressedReason: 'update_app_only',
-      type: 'load.delivery_late',
+      type: 'load.vehicle_not_reported',
     });
     expect(logged.find((entry) => entry.channel === 'sms')).toMatchObject({
       status: 'queued',
