@@ -197,6 +197,14 @@ export class LoadsmartOpsController {
       res,
       await this.consoleViews.chargeApprovals((req.validatedQuery ?? {}) as ChargeApprovalsQuery),
     );
+  cancellationOptions = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.consoleViews.cancellationOptions(req.params.loadId));
+  cancelLoad = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.consoleViews.cancelLoad(req.user!.id, req.params.loadId, req.body),
+    );
   cancellationRequests = async (req: Request, res: Response) =>
     this.out(req, res, await this.consoleViews.cancellationRequests());
   decideCancellation = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -705,6 +713,12 @@ export class LoadsmartOpsController {
       req,
       res,
       await this.receivables.recordPayerPod(req.user!.id, req.params.invoiceId!, req.body),
+    );
+  recalculateInvoice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.receivables.recalculateInvoice(actorOf(req), req.params.invoiceId!),
     );
   invoiceDelivery = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(

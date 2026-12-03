@@ -89,11 +89,18 @@ export interface StageRuleLoad {
   shortageOrDamage: ShortageOrDamageStatus | null;
   deliveryIssueSettledAt: Date | null;
   transporterInvoiceFileKey: string | null;
+  /** The agreed advance share; 0 or null means there is no advance to pay. */
+  advancePercentage: string | null;
   advancePaidAt: Date | null;
   balancePaidAt: Date | null;
   partnerBalancePaidAt: Date | null;
   cancelledAt: Date | null;
 }
+
+/** Own transporter / indent: is there an advance to pay before the load can close? None when the
+ *  agreed advance is 0% (the shipper is never asked for one then). */
+export const advanceDue = (load: Pick<StageRuleLoad, 'advancePercentage'>) =>
+  Number(load.advancePercentage ?? 0) > 0;
 
 /** Fields a rule itself writes with the move (the route, whose award it is). */
 export type StageEffect = Partial<Pick<StageRuleLoad, 'route' | 'awardedParty' | 'postingType'>>;
@@ -283,18 +290,17 @@ export const STAGE_RULES: readonly StageRule[] = [
 
   // --- Cancelled (outside the 13) -------------------------------------------------------------
   {
-    // The shipper cancels with a reason code, any time before Loaded. A load Loadsmart has won
-    // (even before the memo makes the route loadsmart) waits for Super Admin instead.
+    // The shipper cancels with a reason code, any time before Loaded, on any route — a load
+    // Loadsmart has won included: no Loadsmart approval (U107, decided 30 Nov).
     trigger: 'load_cancelled',
     from: LOAD_CANCELLABLE_STAGES,
     to: 'cancelled',
-    routes: ['unrouted', 'own_transporter', 'indent', 'own_fleet'],
+    routes: ['unrouted', ...ALL_ROUTES],
     actors: ['shipper'],
-    before: (load) =>
-      need([load.awardedParty !== 'loadsmart', "Super Admin's approval (Loadsmart has the load)"]),
     requires: (load) => need([!!load.cancelledAt, 'the cancellation']),
   },
   {
+    // Loadsmart's admin cancels a Loadsmart load from the console.
     trigger: 'load_cancelled',
     from: LOAD_CANCELLABLE_STAGES,
     to: 'cancelled',
@@ -477,7 +483,10 @@ export const STAGE_RULES: readonly StageRule[] = [
     actors: ['shipper', 'ls_team', 'system'],
     requires: (load) => [
       ...missingClosingPapers(load),
-      ...need([!!load.advancePaidAt, 'advance payment'], [!!load.balancePaidAt, 'balance payment']),
+      ...need(
+        [!!load.advancePaidAt || !advanceDue(load), 'advance payment'],
+        [!!load.balancePaidAt, 'balance payment'],
+      ),
     ],
   },
   {

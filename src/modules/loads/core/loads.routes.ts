@@ -210,6 +210,25 @@ export function createLoadsProtectedRoutes(controller: LoadsController): Router 
     validate(loadChargeValidators.add),
     asyncHandler(controller.addTransporterCharge),
   );
+  // U94: the money ledger — every payment and charge, retrievable and correctable.
+  router.get(
+    '/loads/:loadId/ledger',
+    requirePermission(PAYMENTS_MANAGE, DISPATCH_PLANNING_MANAGE),
+    validate(loadPaymentValidators.ledger),
+    asyncHandler(controller.moneyLedger),
+  );
+  router.patch(
+    '/loads/:loadId/payments/:paymentId',
+    canManagePayments,
+    validate(loadPaymentValidators.updatePayment),
+    asyncHandler(controller.updateLoadPayment),
+  );
+  router.patch(
+    '/loads/:loadId/transporter-charges/:chargeId',
+    canManagePayments,
+    validate(loadChargeValidators.update),
+    asyncHandler(controller.updateTransporterCharge),
+  );
   // Stage 11 (own transporter / indent): the transporter's invoice, before the balance.
   router.post(
     '/loads/:loadId/transporter-invoice',

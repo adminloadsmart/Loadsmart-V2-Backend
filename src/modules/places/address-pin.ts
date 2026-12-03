@@ -57,3 +57,43 @@ export async function pinForAddress(
     return null;
   }
 }
+
+/** How far a typed map pin may sit from its city / PIN area before an upload rejects it. */
+export const PIN_MISMATCH_KM = 50;
+
+const EARTH_KM = 6371;
+const rad = (deg: number) => (deg * Math.PI) / 180;
+
+/** Great-circle distance between two points, in km. */
+export function distanceKm(
+  a: { latitude: number; longitude: number },
+  b: { latitude: number; longitude: number },
+): number {
+  const dLat = rad(b.latitude - a.latitude);
+  const dLng = rad(b.longitude - a.longitude);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * U36: does a typed map pin sit in the city / PIN it is given with? Looks the PIN area (city,
+ * state, PIN) up on Google and measures the distance. Returns the distance in km when it is more
+ * than PIN_MISMATCH_KM away; null when it is close enough, or when the area can't be looked up
+ * (no Google, no match) — an outage never blocks an upload.
+ */
+export async function pinFarFromArea(
+  google: AddressPinLookup | undefined,
+  pin: { latitude: number; longitude: number },
+  area: Pick<TypedAddress, 'city' | 'state' | 'pinCode'>,
+): Promise<number | null> {
+  const expected = await pinForAddress(google, {
+    city: area.city,
+    state: area.state,
+    pinCode: area.pinCode,
+  });
+  if (!expected) return null;
+  const km = distanceKm(pin, expected);
+  return km > PIN_MISMATCH_KM ? Math.round(km) : null;
+}

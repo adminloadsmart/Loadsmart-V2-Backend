@@ -8,7 +8,7 @@ import type { GstVerificationService } from '../gst/gst.service';
 import type { MasterUsageRepository } from '../masters.usage';
 import type { TransporterGstVerificationService } from './transporter-gst-verification.service';
 import type { TransporterRepository } from './transporter.repository';
-import { TransporterImportService } from './transporter-import.service';
+import { missingFormFields, TransporterImportService } from './transporter-import.service';
 import { TransporterService } from './transporter.service';
 import type { CreateTransporterInput } from './transporter.interface';
 import type { GstinOwnerLookup } from '../gstin-owner';
@@ -115,6 +115,17 @@ describe('transporter import GSTIN checks', () => {
     );
   }
 
+  // What the Add Transporter form makes mandatory beyond name and phone (U46).
+  const formFields = {
+    contacts: [{ phone: '9876500011' }],
+    truckTypes: [{ bodyType: 'open', capacityTons: 16, lengthFt: '22' }],
+  } as Partial<CreateTransporterInput>;
+  const row = (row: number, input: CreateTransporterInput, full = true) => ({
+    row,
+    input: full ? { ...formFields, ...input } : input,
+    slots: {},
+  });
+
   it('flags a row whose GSTIN belongs to a customer', async () => {
     const svc = importService(
       {
@@ -134,7 +145,6 @@ describe('transporter import GSTIN checks', () => {
       message: `GSTIN "${GSTIN}" is already used by customer Acme Foods (CUS-1001)`,
     });
   });
-  const row = (row: number, input: CreateTransporterInput) => ({ row, input, slots: {} });
   type Inspect = (
     parsed: unknown,
     tenantId: string,
@@ -177,6 +187,22 @@ describe('transporter import GSTIN checks', () => {
     );
     expect(result.valid).toHaveLength(0);
     expect(result.errors[0]).toMatchObject({ row: 2, field: 'GSTIN' });
+  });
+});
+
+describe('transporter bulk upload holds rows to the form (U46)', () => {
+  it('lists what the form makes mandatory that a row is missing', () => {
+    expect(missingFormFields({ name: 'A', phone: '9876543210' } as CreateTransporterInput)).toEqual(
+      ['Contact 1 Phone', 'Truck 1 Body', 'Truck 1 Tonnes'],
+    );
+    expect(
+      missingFormFields({
+        name: 'A',
+        phone: '9876543210',
+        contacts: [{ phone: '9876500011' }],
+        truckTypes: [{ bodyType: 'open', capacityTons: 16, lengthFt: '22' }],
+      } as CreateTransporterInput),
+    ).toEqual([]);
   });
 });
 

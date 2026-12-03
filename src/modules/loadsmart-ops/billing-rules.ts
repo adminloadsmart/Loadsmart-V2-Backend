@@ -105,6 +105,15 @@ export function buildInvoiceDraft(input: InvoiceDraftInput): InvoiceDraft {
   };
 }
 
+/** The same draft with the advance it carries fixed (an issued invoice keeps its advance). */
+export function rebalance(draft: InvoiceDraft, advanceReceived: number): InvoiceDraft {
+  return {
+    ...draft,
+    advanceReceived: round2(advanceReceived),
+    balanceDue: round2(draft.total - advanceReceived),
+  };
+}
+
 /** The invoice's tax rows: CGST + SGST (half the rate each) inside Loadsmart's state, IGST
  *  outside it — never one lumped "GST" line. */
 export function gstRows(

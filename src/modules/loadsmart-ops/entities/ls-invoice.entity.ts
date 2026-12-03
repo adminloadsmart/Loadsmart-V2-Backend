@@ -57,7 +57,8 @@ export class LsInvoiceEntity {
   @Column({ name: 'balance_due', type: 'numeric', precision: 14, scale: 2 })
   balanceDue!: string;
 
-  /** Null until the shipper has received it. */
+  /** Receipt + credit days. Set at issue (the invoice reaches the shipper's app then); a later
+   *  receipt date recorded by Receivables moves it. */
   @Column({ name: 'due_date', type: 'date', nullable: true })
   dueDate!: string | null;
 

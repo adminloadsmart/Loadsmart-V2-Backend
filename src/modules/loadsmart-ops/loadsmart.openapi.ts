@@ -778,7 +778,16 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.issueInvoice,
     description:
-      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting, and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
+      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting (on the shipper or Super Admin), and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/invoices/{invoiceId}/recalculate`,
+    op: 'loadsmart.recalculateInvoice',
+    permissions: [LS_RECEIVABLES],
+    schema: v.invoice,
+    description:
+      "Bring an issued invoice in line with the load's approved charges (a charge approved after the invoice went out). Same invoice number, GST treatment and advance; lines, totals and the PDF are redrawn and the open amount re-reconciled. No change when it already matches; refused once settled or while a charge is still undecided.",
   },
   {
     method: 'patch',
@@ -787,7 +796,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.invoiceDelivery,
     description:
-      'Record how the invoice went (app, email, WhatsApp, courier — nothing is sent from here) and when the shipper received it; the due date is receipt + credit days.',
+      "Record how the invoice went (app, email, WhatsApp, courier — nothing is sent from here) and when the shipper received it; the due date is receipt + credit days. An invoice is issued as received in the shipper's app that day (its due date set then); a later receipt date recorded here moves the due date.",
   },
   {
     method: 'get',
@@ -901,7 +910,7 @@ const ROWS: Row[] = [
     permissions: ANY_TEAM,
     schema: v.allLoads,
     description:
-      'All loads (L01): every Loadsmart load whichever team holds it — shipper, route, loading time, truck, movement, money, team holding it — with counts per team. Filters: status, tenantId, team, q (code, vehicle or driver mobile). Money is shown as the caller may see it: Placement and Super Admin both sides and the margin; Tracking and Payables carrier money; Receivables and Approval shipper money; CS none.',
+      'All loads (L01): every Loadsmart load whichever team holds it — shipper, route, loading time, truck, movement, money, team holding it — with counts per team. Filters: status, tenantId, team, q (code, vehicle or driver mobile). Money is shown as the caller may see it: Placement and Super Admin both sides and the margin; Tracking and Payables carrier money; Receivables and Approval shipper money; CS none. A cancelled load carries `cancelledBy` (shipper | loadsmart) for its "Cancelled by shipper" / "Cancelled by Loadsmart" tag.',
   },
   {
     method: 'get',
@@ -910,7 +919,7 @@ const ROWS: Row[] = [
     permissions: ANY_TEAM,
     schema: v.load,
     description:
-      "A load's panel: stage milestones, money on both sides (as the caller may see it), shipper and carrier advance status, goods and e-way bill, people with phone numbers, latest events, and the team holding it.",
+      'A load\'s panel: stage milestones, money on both sides (as the caller may see it), shipper and carrier advance status, goods and e-way bill, people with phone numbers, latest events, and the team holding it. On a cancelled load, `cancellation` says who cancelled it (`by`: shipper | loadsmart, `label`: "Cancelled by shipper" / "Cancelled by Loadsmart"), when, from which stage, the reason code and note.',
   },
   {
     method: 'get',
@@ -931,11 +940,29 @@ const ROWS: Row[] = [
   },
   {
     method: 'get',
+    path: `${OPS}/loads/{loadId}/cancellation`,
+    op: 'loadsmart.cancellationOptions',
+    permissions: [LS_MONEY_APPROVE, LS_SETTINGS_MANAGE],
+    schema: v.load,
+    description:
+      "The console's cancel form for a Loadsmart load: `canCancel` and `blocker` (only before Loaded), the latest cancellation, and the shipper's active `reasonCodes` (code, label).",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/cancel`,
+    op: 'loadsmart.cancelLoad',
+    permissions: [LS_MONEY_APPROVE, LS_SETTINGS_MANAGE],
+    schema: v.cancelLoad,
+    description:
+      'Super Admin cancels a Loadsmart load (any time before Loaded) with a reason code and optional note. Takes effect at once: the load moves to Cancelled, open bids are rejected, an open memo withdrawn, the sourcing closed, and the brokers, transporters and driver are told on WhatsApp. The load panel then shows `cancellation.label` "Cancelled by Loadsmart".',
+  },
+  {
+    method: 'get',
     path: `${OPS}/cancellation-requests`,
     op: 'loadsmart.cancellationRequests',
     permissions: [LS_MONEY_APPROVE, LS_SETTINGS_MANAGE],
     description:
-      "Shippers' cancellations of loads Loadsmart has won, waiting for Super Admin — reason code, the stage it was at, the truck on it, how long it has waited.",
+      "Requests left from the old flow, when a shipper's cancellation of a load Loadsmart had won waited for Super Admin — reason code, the stage it was at, the truck on it, how long it has waited. New cancellations take effect at once and never land here.",
   },
   {
     method: 'post',

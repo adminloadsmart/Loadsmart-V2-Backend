@@ -114,6 +114,27 @@ describe('closing needs an LR (e-LR or signed LR) and the POD', () => {
     }
   });
 
+  it('waits for the advance only when one was agreed (U102)', () => {
+    for (const route of ['own_transporter', 'indent']) {
+      expect(
+        decideStage(
+          closable(route, { advancePercentage: '70', advancePaidAt: null }),
+          'settled',
+          'system',
+        ),
+      ).toMatchObject({ ok: false, missing: ['advance payment'] });
+      // 0% advance: the shipper is never asked for one, so the load closes on the balance.
+      for (const advancePercentage of ['0', null])
+        expect(
+          decideStage(
+            closable(route, { advancePercentage, advancePaidAt: null }),
+            'settled',
+            'system',
+          ).ok,
+        ).toBe(true);
+    }
+  });
+
   it('refuses to close without an accepted POD', () => {
     for (const route of ROUTES) {
       expect(

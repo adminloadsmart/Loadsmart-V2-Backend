@@ -708,6 +708,66 @@ export function registerLoadsOpenApi(registry: OpenAPIRegistry): void {
   });
 
   registry.registerPath({
+    method: 'get',
+    path: `${BASE}/loads/{loadId}/ledger`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.moneyLedger',
+    ...managePayments(
+      "The load's money ledger: `entries`, oldest first — every payment (advance, balance) with " +
+        'date, amount, mode, utrReference, transactionId, paidFrom (account), paidBy, proof ' +
+        '(fileKey, name, url), status, recordedBy (id, name) and recordedAt; and every charge ' +
+        '(head, amount, note, status, proof, who added it). Each entry says `editable` and, when ' +
+        'not, `lockedReason`. `totals` is the money summary the price card shows.',
+    ),
+    request: { params: loadPaymentValidators.ledger.shape.params },
+    responses: { 200: { description: 'The ledger' } },
+  });
+
+  registry.registerPath({
+    method: 'patch',
+    path: `${BASE}/loads/{loadId}/payments/{paymentId}`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.updatePayment',
+    ...managePayments(
+      'Correct a recorded payment: paymentDate, paymentMode, utrReference, transactionId, ' +
+        'account (paid from), paidBy, proofFileKey (purpose loads/payment-proof); null clears an ' +
+        'optional one. `amount` only on an own-transporter / indent advance. Optional `reason`. ' +
+        'Refused once Loadsmart has matched the payment against its bank. Noted on the timeline.',
+    ),
+    request: {
+      params: loadPaymentValidators.updatePayment.shape.params,
+      body: json(loadPaymentValidators.updatePayment.shape.body),
+    },
+    responses: {
+      200: { description: 'The updated payment' },
+      409: {
+        description: 'Already matched by Loadsmart, or the amount cannot change',
+        ...errorContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'patch',
+    path: `${BASE}/loads/{loadId}/transporter-charges/{chargeId}`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.updateTransporterCharge',
+    ...managePayments(
+      "Correct a charge the shipper's team added (head, amount, remark, proofFileKey; optional " +
+        '`reason`) until the balance is paid. A charge Loadsmart raised is queried, not edited. ' +
+        'Noted on the timeline.',
+    ),
+    request: {
+      params: loadChargeValidators.update.shape.params,
+      body: json(loadChargeValidators.update.shape.body),
+    },
+    responses: {
+      200: { description: 'The updated charge' },
+      409: { description: 'Raised by Loadsmart, or the balance is paid', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
     method: 'post',
     path: `${BASE}/loads/{loadId}/payments/advance`,
     tags: [TAGS.LOADS],
@@ -715,7 +775,7 @@ export function registerLoadsOpenApi(registry: OpenAPIRegistry): void {
     ...managePayments(
       'Record the advance, once the load is Loaded: amount (defaults to freight × advance %), ' +
         'UTR, paymentMode (neft, rtgs, imps, upi, cheque, cash), the account it was paid from, ' +
-        'and optional transactionId / proofFileKey (purpose loads/payment-proof).',
+        'and optional paidBy (who paid it), transactionId / proofFileKey (purpose loads/payment-proof).',
     ),
     request: {
       params: loadPaymentValidators.recordAdvance.shape.params,
