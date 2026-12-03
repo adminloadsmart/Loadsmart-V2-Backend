@@ -14,6 +14,7 @@ import {
   LOAD_WITHDRAWABLE_STAGES,
   WITHDRAW_DEFAULT_REASON,
 } from '../money/money-rules';
+import type { TripCancelledHook } from '../utils/load-alert.interface';
 import type { WithdrawLoadInput } from '../utils/load.interface';
 
 export interface CancelLoadInput {
@@ -52,6 +53,7 @@ export type LoadCancelledHook = (
 export class LoadCancelService {
   private readonly cancellations: Repository<LoadCancellationEntity>;
   private cancelledHook?: LoadCancelledHook;
+  private tripCancelledHook?: TripCancelledHook;
 
   constructor(
     dataSource: DataSource,
@@ -69,6 +71,11 @@ export class LoadCancelService {
 
   setCancelledHook(hook: LoadCancelledHook): void {
     this.cancelledHook = hook;
+  }
+
+  /** LS_N_0133 — the driver on the load is told the trip is cancelled. */
+  setTripCancelledHook(hook: TripCancelledHook): void {
+    this.tripCancelledHook = hook;
   }
 
   /** The shipper cancels — at once, on any route, until Loaded. */
@@ -341,6 +348,8 @@ export class LoadCancelService {
       'cancelled',
       { reasonCode },
     );
+    // The load from before the cancel names the driver.
+    await this.tripCancelledHook?.(load);
     return updated;
   }
 

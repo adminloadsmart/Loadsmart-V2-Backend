@@ -11,6 +11,7 @@ import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
 import { AcceptMemoInput } from '../../loads/utils/load-memo.interface';
 import { LsPartnerPaymentEntity } from '../../loadsmart-ops/entities/ls-partner-payment.entity';
 import { InboundResolution } from '../messaging.types';
+import type { OutboundRecipient } from '../outbound/outbound-message.service';
 import { TemplateKey } from '../templates/template-registry';
 
 /**
@@ -26,6 +27,18 @@ export interface NoticeContact {
   id: string;
   name: string | null;
   phone: string;
+}
+
+/** A partner who bid on Loadsmart's sourcing of a load, with the truck on its latest bid that
+ *  names one (LS_N_0118 quotes it). */
+export interface PartnerBidderContact extends NoticeContact {
+  vehicleNumber: string | null;
+}
+
+/** One LS_N_0118 recipient and the truck number its message quotes. */
+export interface LoadCancelledTarget {
+  recipient: OutboundRecipient;
+  vehicleNo: string;
 }
 
 /** A load with the places and times its notices quote. */
@@ -130,13 +143,7 @@ export interface LoadNoticeStore {
   /** The shipper's transporters who bid on the load. */
   listTransporterBidders(tenantId: string, loadId: string): Promise<NoticeContact[]>;
   /** The partners who bid on Loadsmart's sourcing of the load. */
-  listPartnerBidders(loadId: string): Promise<NoticeContact[]>;
-  /** Everyone of these kinds who was sent a WhatsApp about the load (offer, award, memo…), once
-   *  each, at the number it went to. Suppressed rows don't count. */
-  listWhatsappRecipients(
-    loadId: string,
-    kinds: readonly NoticeRecipientKind[],
-  ): Promise<(NoticeContact & { kind: NoticeRecipientKind })[]>;
+  listPartnerBidders(loadId: string): Promise<PartnerBidderContact[]>;
 }
 
 /** Who a load-flow notice can go to on the offer side: the shipper's transporters and

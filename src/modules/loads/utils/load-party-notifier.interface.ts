@@ -43,7 +43,19 @@ export type LoadPartyNotice =
       documentId: string;
       docType: LoadDocumentType;
       reason: string;
-    };
+    }
+  /** LS_N_0133 — the load or its truck was cancelled: the driver who was on it is told (push
+   *  when on the driver app, else WhatsApp). Carries the driver and truck as they were, since a
+   *  truck cancel clears them from the load. */
+  | { kind: 'trip_cancelled'; tenantId: string; loadId: string; trip: CancelledTrip };
+
+/** The driver and truck a cancelled trip had, captured before the cancel cleared them. */
+export interface CancelledTrip {
+  driverId: string | null;
+  driverName: string | null;
+  driverPhone: string;
+  vehicleNumber: string | null;
+}
 
 /** One failed check: "truck HR55AB1234" / "driver Ramesh Kumar", and why in plain words.
  *  `kind` picks the template — LS_N_0108 (truck) or LS_N_0108B (driver). */

@@ -8,6 +8,7 @@ import { isLoadsmartLoad } from '../../loads/utils/load-stages';
 import { LoadStatus } from '../../loads/utils/loads.types';
 import {
   FailedCheck,
+  CancelledTrip,
   LoadPartyNotice,
   LoadPartyNotifier,
 } from '../../loads/utils/load-party-notifier.interface';
@@ -33,6 +34,8 @@ import {
   POD_ISSUE_LABELS,
   DOCUMENT_ID_VARIABLE,
   DRIVER_DOCUMENT_NAMES,
+  ISSUE_TYPE_LABELS,
+  LOAD_CANCELLED_NO_TRUCK,
   PDF_FILE_PATTERN,
   TEMPLATE_VALUE_NOT_GIVEN,
   TRACKING_CODE_PENDING,
@@ -48,6 +51,7 @@ import {
   MemoReminderJob,
   MemoReminderScheduler,
   FileLinker,
+  LoadCancelledTarget,
   LoadNoticeStore,
   NoticeContact,
   NoticeLoad,
@@ -211,6 +215,7 @@ export class LoadPartyWhatsapp {
         if (event.to === 'bids_received') return this.indentAccepted(event.tenantId, event.loadId);
         if (event.to === 'loaded') return this.papersApproved(event.tenantId, event.loadId);
         if (event.to === 'cancelled') return this.loadCancelled(event.tenantId, event.loadId);
+        if (event.to === 'delivered_ok') return this.issueSettled(event.tenantId, event.loadId);
         return;
       case 'indent_rejected':
         return this.indentRejected(event.tenantId, event.loadId, event.transporterId);
@@ -219,6 +224,7 @@ export class LoadPartyWhatsapp {
       case 'assigned':
         return this.bidAccepted(event.tenantId, event.loadId);
       case 'pod_uploaded':
+        if (event.byDriver) return;
         return this.podUploaded(event.tenantId, event.loadId);
       case 'pod_reviewed':
         if (event.decision === 'accepted') return this.podApproved(event.tenantId, event.loadId);
@@ -399,34 +405,92 @@ export class LoadPartyWhatsapp {
     );
   }
 
-  /** The shipper (or Loadsmart's admin) cancelled or withdrew the load: every transporter and
-   *  broker we messaged about it, and the driver on it, are told (free text). */
+  /** The shipper (or Loadsmart's admin) cancelled or withdrew the load. LS_N_0118: only the
+   *  broker / transporter with the assigned truck and those who bid are told (user, 3 Dec) — not
+   *  everyone who was only offered the load; once per recipient, never on own fleet. The driver
+   *  gets LS_N_0133 from the 'trip_cancelled' party notice instead (user, 3 Dec). */
   private async loadCancelled(tenantId: string, loadId: string): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
+    if (!notice || notice.load.postingType === 'own_fleet') return;
+    await this.loadCancelledSupply(notice);
+  }
+
+  /** LS_N_0133: the load or its truck was cancelled — the driver who was on it, once. WhatsApp
+   *  only when the driver isn't on the driver app (the app gets the push). The trip carries the
+   *  driver and truck from before the cancel. */
+  private async tripCancelled(
+    tenantId: string,
+    loadId: string,
+    trip: CancelledTrip,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
     if (!notice) return;
-    const text = NOTICE_TEXTS.loadCancelled(notice.load.code, notice.origin, notice.destination);
-    const recipients = await this.store.listWhatsappRecipients(loadId, ['transporter', 'partner']);
-    for (const recipient of recipients) {
-      await this.sendText(
-        notice,
-        recipient.kind === 'partner'
-          ? this.partnerRecipient(recipient)
-          : this.transporterRecipient(recipient),
-        text,
-      );
+    await this.send(
+      notice,
+      'LS_N_0133',
+      {
+        kind: 'driver',
+        refId: trip.driverId ?? trip.driverPhone,
+        name: trip.driverName,
+        phone: trip.driverPhone,
+      },
+      { vehicle_no: valueOr(trip.vehicleNumber), origin: notice.origin },
+      { once: true, driverHasApp: await this.store.driverHasApp(trip.driverPhone) },
+    );
+  }
+
+  /** LS_N_0125: the shipper settled the delivery issue (own transporter, indent) — the load left
+   *  Delivered with issues for Delivered OK with a settlement on record. Once. */
+  private async issueSettled(tenantId: string, loadId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load?.deliveryIssueSettledAt) return;
+    if (load.route !== 'own_transporter' && load.route !== 'indent') return;
+    const transporter = await this.transporterOf(notice);
+    if (!transporter) return;
+    await this.send(
+      notice,
+      'LS_N_0125',
+      this.transporterRecipient(transporter),
+      {
+        lr_no: valueOr(load.elrNumber),
+        shipper_name: await this.shipperNameOf(notice),
+        vehicle_no: valueOr(load.vehicleNumber),
+        issue_type: ISSUE_TYPE_LABELS[load.shortageOrDamage ?? ''] ?? TEMPLATE_VALUE_NOT_GIVEN,
+        // No deduction reads "₹0" (user, 3 Dec).
+        deduction_amount: formatRupees(load.deliveryIssueDeductionAmount ?? '0'),
+      },
+      { once: true },
+    );
+  }
+
+  /** LS_N_0118 to the truck owner and every bidder, with the truck each one knows. */
+  private async loadCancelledSupply(notice: NoticeLoad): Promise<void> {
+    const { tenantId, id: loadId } = notice.load;
+    const targets = new Map<string, LoadCancelledTarget>();
+    const add = (recipient: OutboundRecipient, vehicleNumber: string | null) => {
+      const key = `${recipient.kind}:${recipient.refId}`;
+      if (!recipient.refId || targets.has(key)) return;
+      targets.set(key, { recipient, vehicleNo: vehicleNumber || LOAD_CANCELLED_NO_TRUCK });
+    };
+    const owner = await this.truckOwnerOf(notice);
+    if (owner) add(owner.recipient, notice.load.vehicleNumber);
+    if (isLoadsmartLoad(notice.load)) {
+      for (const bidder of await this.store.listPartnerBidders(loadId)) {
+        add(this.partnerRecipient(bidder), bidder.vehicleNumber);
+      }
+    } else {
+      for (const bidder of await this.store.listTransporterBidders(tenantId, loadId)) {
+        add(this.transporterRecipient(bidder), null);
+      }
     }
-    // The driver on the load (a truck was already assigned) is told too.
-    const { load } = notice;
-    if (load.driverNumber) {
-      await this.sendText(
+    for (const { recipient, vehicleNo } of targets.values()) {
+      await this.send(
         notice,
-        {
-          kind: 'driver',
-          refId: load.driverId ?? load.driverNumber,
-          name: load.driverName,
-          phone: load.driverNumber,
-        },
-        text,
+        'LS_N_0118',
+        recipient,
+        { from_area: notice.origin, to_area: notice.destination, vehicle_no: vehicleNo },
+        { once: true },
       );
     }
   }
@@ -521,10 +585,11 @@ export class LoadPartyWhatsapp {
       'LS_N_0124',
       this.transporterRecipient(transporter),
       {
+        lr_no: valueOr(load.elrNumber),
+        shipper_name: await this.shipperNameOf(notice),
         vehicle_no: valueOr(load.vehicleNumber),
         origin: notice.origin,
         destination: notice.destination,
-        shipper_name: await this.shipperNameOf(notice),
       },
       { once: true },
     );
@@ -579,6 +644,8 @@ export class LoadPartyWhatsapp {
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
+      case 'trip_cancelled':
+        return this.tripCancelled(notice.tenantId, notice.loadId, notice.trip);
       case 'document_rejected':
         return this.photoNotAccepted(
           notice.tenantId,

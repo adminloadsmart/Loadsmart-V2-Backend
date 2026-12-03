@@ -518,6 +518,7 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.indent_accepted': loadAlertResolvers.indentAccepted,
       'load.truck_assigned': loadAlertResolvers.truckAssigned,
       'load.trip_started': loadAlertResolvers.tripStarted,
+      'load.load_cancelled': loadAlertResolvers.loadCancelled,
       'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
       // Log a call (spec p.36) — null once the reminder was closed or changed. `loads` is built
       // further down; the worker only runs this after start-up.
@@ -684,6 +685,7 @@ export function buildContainer(dataSource: DataSource): Container {
   loads.loadBidService.setPartyNotifier(loadNotices.notify);
   // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
   loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
+  loads.tripCancelledNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
     .schedule()
     .catch((error) => console.error('Failed to register the WhatsApp follow-up schedule', error));

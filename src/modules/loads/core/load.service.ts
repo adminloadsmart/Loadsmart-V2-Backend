@@ -1326,7 +1326,13 @@ export class LoadService {
         },
       });
 
-      await this.onLoadEvent?.({ kind: 'pod_uploaded', tenantId, loadId, at: new Date() });
+      await this.onLoadEvent?.({
+        kind: 'pod_uploaded',
+        tenantId,
+        loadId,
+        at: new Date(),
+        byDriver: Boolean(driverOwnerId),
+      });
 
       // A POD the shipper records themselves is their own word — there is nobody to review it, so
       // it is accepted straight away (a clean one delivers the load; own fleet then closes, and a

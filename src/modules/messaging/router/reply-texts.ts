@@ -156,7 +156,4 @@ export const NOTICE_TEXTS = {
   // The shipper rejected this transporter's bid.
   bidRejected: (loadRef: string, rate: string, origin: string, destination: string) =>
     `${loadRef}: Your rate of ₹${rate} for ${origin} to ${destination} was not accepted.`,
-  // The shipper cancelled (or withdrew) the load — to everyone we messaged about it.
-  loadCancelled: (loadRef: string, origin: string, destination: string) =>
-    `${loadRef}: The load ${origin} to ${destination} has been cancelled.`,
 } as const;

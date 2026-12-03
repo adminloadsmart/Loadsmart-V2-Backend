@@ -44,6 +44,7 @@ import {
   RecordPaymentContext,
   UploadInvoiceContext,
   UploadPodContext,
+  LoadCancelledContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -180,6 +181,14 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             await triggers.enqueue('load.closed', tenantId, {
               loadId,
               closedAt: event.at.toISOString(),
+            });
+            return;
+          }
+          if (event.to === 'cancelled') {
+            // LS_N_0101 — the shipper cancelled (or Super Admin approved it on a Loadsmart load).
+            await triggers.enqueue('load.load_cancelled', tenantId, {
+              loadId,
+              cancelledAt: event.at.toISOString(),
             });
             return;
           }
@@ -625,6 +634,20 @@ export function createLoadAlertResolvers(
         ...context,
         ...summaryOf(context.loadId, snapshot),
         loadingPoint: snapshot.originPointName ?? snapshot.originCity,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0101 — null unless the load is still cancelled. */
+    loadCancelled: async (
+      tenantId: string,
+      context: LoadCancelledContext,
+    ): Promise<LoadCancelledContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'cancelled') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
         createdBy: snapshot.createdBy,
       };
     },
