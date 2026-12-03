@@ -34,6 +34,7 @@ import type { AuthRepository } from '../auth/auth.repository';
 import type { AuthService } from '../auth/auth.service';
 import type { NotificationsService } from './notifications.service';
 import type { TrackingClient } from '../../adapters/tracking.client';
+import type { TripEta } from '../../adapters/tracking.types';
 
 /** Destination the caller supplies for each requested channel — this module owns no
  *  contact/token registry of its own, so these are taken as-is (see notifications.service.ts). */
@@ -154,7 +155,9 @@ export type LoadEvent =
       generatedAt: Date;
       expiresAt: Date;
     }
-  | { kind: 'pod_uploaded'; tenantId: string; loadId: string; at: Date }
+  /** The POD came in. `byDriver`: the driver sent it (app or WhatsApp photo), not a shipper user —
+   *  LS_N_0124 goes only for the shipper's side's upload. */
+  | { kind: 'pod_uploaded'; tenantId: string; loadId: string; at: Date; byDriver: boolean }
   /** LS_N_0040/0041 — staff rejected or accepted the pending E-POD at `at` (its podReviewedAt). */
   | {
       kind: 'pod_reviewed';
@@ -290,6 +293,8 @@ export interface LoadAlertSnapshot {
   driverName: string | null;
   driverPhone: string | null;
   createdBy: string | null;
+  /** The receiver (name and mobile) or a warehouse appointment is on the load (LS_N_0081). */
+  hasUnloadingDetails: boolean;
   /** A Loadsmart-route load (isLoadsmartLoad) — its no-tracking alerts go to Tracking, not the
    *  shipper (LS_N_0073). */
   isLoadsmartLoad: boolean;
@@ -401,6 +406,28 @@ export type TrackedArrival = 'reached_loading' | 'reached_unloading';
 
 export type OriginCoordinates = Pick<LoadAlertSnapshot, 'originLat' | 'originLng'>;
 export type DestinationCoordinates = Pick<LoadAlertSnapshot, 'destinationLat' | 'destinationLng'>;
+
+/** LS_N_0082 — a live ETA that is behind the promised time (`projectedDelayMin` > 0). */
+export interface LateTripEta extends TripEta {
+  projectedDelayMin: number;
+}
+
+/** LS_N_0082's 15-minute check: the loads on their way to the drop, tracking's ETA and the
+ *  trigger queue. */
+export interface LateDeliveryCheckDeps {
+  loadAlertRepository: Pick<
+    LoadAlertRepository,
+    'findLoadsInTransitToDrop' | 'findLastLateDeliveryNotice'
+  >;
+  tracking: Pick<TrackingClient, 'getTripEta'>;
+  triggers: NotificationTriggers;
+}
+
+/** LS_N_0082 — the last "running late" notice on a load: its sequence and the delay it named. */
+export interface LateDeliveryNotice {
+  sequence: number;
+  delayMin: number;
+}
 
 /** A load a sweep found, by id and tenant. */
 export interface LoadRef {

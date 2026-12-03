@@ -1,7 +1,7 @@
 import { JobQueue } from '../../../jobs/queue-registry';
 import { LoadEntity } from '../entities/load.entity';
 import { LoadStatus } from '../utils/loads.types';
-import { reminderTimes, POD_REMINDER_EVERY_MS, POD_REMINDER_MAX } from './alert-rules';
+import { reminderTimes, POD_REMINDER_DELAYS_MS } from './alert-rules';
 import { NotificationTriggers } from '../../notifications/notifications.interface';
 import { PodReminderJobPayload, LoadSchedule } from '../utils/load-alert.interface';
 
@@ -35,15 +35,16 @@ export class LoadAlertScheduler {
         const { dropDueAt } = await this.scheduleOf(load);
         await this.queueArrivalReminders('load.drop_reminder', load, dropDueAt);
       } else if (to === 'reached_unloading' && load.driverId) {
-        // Only drivers with the app can be reminded; others arrive with WhatsApp (Phase 5).
-        for (let sequence = 1; sequence <= POD_REMINDER_MAX; sequence++) {
+        // LS_N_0132 — the push to a driver on the app; one not on it gets the WhatsApp template
+        // (messaging, on the same arrival).
+        for (const [sequence, delay] of POD_REMINDER_DELAYS_MS.entries()) {
           const payload: PodReminderJobPayload = {
             tenantId: load.tenantId,
             loadId: load.id,
             sequence,
           };
           await this.remindersQueue.enqueue(POD_REMINDER_JOB, payload, {
-            delay: sequence * POD_REMINDER_EVERY_MS,
+            delay,
             jobId: `${POD_REMINDER_JOB}__${load.id}__${sequence}`,
           });
         }

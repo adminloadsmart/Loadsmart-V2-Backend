@@ -65,16 +65,24 @@ export const HOURS_PER_DAY = 24;
 export const DAYS_PER_MONTH = 30;
 export const DAYS_PER_YEAR = 365;
 
-/** How long before an e-way bill's expiry its 'load.eway_bill_expiry' alert (LS_N_0025) goes out
- *  — the sheet's last (1 h) step; its 12 h / 4 h steps need a real validity (the placeholder is 2
- *  hours from generation). */
-export const EWAY_BILL_ALERT_LEAD_MS = MS_PER_HOUR;
+/** LS_N_0082 — how many of the newest 'load.delivery_late' rows (one per recipient) are read to
+ *  find a load's last notice. */
+export const LATE_DELIVERY_NOTICE_LOOKBACK = 500;
+
+/** LS_N_0084 — 'load.eway_bill_expiry' is checked 12 h and 4 h before the e-way bill's expiry
+ *  (artifact; was LS_N_0025's single 1 h step; user, 3 Dec). */
+export const EWAY_BILL_ALERT_STEPS = [
+  { step: '12h', leadMs: 12 * MS_PER_HOUR },
+  { step: '4h', leadMs: 4 * MS_PER_HOUR },
+] as const;
+export type EwayBillAlertStep = (typeof EWAY_BILL_ALERT_STEPS)[number]['step'];
 
 /** LS_N_0027 — when a halt is checked, measured from its start: once past 2 hours, and a second
  *  time only if the same halt crosses 6 hours (at most two alerts per halt). */
 export const VEHICLE_HALT_ALERT_STEPS = [
-  { step: '2h', afterMs: 2 * MS_PER_HOUR },
-  { step: '6h', afterMs: 6 * MS_PER_HOUR },
+  // LS_N_0083 — once per halt, 30 minutes in (artifact; replaces LS_N_0027's 2 h / 6 h checks;
+  // user, 3 Dec).
+  { step: '30m', afterMs: 30 * MS_PER_MINUTE },
 ] as const;
 export type VehicleHaltStep = (typeof VEHICLE_HALT_ALERT_STEPS)[number]['step'];
 
@@ -264,7 +272,7 @@ export const STAGE_CHANGED_CARD_LABELS: Partial<Record<LoadStatus, string>> = {
   // in_transit_loading has its own card: LS_N_0072 load.trip_started.
   invoice_generated: 'Invoice generated',
   payment: 'Payment received, being verified',
-  cancelled: 'Load cancelled',
+  // cancelled has its own card: LS_N_0101 load.load_cancelled.
 };
 
 /** LS_N_0094 — the "Record the advance" reminder, the next day if nothing is recorded. */

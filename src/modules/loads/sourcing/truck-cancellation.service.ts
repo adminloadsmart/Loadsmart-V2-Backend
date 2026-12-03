@@ -11,6 +11,7 @@ import {
 import { LoadEntity } from '../entities/load.entity';
 import { TRUCK_CANCELLABLE_STAGES } from '../money/money-rules';
 import { TRUCK_CLEARED } from '../memo/load-memo.constants';
+import type { TripCancelledHook } from '../utils/load-alert.interface';
 
 export interface CancelTruckInput {
   /** An active reason code from Super Admin → Settings (e.g. truck_cancelled_by_carrier). */
@@ -34,6 +35,8 @@ export interface CancelTruckInput {
 export class TruckCancellationService {
   private readonly cancellations: Repository<LoadCancellationEntity>;
 
+  private tripCancelledHook?: TripCancelledHook;
+
   constructor(
     dataSource: DataSource,
     private readonly loadRepository: LoadRepository,
@@ -42,6 +45,11 @@ export class TruckCancellationService {
     private readonly settings: SettingsReader,
   ) {
     this.cancellations = dataSource.getRepository(LoadCancellationEntity);
+  }
+
+  /** LS_N_0133 — the driver who was on the truck is told the trip is cancelled. */
+  setTripCancelledHook(hook: TripCancelledHook): void {
+    this.tripCancelledHook = hook;
   }
 
   async cancel(
@@ -113,6 +121,8 @@ export class TruckCancellationService {
         input.next,
         { cancellationId: cancellation.id, reasonCode: reason.code, reason: reason.label },
       );
+      // The load from before the cancel: it still names the driver.
+      await this.tripCancelledHook?.(load);
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to cancel the truck');

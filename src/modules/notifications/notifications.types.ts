@@ -118,6 +118,15 @@ export interface DriverDocumentRejectedMessageParams {
   rejectReason: string;
 }
 
+/** LS_N_0133 — the load or its truck was cancelled: the driver mustn't go to the loading point. */
+export interface DriverTripCancelledMessageParams {
+  loadId: string;
+  loadCode: string;
+  vehicleNumber: string | null;
+  /** "Plant 2, Gurugram"; null when the load has no loading point or pickup address. */
+  loadingPoint: string | null;
+}
+
 export interface DriverLoadAssignedMessageParams {
   /** More than one = the count-only body ("3 loads have been assigned to you"). */
   loadCount: number;
@@ -156,6 +165,7 @@ export interface DriverMessageParamsByType {
   'driver.account.join_rejected': DriverTenantMessageParams;
   'driver.trip.pod_reminder': DriverPodReminderMessageParams;
   'driver.trip.document_rejected': DriverDocumentRejectedMessageParams;
+  'driver.trip.cancelled': DriverTripCancelledMessageParams;
   'load.assigned': DriverLoadAssignedMessageParams;
   'load.loading_contact_changed': DriverLoadingContactMessageParams;
   'load.loading_point_changed': DriverLoadingPointMessageParams;

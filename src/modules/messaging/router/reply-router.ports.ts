@@ -5,6 +5,7 @@ import {
   MessageRecipientKind,
   OfferAction,
   RateFormReply,
+  ReceiverFormReply,
   RecipientLoadStage,
   ReplyPrompt,
   ReplyValueKind,
@@ -82,6 +83,11 @@ export interface ReplyActions {
     context: RecipientLoadContext,
     form: RateFormReply,
     inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome>;
+  /** LS_N_0081 Add contact: the submitted receiver is saved on the load by the shipper user. */
+  applyReceiverForm?(
+    context: RecipientLoadContext,
+    receiver: ReceiverFormReply,
   ): Promise<ActionOutcome>;
   /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
   applyTruckReplacement?(

@@ -93,6 +93,16 @@ const RENDERERS: DriverMessageRenderers = {
       rejectReason: params.rejectReason,
     }),
   }),
+  // LS_N_0133 — title `Trip cancelled`, body `Don't go to {{loading_point}}. Truck
+  // {{vehicle_no}} is no longer needed.`; the app's See my trips opens the trip list.
+  'driver.trip.cancelled': (params, locale) => ({
+    title: t(locale, 'driverNotifications.tripCancelled.title'),
+    body: t(locale, 'driverNotifications.tripCancelled.body', {
+      loadingPoint:
+        params.loadingPoint ?? t(locale, 'driverNotifications.tripCancelled.theLoadingPoint'),
+      vehicleNumber: params.vehicleNumber ?? params.loadCode,
+    }),
+  }),
   'driver.account.invited': (params, locale) => ({
     title: t(locale, 'driverNotifications.invited.title'),
     body: t(locale, 'driverNotifications.invited.body', { ...params }),
@@ -105,14 +115,11 @@ const RENDERERS: DriverMessageRenderers = {
     title: t(locale, 'driverNotifications.joinRejected.title'),
     body: t(locale, 'driverNotifications.joinRejected.body', { ...params }),
   }),
-  'driver.trip.pod_reminder': (params, locale) => ({
+  // LS_N_0132 — title `Send the POD`, body `After unloading, take photos of the POD, front and
+  // back.`; the app's Upload POD opens the load's POD upload.
+  'driver.trip.pod_reminder': (_params, locale) => ({
     title: t(locale, 'driverNotifications.podReminder.title'),
-    body: params.vehicleNumber
-      ? t(locale, 'driverNotifications.podReminder.bodyWithVehicle', {
-          loadCode: params.loadCode,
-          vehicleNumber: params.vehicleNumber,
-        })
-      : t(locale, 'driverNotifications.podReminder.body', { loadCode: params.loadCode }),
+    body: t(locale, 'driverNotifications.podReminder.body'),
   }),
   'load.assigned': loadAssignedText,
   'load.loading_contact_changed': (params, locale) => ({

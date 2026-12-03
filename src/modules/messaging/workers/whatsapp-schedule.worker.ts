@@ -6,6 +6,7 @@ import {
   MEMO_REMINDER_JOB,
   TRUCK_CHECK_REMINDER_JOB,
   DETAILS_REMINDER_JOB,
+  LOAD_NOTICE_REMINDER_JOB,
   MESSAGING_QUEUES,
   ORIGINAL_POD_FOLLOW_UP_CRON,
   ORIGINAL_POD_FOLLOW_UP_JOB,
@@ -15,6 +16,7 @@ import { LoadPartyWhatsapp } from '../integration/load-party-whatsapp';
 import {
   BidsRollupJob,
   DetailsReminderJob,
+  LoadNoticeReminderJob,
   MemoReminderJob,
 } from '../integration/load-notices.interface';
 
@@ -49,6 +51,10 @@ export function createWhatsappScheduleWorker(notices: LoadPartyWhatsapp): Worker
       }
       if (job.name === DETAILS_REMINDER_JOB) {
         await notices.runDetailsReminder(job.data as DetailsReminderJob);
+        return;
+      }
+      if (job.name === LOAD_NOTICE_REMINDER_JOB) {
+        await notices.runLoadNoticeReminder(job.data as LoadNoticeReminderJob);
         return;
       }
       if (job.name === TRUCK_CHECK_REMINDER_JOB) {

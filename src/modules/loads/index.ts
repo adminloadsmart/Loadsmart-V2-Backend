@@ -1,5 +1,6 @@
 import { createNewTripPushHook } from './alerts/new-trip-push';
 import { PhotoRejectionNotifier } from './alerts/photo-not-accepted';
+import { TripCancelledNotifier } from './alerts/trip-cancelled';
 import { WhatsappResubmissionService } from './documents/whatsapp-resubmission.service';
 import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
@@ -359,7 +360,12 @@ export function createLoadsModule(
     loadActivityService,
     deps.auditService,
     deps.settings,
-  );
+  ); // LS_N_0133 — the driver hears of a load or truck cancel (push, else WhatsApp once messaging
+  // sets the party notifier).
+  const tripCancelledNotifier = new TripCancelledNotifier(loadRepository, deps.driverTripNotifier);
+  loadCancelService.setTripCancelledHook(tripCancelledNotifier.onTripCancelled);
+  truckCancellationService.setTripCancelledHook(tripCancelledNotifier.onTripCancelled);
+
   protectedRouter.use(
     createLoadSourcingRoutes(
       new LoadSourcingController(
@@ -449,6 +455,7 @@ export function createLoadsModule(
     // LS_N_0129 — WhatsApp for the rejection (composition-root sets its party notifier) and the
     // driver's photo reply (the WhatsApp router).
     photoRejectionNotifier,
+    tripCancelledNotifier,
     whatsappResubmissionService,
     protectedRouter,
     loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier, (job) =>
