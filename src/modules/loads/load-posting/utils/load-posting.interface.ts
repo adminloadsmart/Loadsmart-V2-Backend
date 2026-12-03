@@ -193,6 +193,8 @@ export interface AddressAreaInput {
  *  the contacts have their own endpoints), plus the truck's reporting time. */
 export interface EditPostingDetailsInput {
   pickupAt?: string;
+  /** Only when the posted deliver-by has passed or the reporting time now comes after it. */
+  deliverByAt?: string;
   pickupArea?: AddressAreaInput;
   dropArea?: AddressAreaInput;
   /** Another pickup — a saved loading point or a new address — in the posted city and state. */

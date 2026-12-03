@@ -86,6 +86,13 @@ function assertSameCity(place: ResolvedPlace, posted: PostAddress, side: string)
   if (!sameCity(place.address, posted)) throw new ValidationError(cityLockedMessage(posted, side));
 }
 
+/** An edited load's reporting time must still be ahead. */
+function assertReportingAhead(pickupAt: Date): void {
+  if (pickupAt <= new Date()) {
+    throw new ValidationError('The reporting date and time has passed — pick a new one');
+  }
+}
+
 export interface AssignedDriver {
   id: string | null;
   name: string | null;
@@ -1175,14 +1182,10 @@ export class LoadPostingService {
         }
       }
 
-      const settings = await this.settings.forLoad(loads[0] ?? { settingsVersionId: null });
+      // No minimum lead here: that is for posting. An edit needs a reporting time still to come and
+      // a deliver-by after it (postLoadBody).
       const pickupAt = new Date(input.pickupAt);
-      const leadError = reportingLeadError(
-        pickupAt,
-        new Date(),
-        settings.values.minReportingLeadMinutes,
-      );
-      if (leadError) throw new ValidationError(leadError);
+      assertReportingAhead(pickupAt);
       const customer = input.customerId
         ? await this.assertCustomerUsable(tenantId, input.customerId)
         : null;
@@ -1381,7 +1384,7 @@ export class LoadPostingService {
     try {
       const posting = await this.repository.findPostingById(tenantId, postingId);
       if (!posting) throw new NotFoundError(`Posting ${postingId} not found`);
-      if (!input.pickupAt && !input.pickupArea && !input.dropArea && !input.pickup && !input.drop) {
+      if (Object.values(input).every((value) => value === undefined)) {
         throw new ValidationError('Nothing to change');
       }
       const loads = (await this.repository.listLoadsByPosting(tenantId, postingId)).filter(
@@ -1402,13 +1405,34 @@ export class LoadPostingService {
           'The reporting time',
         );
         const pickupAt = new Date(input.pickupAt);
-        const { values } = await this.settings.forLoad(loads[0]);
-        const leadError = reportingLeadError(pickupAt, new Date(), values.minReportingLeadMinutes);
-        if (leadError) throw new ValidationError(leadError);
-        if (posting.deliverByAt && posting.deliverByAt <= pickupAt) {
-          throw new ValidationError('The reporting time must be before the deliver-by time');
-        }
+        assertReportingAhead(pickupAt);
         data.pickupAt = pickupAt;
+      }
+      if (input.deliverByAt) {
+        before(
+          ['created', 'bids_received', 'truck_assigned', 'in_transit_loading'],
+          'The deliver-by time',
+        );
+        // Bids were given for the posted deliver-by: it changes only when it can't hold any more.
+        const reportingAt = data.pickupAt ?? posting.pickupAt;
+        const posted = posting.deliverByAt;
+        if (!posted || (posted > new Date() && posted > reportingAt)) {
+          throw new ValidationError(
+            'The deliver-by time changes only when it has passed or the reporting time is after it',
+          );
+        }
+        data.deliverByAt = new Date(input.deliverByAt);
+        if (data.deliverByAt <= new Date()) {
+          throw new ValidationError('The deliver-by date and time has passed — pick a new one');
+        }
+      }
+      const deliverByAt = data.deliverByAt ?? posting.deliverByAt;
+      if (
+        (data.pickupAt || data.deliverByAt) &&
+        deliverByAt &&
+        deliverByAt <= (data.pickupAt ?? posting.pickupAt)
+      ) {
+        throw new ValidationError('Deliver by must be after the reporting date and time');
       }
       if (input.pickupArea) {
         before([...LOAD_CANCELLABLE_STAGES], 'The pickup address');
@@ -1486,6 +1510,7 @@ export class LoadPostingService {
         oldData: {
           postingId,
           pickupAt: posting.pickupAt,
+          deliverByAt: posting.deliverByAt,
           pickupLoadingPointId: posting.pickupLoadingPointId,
           pickupAddress: posting.pickupAddress,
           dropCustomerDeliveryPointId: posting.dropCustomerDeliveryPointId,
