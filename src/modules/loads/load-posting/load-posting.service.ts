@@ -69,6 +69,7 @@ import {
   licenceClassVerdict,
   licenceExpiryFailure,
 } from '../verification/verification-rules';
+import { cityLockedMessage, sameCity } from '../utils/same-city';
 
 interface ResolvedPlace {
   address: PostAddress;
@@ -79,18 +80,10 @@ interface ResolvedPlace {
 /** Loadsmart's desk edits with no shipper permissions (a new pickup address is saved pending). */
 const NO_PERMISSIONS = { role: 'viewer', permissions: [] } as unknown as PermissionHolder;
 
-/** "The city can't change" — a load's pickup / drop stays in the city and state it was posted
- *  with (its bids, rates and contracts were given for that lane); only the address moves. */
+/** Once bids are in, a load's pickup / drop stays in the city and state it was posted with (its
+ *  bids, rates and contracts were given for that lane); only the address moves. */
 function assertSameCity(place: ResolvedPlace, posted: PostAddress, side: string): void {
-  const norm = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
-  if (
-    norm(place.address.city) !== norm(posted.city) ||
-    norm(place.address.state) !== norm(posted.state)
-  ) {
-    throw new ValidationError(
-      `The city can't change — pick ${side} in ${[posted.city, posted.state].filter(Boolean).join(', ')}`,
-    );
-  }
+  if (!sameCity(place.address, posted)) throw new ValidationError(cityLockedMessage(posted, side));
 }
 
 export interface AssignedDriver {
@@ -1195,9 +1188,6 @@ export class LoadPostingService {
         : null;
       const pickup = await this.resolvePickup(tenantId, input.pickup);
       const drop = await this.resolveDrop(tenantId, customer, input.drop);
-      // Edit keeps the lane: the pickup and drop may move, but never to another city.
-      assertSameCity(pickup, posting.pickupAddress, 'a loading point');
-      assertSameCity(drop, posting.dropAddress, 'an unloading point');
       this.assertPlacesDiffer(pickup, drop);
       let contractRate: string | null = null;
       if (posting.mode === 'indent') {
@@ -1292,6 +1282,8 @@ export class LoadPostingService {
           cargoPerTruck ??
             Number(trucks.main?.capacityTons ?? loads[0]?.plannedCapacityTonnes ?? 0),
         );
+        // A new pickup replaces any loading point (and its contact) changed on a load by itself.
+        const pickupMoved = pickupMasterId !== posting.pickupLoadingPointId;
         const result: LoadEntity[] = [];
         for (const load of loads) {
           const updated = await this.loadRepository.update(
@@ -1300,6 +1292,9 @@ export class LoadPostingService {
             {
               title: input.title || null,
               plannedCapacityTonnes: plannedCapacity,
+              ...(pickupMoved
+                ? { loadingPointId: null, loadingContactName: null, loadingContactPhone: null }
+                : {}),
               // A newly given appointment replaces the load's; without one, what's there stays.
               ...appointmentFields(input.unloadingAppointment, actorId),
               ...(posting.mode === 'own_fleet'

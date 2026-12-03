@@ -76,6 +76,7 @@ import {
   IssueReportedNotifier,
 } from '../../notifications/notifications.interface';
 import { DriverMessage } from '../../notifications/notifications.types';
+import { cityLockedMessage, sameCity } from '../utils/same-city';
 import {
   AssignmentComplianceService,
   assignmentBlockedError,
@@ -1503,7 +1504,8 @@ export class LoadService {
   }
 
   /** "Change loading point" on the load page — another saved, active loading point, this load
-   *  only (the requisition/posting keep theirs). Clears a changed contact so the new point's own
+   *  only (the requisition/posting keep theirs). In the posted city only once bids are in, a truck
+   *  is awarded or (own fleet) the trip has started. Clears a changed contact so the new point's own
    *  contact person applies. */
   async setLoadingPoint(
     tenantId: string,
@@ -1518,6 +1520,13 @@ export class LoadService {
       if (!point) throw new NotFoundError('Loading point not found');
       if (point.status !== 'active') {
         throw new ConflictError('Only an active loading point can be used');
+      }
+      // Bids were given for the posted city, so after them the point moves only inside it.
+      if (await this.repository.isCityLocked(load)) {
+        const posted = await this.repository.postedPickupCity(load);
+        if (posted && !sameCity(point, posted)) {
+          throw new ValidationError(cityLockedMessage(posted, 'a loading point'));
+        }
       }
       const updated = await this.repository.update(tenantId, loadId, {
         loadingPointId: point.id,

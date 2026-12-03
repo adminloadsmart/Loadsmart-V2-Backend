@@ -582,7 +582,8 @@ export function registerLoadsOpenApi(registry: OpenAPIRegistry): void {
     ...manageDispatch(
       'Switch this load to another saved, active loading point (the requisition/posting keep ' +
         "theirs). Clears a changed loading contact so the new point's own contact applies. " +
-        'Allowed until the truck reaches the loading point.',
+        'Allowed until the truck reaches the loading point; only in the posted city and state ' +
+        '(400 otherwise) once bids are in, a truck is awarded or an own-fleet trip has started.',
     ),
     request: {
       params: loadValidators.setLoadingPoint.shape.params,

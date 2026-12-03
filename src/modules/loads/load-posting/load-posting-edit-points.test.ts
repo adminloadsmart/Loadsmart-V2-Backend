@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { LoadService } from '../core/load.service';
 import { LoadPostingService } from './load-posting.service';
 
-// Edit Load: another loading / unloading point — a saved one or a new address, as on Post a load —
-// always in the posted city (PATCH /loads/post/:id/details).
+// Edit Load: another loading / unloading point — a saved one or a new address, as on Post a load.
+// Any city before bids (PUT /loads/post/:id); the posted city after (PATCH …/details and the load
+// page's "Change loading point").
 
 const PUNE = {
   id: 'lp-pune',
@@ -240,5 +242,91 @@ describe('LoadPostingService.editDetails — pickup / drop points', () => {
         'drop',
       ),
     ).toMatchObject({ label: 'Okhla Phase 2', areaLocality: null });
+  });
+});
+
+describe('LoadPostingService.editPosting — before bids', () => {
+  const full = (bids: number, pickupId: string) => {
+    const own = { ...posting, mode: 'own_fleet', truckCount: 1, vehicleId: 'v-1' };
+    const f = fixture([{ id: 'l-1', code: 'LOAD-1', status: 'truck_assigned' }], own);
+    const repository = (f.service as unknown as { repository: object }).repository;
+    Object.assign(repository, { countBids: async () => bids });
+    Object.assign(f.service, {
+      settings: { forLoad: async () => ({ values: { minReportingLeadMinutes: 0 } }) },
+      assertCustomerUsable: async () => ({ id: 'c-1', name: 'ACME' }),
+      resolveCommodity: async () => ({ id: null, name: 'Steel' }),
+      hooks: {},
+    });
+    const run = () =>
+      f.service.editPosting('t-1', 'u-1', {} as never, 'p-1', {
+        mode: 'own_fleet',
+        truckCount: 1,
+        customerId: 'c-1',
+        pickupAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        pickup: { loadingPointId: pickupId },
+        drop: { customerDeliveryPointId: DROP_JAIPUR.id },
+      } as never);
+    return { ...f, run };
+  };
+
+  it('takes points in another city and clears the per-load override', async () => {
+    const { run, updatePosting, updateLoad } = full(0, MUMBAI.id);
+    await run();
+    expect(updatePosting.mock.calls[0][2]).toMatchObject({
+      pickupLoadingPointId: MUMBAI.id,
+      pickupAddress: { city: 'Mumbai' },
+      dropCustomerDeliveryPointId: DROP_JAIPUR.id,
+      dropAddress: { city: 'Jaipur' },
+    });
+    expect(updateLoad.mock.calls[0][2]).toMatchObject({
+      loadingPointId: null,
+      loadingContactName: null,
+      loadingContactPhone: null,
+    });
+  });
+
+  it('keeps the override when the pickup stays', async () => {
+    const { run, updateLoad } = full(0, PUNE.id);
+    await run();
+    expect(updateLoad.mock.calls[0][2]).not.toHaveProperty('loadingPointId');
+  });
+
+  it('is refused once bids are in', async () => {
+    const { run, updatePosting } = full(1, MUMBAI.id);
+    await expect(run()).rejects.toThrow(/Bids have come in/);
+    expect(updatePosting).not.toHaveBeenCalled();
+  });
+});
+
+describe('LoadService.setLoadingPoint — city', () => {
+  const change = (locked: boolean, point: { id: string }) => {
+    const service = Object.create(LoadService.prototype) as LoadService;
+    const load = { id: 'l-1', code: 'LOAD-1', status: 'truck_assigned' };
+    const update = vi.fn(async () => load);
+    Object.assign(service, {
+      repository: {
+        findLoadingPoint: async () => point,
+        isCityLocked: async () => locked,
+        postedPickupCity: async () => ({ city: 'pune ', state: 'Maharashtra' }),
+        update,
+        findById: async () => load,
+      },
+      assertExists: async () => load,
+      loadActivityService: { record: vi.fn() },
+      auditService: { log: vi.fn() },
+      notifyDriver: vi.fn(),
+    });
+    const run = () => service.setLoadingPoint('t-1', 'u-1', 'l-1', { loadingPointId: point.id });
+    return { run, update };
+  };
+
+  it('moves only inside the posted city once locked, anywhere before', async () => {
+    const refused = change(true, MUMBAI);
+    await expect(refused.run()).rejects.toThrow(/city can't change — pick a loading point in/);
+    expect(refused.update).not.toHaveBeenCalled();
+    for (const allowed of [change(true, PUNE_2), change(false, MUMBAI)]) {
+      await allowed.run();
+      expect(allowed.update).toHaveBeenCalledOnce();
+    }
   });
 });
