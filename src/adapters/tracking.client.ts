@@ -5,6 +5,7 @@ import {
   REQUEST_TIMEOUT_MS,
   SERVICE_TOKEN_TTL_SECONDS,
   SERVICE_USER_ID,
+  SIM_CONSENT_REQUEST_TIMEOUT_MS,
   SIM_CONSENT_RESEND_PERMISSION,
 } from './tracking.constants';
 import type {
@@ -134,15 +135,28 @@ export class HttpTrackingClient implements TrackingClient {
     }
   }
 
-  async resendSimConsent(tenantId: string, loadId: string): Promise<SimConsentResendResult> {
+  resendSimConsent(tenantId: string, loadId: string): Promise<SimConsentResendResult> {
+    return this.postSimConsent(tenantId, loadId, 'resend', REQUEST_TIMEOUT_MS);
+  }
+
+  requestSimConsent(tenantId: string, loadId: string): Promise<SimConsentResendResult> {
+    return this.postSimConsent(tenantId, loadId, 'request', SIM_CONSENT_REQUEST_TIMEOUT_MS);
+  }
+
+  private async postSimConsent(
+    tenantId: string,
+    loadId: string,
+    action: 'resend' | 'request',
+    timeoutMs: number,
+  ): Promise<SimConsentResendResult> {
     if (!this.baseUrl) {
       return { ok: false, status: 503, message: 'Tracking is not configured on this server' };
     }
     try {
       const response = await this.request(
         tenantId,
-        `/v1/trips/${encodeURIComponent(loadId)}/sim-consent/resend`,
-        { method: 'POST', permissions: [SIM_CONSENT_RESEND_PERMISSION] },
+        `/v1/trips/${encodeURIComponent(loadId)}/sim-consent/${action}`,
+        { method: 'POST', permissions: [SIM_CONSENT_RESEND_PERMISSION], timeoutMs },
       );
       const body = (await response.json().catch(() => ({}))) as SimConsentResponse & ErrorResponse;
       if (response.ok) return { ok: true, consent: toSimConsent(body) };
@@ -155,7 +169,7 @@ export class HttpTrackingClient implements TrackingClient {
           "Couldn't send the consent link. Please try again.",
       };
     } catch (error) {
-      console.warn(`Tracking SIM consent resend failed for load ${loadId}`, error);
+      console.warn(`Tracking SIM consent ${action} failed for load ${loadId}`, error);
       return { ok: false, status: 503, message: "Tracking can't be reached right now" };
     }
   }
@@ -218,7 +232,14 @@ export class HttpTrackingClient implements TrackingClient {
       permissions = [],
       userId = SERVICE_USER_ID,
       body,
-    }: { method?: 'GET' | 'POST'; permissions?: string[]; userId?: string; body?: unknown } = {},
+      timeoutMs = REQUEST_TIMEOUT_MS,
+    }: {
+      method?: 'GET' | 'POST';
+      permissions?: string[];
+      userId?: string;
+      body?: unknown;
+      timeoutMs?: number;
+    } = {},
   ): Promise<Response> {
     // A short-lived token scoped to this tenant, signed with the shared JWT secret — tracking's
     // staff auth reads the tenant (and, for actions, the permission) from it.
@@ -240,7 +261,7 @@ export class HttpTrackingClient implements TrackingClient {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 }

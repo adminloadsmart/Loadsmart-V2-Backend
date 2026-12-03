@@ -82,6 +82,8 @@ import { createLoadRemindersWorker } from './workers/load-reminders.worker';
 import { MEMO_EXPIRY_JOB, MEMO_EXPIRY_JOB_ID_PREFIX } from './memo/load-memo.constants';
 import { LoadVerificationRepository } from './verification/load-verification.repository';
 import { LoadVerificationService } from './verification/load-verification.service';
+import type { TrackingClient } from '../../adapters/tracking.client';
+import { createSimConsentHook } from './core/sim-consent.hook';
 import { DlVerificationClient } from '../../adapters/sarathi.client';
 import { DriverTripNotifier } from './utils/load-alert.interface';
 import { LoadStageHook } from './utils/load.interface';
@@ -111,6 +113,8 @@ export function createLoadsModule(
     /** No-tracking alerts: shipper reminders through the catalog, E-POD reminders to the driver app. */
     notificationTriggers: NotificationTriggers;
     driverTripNotifier: DriverTripNotifier;
+    /** Asks for the driver's SIM consent when the memo is accepted. */
+    trackingClient: Pick<TrackingClient, 'requestSimConsent'>;
     /** Super Admin → Settings: every timer and threshold, per the version a load was posted under. */
     settings: SettingsReader;
     /** How a posted load reaches transporters (WhatsApp, from the messaging module); logs only when unset. */
@@ -158,6 +162,8 @@ export function createLoadsModule(
     loadAlertScheduler.onStageEntered,
     // Saves loads.tracking_source when a truck is assigned.
     createTrackingSourceHook(dataSource, loadRepository),
+    // Memo accepted: the driver's SIM consent is asked at once (needs the source saved above).
+    createSimConsentHook(deps.trackingClient),
     // LS_N_0128 — "New trip" push to the driver app once the memo is accepted.
     createNewTripPushHook(loadRepository, deps.driverTripNotifier),
   ];

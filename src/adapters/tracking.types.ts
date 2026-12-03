@@ -41,7 +41,7 @@ export interface TripSimConsent {
   suggestion: string | null;
 }
 
-/** The outcome of asking tracking to send the consent SMS again. */
+/** The outcome of asking tracking for a driver's SIM consent, first time or again. */
 export type SimConsentResendResult =
   { ok: true; consent: TripSimConsent } | { ok: false; status: number; message: string };
 
@@ -66,6 +66,9 @@ export interface TrackingClient {
   /** Sends the driver the SIM-consent SMS again. Tracking's refusals (not a SIM load, consent
    *  already valid, trip not being tracked, SIM not configured) come back as `ok: false`. */
   resendSimConsent(tenantId: string, loadId: string): Promise<SimConsentResendResult>;
+  /** Checks the driver's SIM consent with Intugine now and sends the request when it isn't given.
+   *  Asks once per driver and truck. Refusals come back as `ok: false`, like the resend's. */
+  requestSimConsent(tenantId: string, loadId: string): Promise<SimConsentResendResult>;
 }
 
 // --- Tracking's JSON responses ---------------------------------------------------------------
