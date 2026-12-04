@@ -333,6 +333,7 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             assignedAt: event.at.toISOString(),
             vehicleChecked: event.vehicleChecked,
             driverChecked: event.driverChecked,
+            vehicleVerifiedOnVahan: event.vehicleVerifiedOnVahan ?? false,
           });
           // LS_N_0050 — sent only if the driver's licence doesn't cover the vehicle or cargo.
           await triggers.enqueue('load.licence_mismatch', tenantId, {

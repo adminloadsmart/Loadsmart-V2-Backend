@@ -1365,8 +1365,8 @@ export class LoadBidService {
         { transporterId: bid.transporterId, rate: bid.rate, vehicleNumber: bid.vehicleNumber },
       );
       // LS_N_0016 — truck assigned through the accepted bid. The bid's truck is typed in by the
-      // transporter and its driver is named later (load memo), so neither was checked against
-      // the masters.
+      // transporter and its driver is named later (load memo), so neither is in the masters —
+      // but the truck passed VAHAN (the bid card's "Verified"), and the message says so.
       await this.onLoadEvent?.({
         kind: 'assigned',
         tenantId,
@@ -1374,6 +1374,7 @@ export class LoadBidService {
         at: now,
         vehicleChecked: false,
         driverChecked: false,
+        vehicleVerifiedOnVahan: bid.truckVerified === true,
       });
       // LS_N_0068 — accepting Loadsmart's bid is not the confirmation: the shipper is told the
       // truck and driver details come next, then the load memo.
