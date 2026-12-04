@@ -72,6 +72,19 @@ const describeActivity = (action: string | null) => {
 
 const num = (value: string | number | null | undefined): number => Number(value ?? 0);
 
+/** The shipper's salesperson for the list: the one Admin assigned, else the referral owner. */
+function salespersonOf(
+  org: OrganizationEntity,
+  referralOwner: { id: string; fullName: string | null } | null | undefined,
+) {
+  const person = org.salesUser ?? referralOwner ?? null;
+  return {
+    salesUserId: person?.id ?? null,
+    salesName: person?.fullName ?? null,
+    salesSource: org.salesUser ? ('assigned' as const) : person ? ('referral' as const) : null,
+  };
+}
+
 /**
  * The Approval team's read-only view of a shipper account (the "Shippers" master): every shipper
  * with its company details, Loadsmart terms, loading points, consignees, documents, invoices
@@ -101,6 +114,7 @@ export class LsShipperDirectoryService {
         );
       }
       const [rows, total] = await filtered
+        .leftJoinAndSelect('org.salesUser', 'salesUser')
         .orderBy('org.name', 'ASC')
         .skip((query.page - 1) * query.limit)
         .take(query.limit)
@@ -156,7 +170,7 @@ export class LsShipperDirectoryService {
           ])
         : [[], [], new Map<string, UserEntity>(), [], [], []];
       const gstOf = new Map(gstDocs.map((d) => [d.organizationId, d.documentNumber]));
-      const salesOf = new Map(referrals.map((r) => [r.id, r.owner?.fullName ?? null]));
+      const referralOwnerOf = new Map(referrals.map((r) => [r.id, r.owner ?? null]));
       const outstandingOf = new Map(openMoney.map((r) => [r.tenantId, num(r.outstanding)]));
       const loadsOf = new Map(loads30.map((r) => [r.tenantId, num(r.count)]));
       const lastOf = new Map(lastLoads.map((r) => [r.tenantId, r.lastLoadAt]));
@@ -187,7 +201,11 @@ export class LsShipperDirectoryService {
           contactName: contacts.get(org.id)?.fullName ?? org.orgAdminName,
           contactPhone: contacts.get(org.id)?.phoneNumber ?? null,
           gstin: gstOf.get(org.id) ?? null,
-          salesName: (org.referralCodeId && salesOf.get(org.referralCodeId)) || null,
+          // The salesperson Admin assigned, else the owner of the referral code it signed up with.
+          ...salespersonOf(
+            org,
+            org.referralCodeId ? referralOwnerOf.get(org.referralCodeId) : null,
+          ),
           outstanding: outstandingOf.get(org.id) ?? 0,
           loadsLast30Days: loadsOf.get(org.id) ?? 0,
           lastLoadAt: lastOf.get(org.id) ?? null,
@@ -211,9 +229,12 @@ export class LsShipperDirectoryService {
         .where('org.status IN (:...s)', { s: STATUS_GROUPS.awaiting })
         .andWhere('org.submittedAt < :dayAgo', { dayAgo })
         .getCount(),
+      // Every shipper with nobody on it — neither assigned nor a referral code owner (not only those
+      // still awaiting approval: an approved shipper needs one too).
       orgs()
-        .where('org.status IN (:...s)', { s: STATUS_GROUPS.awaiting })
-        .andWhere('org.referralCodeId IS NULL')
+        .leftJoin('org.referralCode', 'code')
+        .where('org.salesUserId IS NULL')
+        .andWhere('code.ownerUserId IS NULL')
         .getCount(),
       this.dataSource
         .getRepository(LoadEntity)
@@ -329,7 +350,8 @@ export class LsShipperDirectoryService {
         approvedAt: org.approvedAt,
         city: org.operationalCity ?? org.city,
         state: org.state,
-        salesName: owner?.owner?.fullName ?? null,
+        // The salesperson Admin assigned, else the referral code's owner.
+        ...salespersonOf(org, owner?.owner ?? null),
         kpis: {
           loadsLast30Days: loadsLast30,
           loadsTotal,
@@ -624,7 +646,7 @@ export class LsShipperDirectoryService {
   private async assertShipper(tenantId: string): Promise<OrganizationEntity> {
     const org = await this.dataSource
       .getRepository(OrganizationEntity)
-      .findOne({ where: { id: tenantId } });
+      .findOne({ where: { id: tenantId }, relations: { salesUser: true } });
     if (!org) throw new NotFoundError('Shipper not found');
     return org;
   }

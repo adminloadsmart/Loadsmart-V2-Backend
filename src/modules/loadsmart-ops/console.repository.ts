@@ -226,7 +226,7 @@ export class ConsoleRepository {
       contactPhone: admin?.phoneNumber ?? null,
       city: org.city ?? org.operationalCity,
       state: org.state,
-      salesUserId: org.referralCode?.ownerUserId ?? null,
+      salesUserId: org.salesUserId ?? org.referralCode?.ownerUserId ?? null,
     };
   }
 

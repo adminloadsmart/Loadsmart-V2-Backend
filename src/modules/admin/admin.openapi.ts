@@ -245,6 +245,27 @@ export function registerAdminOpenApi(registry: OpenAPIRegistry): void {
 
   registry.registerPath({
     method: 'patch',
+    path: `${BASE}/organizations/{organizationId}/salesperson`,
+    tags: [TAGS.ADMIN],
+    operationId: 'admin.assignSalesperson',
+    ...kycAssign(
+      "Assign the shipper's salesperson — an active Sales team member (salesperson or ASM). " +
+        'Works before or after approval; it replaces the referral code owner as the salesperson. ' +
+        'Approving an application needs a salesperson and a KYC verifier.',
+    ),
+    request: {
+      params: adminValidators.assignSalesperson.shape.params,
+      body: json(adminValidators.assignSalesperson.shape.body),
+    },
+    responses: {
+      200: { description: 'Updated organization' },
+      400: { description: 'userId is not an active Sales team member', ...errorContent },
+      404: { description: 'Organization or user not found', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'patch',
     path: `${BASE}/organizations/{organizationId}/physical-agent`,
     tags: [TAGS.ADMIN],
     operationId: 'admin.assignPhysicalAgent',

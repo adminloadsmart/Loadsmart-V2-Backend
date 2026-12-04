@@ -138,6 +138,11 @@ export const adminValidators = {
     params: organizationParams,
     body: z.object({ userId: uuid }),
   }),
+  // The shipper's salesperson — a Sales team member (checked in the service).
+  assignSalesperson: z.object({
+    params: organizationParams,
+    body: z.object({ userId: uuid }),
+  }),
 
   // Param-only, same shape as approveOrganization below — the physical agent's approval. See
   // admin.service.ts's approvePhysicalKyc for the gate it enforces.

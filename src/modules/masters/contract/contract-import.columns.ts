@@ -40,22 +40,31 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
   column('agreedRate', 'Agreed Rate (₹)', 'number', 'Amount in rupees, more than 0', 45000, {
     aliases: ['rate'],
   }),
-  column('billingUnit', 'Billing Unit', 'enum', 'Per ton or Per truck', 'Per truck', {
-    options: enumOptions(CONTRACT_BILLING_UNITS),
-    // "Per Truck" / "truck" / "per_truck" → per_truck; anything else is per ton (as before).
-    parse: (raw) => (normalizeHeader(raw).includes('truck') ? 'per_truck' : 'per_ton'),
-  }),
+  column(
+    'billingUnit',
+    'Billing Unit',
+    'enum',
+    'Per ton or Per truck (blank = Per ton, as on the form)',
+    'Per truck',
+    {
+      required: 'no',
+      options: enumOptions(CONTRACT_BILLING_UNITS),
+      // "Per Truck" / "truck" / "per_truck" → per_truck; anything else is per ton (as before).
+      parse: (raw) => (normalizeHeader(raw).includes('truck') ? 'per_truck' : 'per_ton'),
+    },
+  ),
   column('validFrom', 'Valid From', 'date', 'Date (YYYY-MM-DD or DD-MM-YYYY)', '2026-11-01'),
-  column('validTo', 'Valid To', 'date', 'Date on or after Valid From', '2027-10-31', {
+  column('validTo', 'Valid To', 'date', 'Date after Valid From', '2027-10-31', {
     aliases: ['expirydate'],
   }),
   column(
     'priority',
     'Priority',
     'integer',
-    `1–${CONTRACT_MAX_PRIORITY} (1 = primary carrier; "P1" works too)`,
+    `1–${CONTRACT_MAX_PRIORITY} (1 = primary carrier; "P1" works too; blank = 1, as on the form)`,
     1,
     {
+      required: 'no',
       aliases: ['ranking'],
       parse: (raw) => Number(raw.replace(/^p/i, '').trim()),
     },
