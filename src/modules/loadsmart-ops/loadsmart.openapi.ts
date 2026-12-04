@@ -207,7 +207,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRUCK_VERIFY_MANUAL, LS_PLACEMENT],
     schema: v.verifyTruckManually,
     description:
-      "VAHAN couldn't be reached for the truck on a Loadsmart load — Placement (or the Admin team) checks the RC by hand (rcChecked, optional paper expiry dates). The memo goes out once every check passes.",
+      "VAHAN couldn't be reached for the truck on a Loadsmart load — Placement (or the Admin team) checks the RC by hand (rcChecked, and papers: the RC, fitness, insurance, PUC and permit expiry dates — all required, any date). The memo goes out once every check passes.",
   },
   {
     method: 'post',
@@ -216,7 +216,7 @@ const ROWS: Row[] = [
     permissions: [LS_DRIVER_VERIFY_MANUAL, LS_PLACEMENT],
     schema: v.verifyDriverManually,
     description:
-      "Sarathi couldn't confirm the driver's licence on a Loadsmart load (not reachable, or no match) — the Admin team checks it by hand (licenceChecked, optional validity date). The memo goes out once every check passes.",
+      "Sarathi couldn't confirm the driver's licence on a Loadsmart load (not reachable, or no match) — the Admin team checks it by hand (licenceChecked, and validUntil — required, any date). The memo goes out once every check passes.",
   },
   {
     method: 'post',
@@ -742,7 +742,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.load,
     description:
-      "One load's receivables page: the freight invoice (freight, approved loading charges, GST treatment prefilled (the invoice's, else the shipper's terms, else Settings — with gstTreatmentSource), `gst` (CGST + SGST or IGST rows and the place of supply), invoice total, advance received and remaining, balance remaining and due date, what still blocks Generate invoice), the shipper's agreement (advance payer, %, where the % comes from — terms, the load, or Settings — expected advance, credit days, balance trigger image/original, balance payer), the charges, the receipt history (advances and balance receipts with their payment advice), payments the shipper reported, and delivery / POD (image, review, the original at Loadsmart and on to the payer).",
+      "One load's receivables page: the freight invoice (freight, approved loading charges, GST treatment prefilled (the invoice's, else the shipper's terms, else Settings — with gstTreatmentSource), `gst` (CGST + SGST or IGST rows and the place of supply), invoice total, advance received and remaining, balance remaining and due date, what still blocks Generate invoice), the shipper's agreement (advance payer, %, where the % comes from — terms, the load, or Settings — expected advance, credit days, balance trigger image/original, balance payer), the charges, the receipt history (advances, the shipper's reported balance until it is matched, and balance receipts — each with utrReference, proofFileKey (the payment advice; open it through storage by file key), verificationStatus (null/pending = reported, not yet checked; rejected), rejectionReason, source `shipper` or `receivables`, and loadPaymentId to verify it with), payments the shipper reported, and delivery / POD (image, review, the original at Loadsmart and on to the payer).",
   },
   {
     method: 'post',
@@ -751,7 +751,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.recordLoadReceipt,
     description:
-      "Record receipt: `advance` — the shipper's advance, from the truck loaded until the invoice is out (it comes off the invoice); refused once received in full or when no advance is agreed. `balance` — money against the invoice (as POST /invoices/{id}/receipts; paidThrough defaults to company_account). The UTR is required; proofFileKey is the payment advice uploaded for loads/payment-proof, filed on the load. loadPaymentId confirms a payment the shipper reported in the app. Returns the load's receivables page.",
+      "Record receipt: `advance` — the shipper's advance, from the truck loaded until the invoice is out (it comes off the invoice); refused once received in full or when no advance is agreed. `balance` — money against the invoice (as POST /invoices/{id}/receipts; paidThrough defaults to company_account). The UTR is required, except with loadPaymentId; proofFileKey is the payment advice uploaded for loads/payment-proof, filed on the load. loadPaymentId confirms a payment the shipper reported in the app: its UTR and payment advice carry over to the receipt when none are given. Returns the load's receivables page.",
   },
   {
     method: 'patch',
@@ -796,7 +796,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.invoiceDelivery,
     description:
-      "Record how the invoice went (app, email, WhatsApp, courier — nothing is sent from here) and when the shipper received it; the due date is receipt + credit days. An invoice is issued as received in the shipper's app that day (its due date set then); a later receipt date recorded here moves the due date.",
+      "Record how the invoice went (app, email, WhatsApp, courier — nothing is sent from here) and when the shipper received it; the due date is receipt + credit days. An invoice is issued as received in the shipper's app that day (its due date set then); a later receipt date recorded here moves the due date. Recorded once: 409 once a send by email, WhatsApp or courier is on the invoice, when `app` is sent again for an invoice already sent in the app, and once the invoice is settled.",
   },
   {
     method: 'get',

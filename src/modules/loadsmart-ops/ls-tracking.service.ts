@@ -112,6 +112,14 @@ export class LsTrackingService extends LsServiceBase {
     super(repository, loadActivityService, auditService, now);
   }
 
+  /** Moves the load to Loaded once its papers are in (LsSettlementService.moveIfPapersApproved). */
+  private onElrIssued?: (tenantId: string, actor: LoadsmartActor, loadId: string) => Promise<void>;
+  setElrIssuedHook(
+    hook: (tenantId: string, actor: LoadsmartActor, loadId: string) => Promise<void>,
+  ): void {
+    this.onElrIssued = hook;
+  }
+
   /** Notifications to shipper users — optional so tests and callers without a queue still work. */
   private notificationTriggers?: NotificationTriggers;
   setNotificationTriggers(triggers: NotificationTriggers | undefined): void {
@@ -414,7 +422,17 @@ export class LsTrackingService extends LsServiceBase {
 
   async issueElr(actor: LoadsmartActor, loadId: string, input: ElrInput) {
     const sourcing = await this.assertWonLoad(loadId);
-    return this.elrService.issue(sourcing.tenantId, actor.id, actor.role, loadId, input);
+    const issued = await this.elrService.issue(
+      sourcing.tenantId,
+      actor.id,
+      actor.role,
+      loadId,
+      input,
+    );
+    // The issued e-LR stands in for the signed LR: with the invoice and e-way bill approved, the
+    // load moves to Loaded now, so Tracking can release the truck.
+    await this.onElrIssued?.(sourcing.tenantId, actor, loadId);
+    return issued;
   }
 
   async editElr(actor: LoadsmartActor, loadId: string, input: ElrEditInput) {

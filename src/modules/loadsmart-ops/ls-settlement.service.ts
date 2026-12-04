@@ -4,7 +4,7 @@ import {
   SHIPPER_PRECEDENCE_TYPES,
 } from '../loads/documents/load-document.types';
 import { ReviewPodInput, UnloadingDetailsInput } from '../loads/utils/load.interface';
-import { hasLoadingPapers } from '../loads/utils/load-stages';
+import { missingLoadsmartLoadingPapers } from '../loads/core/stage-rules';
 import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../shared/errors';
 import { StorageService } from '../storage/storage.service';
 import { AuditService } from '../audit/audit.service';
@@ -326,13 +326,19 @@ export class LsSettlementService extends LsServiceBase {
     return { total, page, limit, items };
   }
 
-  private async moveIfPapersApproved(tenantId: string, actor: LoadsmartActor, loadId: string) {
+  /** "Truck waits for approval": the load moves to Loaded once its invoice and e-way bill are
+   *  approved and it has its LR — the signed LR approved, or the e-LR Tracking issued itself
+   *  (Tracking made it, so nobody approves it). Run after every approval, upload and e-LR issue. */
+  async moveIfPapersApproved(tenantId: string, actor: LoadsmartActor, loadId: string) {
     const load = await this.loadRepository.findById(tenantId, loadId);
-    if (!load || load.status !== 'reached_loading' || !hasLoadingPapers(load)) return;
+    if (!load || load.status !== 'reached_loading') return;
+    if (missingLoadsmartLoadingPapers(load).length) return;
     const docs = await this.documents.list(tenantId, actor.role, loadId);
     const approved = (docType: string) =>
       docs.some((doc) => doc.docType === docType && doc.current && doc.reviewStatus === 'approved');
-    if (!LOADING_PAPER_TYPES.every(approved)) return;
+    const issuedElr = Boolean(load.elrNumber && load.elrDocumentFileKey);
+    const papers = LOADING_PAPER_TYPES.filter((type) => !(type === 'signed_lr' && issuedElr));
+    if (!papers.every(approved)) return;
     const now = this.now();
     await this.stageService.transition({
       tenantId,
