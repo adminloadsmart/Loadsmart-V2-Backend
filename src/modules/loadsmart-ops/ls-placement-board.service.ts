@@ -380,7 +380,13 @@ export class LsPlacementBoardService extends LsServiceBase {
           truckType: load.truckType?.name ?? load.feetWheels ?? null,
           truckLengthFt: posting?.truckLengthFt ? Number(posting.truckLengthFt) : null,
           goods: posting?.commodityName ?? null,
-          weightTonnes: Number.isFinite(tonnes) ? tonnes : null,
+          // The goods' own weight as posted, else the truck's planned tonnes.
+          weightTonnes: posting?.weightTonnes
+            ? Number(posting.weightTonnes)
+            : Number.isFinite(tonnes)
+              ? tonnes
+              : null,
+          packaging: posting?.packaging || null,
           reportBy: posting?.pickupAt ?? null,
           shipperBalanceTermsDays: terms.creditDays,
         },

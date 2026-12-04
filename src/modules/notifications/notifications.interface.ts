@@ -211,6 +211,8 @@ export type LoadEvent =
       version: number;
       expiresAt: Date;
     }
+  /** LS_N_0069 (in app) — the shipper rejected the memo; its card stops offering Accept / Reject. */
+  | { kind: 'memo_rejected'; tenantId: string; loadId: string; memoId: string }
   /** LS_N_0070 (in app) — the memo expired unanswered. */
   | { kind: 'memo_expired'; tenantId: string; loadId: string; memoId: string }
   /** LS_N_0071 (in app) — the shipper accepted the memo; the truck is assigned. */
