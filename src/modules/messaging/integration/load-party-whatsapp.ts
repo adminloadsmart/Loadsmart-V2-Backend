@@ -6,6 +6,7 @@ import { LoadEntity } from '../../loads/entities/load.entity';
 import type { LoadStageHook } from '../../loads/utils/load.interface';
 import { isLoadsmartLoad } from '../../loads/utils/load-stages';
 import { LoadStatus } from '../../loads/utils/loads.types';
+import type { DeliveryPointDetails } from '../../loads/utils/new-trip.interface';
 import {
   FailedCheck,
   CancelledTrip,
@@ -254,6 +255,7 @@ export class LoadPartyWhatsapp {
         return this.bidAccepted(event.tenantId, event.loadId);
       case 'in_transit':
         await this.goodsOnTheWay(event.tenantId, event.loadId);
+        await this.truckOnTheWay(event.tenantId, event.loadId);
         return this.addReceiver(event.tenantId, event.loadId, false);
       case 'reached_delivery_point':
         return this.truckAtDrop(event.tenantId, event.loadId);
@@ -290,6 +292,62 @@ export class LoadPartyWhatsapp {
         { once: true },
       );
     }
+  }
+
+  /** LS_N_0113: the load entered In-transit for unloading — the broker (Loadsmart load) or the
+   *  transporter (own transporter, indent) with the truck gets the live link, once. */
+  private async truckOnTheWay(tenantId: string, loadId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    if (!notice || notice.load.postingType === 'own_fleet') return;
+    const owner = await this.truckOwnerOf(notice);
+    if (!owner) return;
+    await this.send(
+      notice,
+      'LS_N_0113',
+      owner.recipient,
+      {
+        lr_no: valueOr(notice.load.elrNumber),
+        vehicle_no: valueOr(notice.load.vehicleNumber),
+        to_area: notice.destination,
+        tracking_code: TRACKING_CODE_PENDING,
+      },
+      { once: true },
+    );
+  }
+
+  /** LS_N_0131: where the driver unloads (from loads/alerts/delivery-point.ts) — on entering
+   *  In-transit for unloading and on every change, so not `once`. WhatsApp only when the driver
+   *  isn't on the driver app (the app gets the push). */
+  private async deliveryPoint(
+    tenantId: string,
+    loadId: string,
+    details: DeliveryPointDetails,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load?.driverNumber) return;
+    await this.send(
+      notice,
+      'LS_N_0131',
+      {
+        kind: 'driver',
+        refId: load.driverId ?? load.driverNumber,
+        name: load.driverName,
+        phone: load.driverNumber,
+      },
+      {
+        lr_no: valueOr(load.elrNumber),
+        vehicle_no: valueOr(load.vehicleNumber),
+        unloading_point: valueOr(details.unloadingPoint ?? notice.destination),
+        receiver_name: valueOr(details.receiverName),
+        receiver_phone: valueOr(details.receiverPhone),
+        slot: valueOr(details.slot),
+        // With no drop point on file, the drop area keeps the button valid.
+        directions_destination:
+          details.directionsDestination ?? encodeURIComponent(notice.destination || load.code),
+      },
+      { driverHasApp: await this.store.driverHasApp(load.driverNumber) },
+    );
   }
 
   /** LS_N_0081: In-transit for unloading with no unloading contact or appointment — every shipper
@@ -789,6 +847,8 @@ export class LoadPartyWhatsapp {
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
+      case 'delivery_point':
+        return this.deliveryPoint(notice.tenantId, notice.loadId, notice.details);
       case 'eway_bill_at_risk':
         return this.ewayBillAtRisk(notice);
       case 'trip_cancelled':

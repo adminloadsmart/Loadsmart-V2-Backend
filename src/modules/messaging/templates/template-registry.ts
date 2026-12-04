@@ -531,6 +531,25 @@ export const TEMPLATE_REGISTRY = {
     body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
     buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
   },
+  // LS_N_0113 — the load entered In-transit for unloading: the broker (Loadsmart load) or the
+  // transporter (own transporter, indent) with the truck gets the live link, once (MSG91
+  // ls_n_0113_truck_on_the_way, named parameters; replaces the old ls_n_0113). Track truck →
+  // https://loadsmart.in/track/{{1}}, {{1}} = the tracking code (a placeholder for now, D-0080b).
+  LS_N_0113: {
+    audience: [...BROKER, ...TRANSPORTER],
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'vehicle_no', 'to_area'],
+    catalogParameterNames: true,
+    body:
+      '🚚 *Truck on the way*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📍 Going to: {{to_area}}\n\n' +
+      '🔗 Track it live below, no login needed.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
+  },
   // LS_N_0123 — the shipper accepted the memo; the winning own transporter / indent transporter
   // sends the truck (MSG91 ls_n_0123_confirmed_send_truck_transporter, named parameters). Replaces
   // the old ls_n_0123. Track truck → https://loadsmart.in/track/{{1}}, {{1}} = the tracking code.
@@ -587,6 +606,35 @@ export const TEMPLATE_REGISTRY = {
       '🧾 LR: {{lr_no}}\n' +
       '🚛 Truck: {{vehicle_no}}\n\n' +
       'After unloading, send photos of the POD here, front and back.',
+  },
+  // LS_N_0131 — where the driver unloads, who receives and the slot: on entering In-transit for
+  // unloading and on every change (MSG91 ls_n_0131_delivery_point, named parameters; replaces the
+  // old ls_n_0131). Get directions → https://www.google.com/maps/dir/?api=1&destination={{1}}.
+  // Only when the driver isn't on the driver app (the app gets the push).
+  LS_N_0131: {
+    audience: ['driver'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: [
+      'lr_no',
+      'vehicle_no',
+      'unloading_point',
+      'receiver_name',
+      'receiver_phone',
+      'slot',
+    ],
+    catalogParameterNames: true,
+    body:
+      '📍 *Delivery point*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '🏭 Deliver at: {{unloading_point}}\n' +
+      '👤 Receiver: {{receiver_name}}\n' +
+      '📞 Mobile: {{receiver_phone}}\n' +
+      '⏰ Slot: {{slot}}\n\n' +
+      'Tap Get directions to open it in Google Maps.',
+    buttons: [{ title: 'Get directions', url: true, urlVariable: 'directions_destination' }],
   },
   LS_N_0128: {
     audience: ['driver'],
