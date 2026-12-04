@@ -22,6 +22,7 @@ import { DriverDocumentEntity } from '../../driver/entities/driver-document.enti
 import { LoadBidEntity } from '../bids/load-bid.entity';
 import { LoadPostingEntity } from '../load-posting/entities/load-posting.entity';
 import { RequisitionEntity } from '../entities/requisition.entity';
+import { OrganizationEntity } from '../../organization/entities/organization.entity';
 import { ListLoadsInput } from '../utils/load.interface';
 import {
   ARRIVED_AT_DELIVERY_STATUSES,
@@ -302,6 +303,14 @@ export class LoadRepository {
         loadingPoint: { id: true, title: true },
       },
     });
+  }
+
+  /** The shipper's (tenant's) name, for papers like the load memo. */
+  async findShipperName(tenantId: string): Promise<string | null> {
+    const org = await this.loads.manager
+      .getRepository(OrganizationEntity)
+      .findOne({ where: { id: tenantId }, select: { id: true, name: true } });
+    return org?.name ?? null;
   }
 
   findById(tenantId: string, id: string, manager?: EntityManager): Promise<LoadEntity | null> {
