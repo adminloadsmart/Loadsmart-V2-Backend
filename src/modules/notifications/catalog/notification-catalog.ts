@@ -1035,6 +1035,9 @@ export interface VehicleAssignedContext extends LoadSummary {
    *  that isn't on file can't be. */
   vehicleChecked: boolean;
   driverChecked: boolean;
+  /** The truck passed VAHAN (an accepted bid's truck): said as verified, matching the bid card's
+   *  Verified mark. */
+  vehicleVerifiedOnVahan?: boolean;
   isOwnFleet?: boolean;
   driverName?: string | null;
   driverPhone?: string | null;
@@ -1082,9 +1085,20 @@ export function assignmentBlockKeyOf(context: AssignmentComplianceFailedContext)
 }
 
 /** LS_N_0016's "Compliance checked and clear." — says what couldn't be checked rather than
- *  claiming a clear result for a typed-in vehicle or driver that isn't in the masters. */
+ *  claiming a clear result for a typed-in vehicle or driver that isn't in the masters.
+ *  Market, indent and Loadsmart trucks and drivers come from the transporter, so they are never in
+ *  the shipper's fleet or driver list: those loads say what VAHAN found and never mention the
+ *  lists. Empty when there is nothing to say. */
 function assignmentComplianceSentenceOf(context: VehicleAssignedContext): string {
   const hasDriver = Boolean(context.driverName || context.driverPhone);
+  if (!context.isOwnFleet) {
+    return [
+      context.vehicleVerifiedOnVahan ? 'Truck verified on VAHAN.' : null,
+      hasDriver ? null : 'The driver is named with the load memo.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
   if (context.vehicleChecked && (context.driverChecked || !hasDriver)) {
     return 'Compliance checked and clear.';
   }
@@ -4354,7 +4368,9 @@ export const NOTIFICATION_CATALOG = {
         : '';
       return {
         title: `${vehicleNo} assigned to ${context.loadCode}`,
-        body: `${givenBy}${reporting} ${assignmentComplianceSentenceOf(context)}`,
+        body: [`${givenBy}${reporting}`, assignmentComplianceSentenceOf(context)]
+          .filter(Boolean)
+          .join(' '),
         highlights: [vehicleNo, context.loadCode ?? ''].filter(Boolean),
         metadata: {
           ...loadMetadataOf(context),
@@ -4363,6 +4379,7 @@ export const NOTIFICATION_CATALOG = {
           origin: context.origin ?? '',
           reporting_time: context.reportingTime ?? '',
           vehicle_checked: String(context.vehicleChecked),
+          vehicle_verified_on_vahan: String(context.vehicleVerifiedOnVahan ?? false),
           driver_checked: String(context.driverChecked),
           assigned_at: context.assignedAt,
           cta_label: 'View load',

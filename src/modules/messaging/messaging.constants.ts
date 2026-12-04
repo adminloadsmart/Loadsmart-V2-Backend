@@ -409,6 +409,24 @@ export const FAILED_ITEM_VARIABLE = 'failed_item';
 export const TRUCK_REPLACEMENT_TEMPLATE_KEY = 'LS_N_0108';
 /** LS_N_0081: Add contact opens ls_receiver_form; its submit saves the receiver on the load. */
 export const RECEIVER_FORM_TEMPLATE_KEY = 'LS_N_0081';
+
+/** Where a Flow form's answer carries the `flow_token` we sent in its button (our message_log
+ *  id; Meta's default is "unused"). */
+export const FLOW_TOKEN_FIELD = 'flow_token';
+
+/** A message_log id as it comes back in `flow_token`: checked before it is looked up. */
+export const MESSAGE_LOG_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The templates whose button opens a WhatsApp Flow form we handle (rate, truck, new truck,
+ *  receiver). A form answer with no `replyMsgId` is matched to the newest of these sent to the
+ *  sender (LAST_ASK_WINDOW_MS). */
+export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
+  RATE_REQUEST_TEMPLATE_KEY,
+  ...TRUCK_FORM_TEMPLATE_KEYS,
+  TRUCK_REPLACEMENT_TEMPLATE_KEY,
+  RECEIVER_FORM_TEMPLATE_KEY,
+];
 /** ls_receiver_form's fields (WhatsApp Flow, screen RECEIVER). */
 export const RECEIVER_FORM_FIELDS = { name: 'receiver_name', phone: 'receiver_phone' } as const;
 

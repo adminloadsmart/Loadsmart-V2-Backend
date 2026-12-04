@@ -3,8 +3,8 @@ import { humanName } from '../../../shared/validators/name';
 import { paginationQuery } from '../../../shared/validators/pagination';
 import {
   PRODUCT_CLASSIFICATIONS,
-  PRODUCT_CONVERSION_MODELS,
   PRODUCT_DIMENSION_UNITS,
+  PRODUCT_INPUT_CONVERSION_MODELS,
   PRODUCT_STATUSES,
 } from './product.types';
 import { archivedQuery } from '../../../shared/archive/archive-filter';
@@ -28,11 +28,39 @@ const fields = {
   width: z.number().positive().max(100000),
   height: z.number().positive().max(100000),
   dimensionUnit: z.enum(PRODUCT_DIMENSION_UNITS),
-  conversionModel: z.enum(PRODUCT_CONVERSION_MODELS),
+  conversionModel: z.enum(PRODUCT_INPUT_CONVERSION_MODELS, {
+    message: 'Only Surface / Road (1:4000) — Loadsmart moves goods by road',
+  }),
   /** e.g. "Long Products" — Shipper Analytics' Business unit. */
   businessUnit: z.string().trim().min(1).max(80),
   notes: z.string().trim().max(2000),
 };
+const SIDES = ['length', 'width', 'height'] as const;
+const DIMENSIONS_TOGETHER = 'Enter length, width and height together — or leave all three blank';
+
+/**
+ * U39 / U58: a product's size is all three sides or none — a length alone gives no volume (and
+ * no volumetric weight). On an update, sending any side means sending all three (numbers, or all
+ * null to clear them). The error lands on each missing side, so an upload row names its columns.
+ */
+function sidesTogether(data: Record<string, unknown>, ctx: z.RefinementCtx, update = false) {
+  const sent = SIDES.filter((side) => (update ? side in data : data[side] != null));
+  if (sent.length === 0 || sent.length === SIDES.length) {
+    if (update && sent.length === SIDES.length) {
+      const cleared = SIDES.filter((side) => data[side] === null).length;
+      if (cleared !== 0 && cleared !== SIDES.length) {
+        for (const side of SIDES.filter((key) => data[key] === null)) {
+          ctx.addIssue({ code: 'custom', path: [side], message: DIMENSIONS_TOGETHER });
+        }
+      }
+    }
+    return;
+  }
+  for (const side of SIDES.filter((key) => !sent.includes(key))) {
+    ctx.addIssue({ code: 'custom', path: [side], message: DIMENSIONS_TOGETHER });
+  }
+}
+
 const subItem = z.object({ name: z.string().trim().min(1).max(255) }).strict();
 const params = z.object({ productId: uuid });
 export const productValidators = {
@@ -73,7 +101,8 @@ export const productValidators = {
         notes: fields.notes.optional(),
         subItems: z.array(subItem).max(100).optional(),
       })
-      .strict(),
+      .strict()
+      .superRefine((data, ctx) => sidesTogether(data, ctx)),
   }),
   update: z.object({
     params,
@@ -97,7 +126,8 @@ export const productValidators = {
           .optional(),
       })
       .strict()
-      .refine((data) => Object.keys(data).length > 0, 'At least one field is required'),
+      .refine((data) => Object.keys(data).length > 0, 'At least one field is required')
+      .superRefine((data, ctx) => sidesTogether(data, ctx, true)),
   }),
   delete: z.object({ params }),
   restore: z.object({ params }),

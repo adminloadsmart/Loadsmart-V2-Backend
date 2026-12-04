@@ -204,6 +204,17 @@ function toMessage(item: Json): NormalizedMessage {
       flowResponse: isObject(responseJson) ? responseJson : null,
     };
   }
+  // A WhatsApp Flow (form) submission on MSG91's "On Flow Request Received" event (seen live
+  // 4 Dec): no `interactive` / `contentType`; `content` = {"response_json": "<the form's fields,
+  // stringified>", "body": "Sent", "name": "flow"}. Without this it would read as the text "Sent".
+  if (isObject(item.content) && (item.content as Json).response_json !== undefined) {
+    const responseJson = parseJsonLoosely((item.content as Json).response_json);
+    return {
+      ...message,
+      type: 'flow_reply',
+      flowResponse: isObject(responseJson) ? responseJson : null,
+    };
+  }
   const mediaType: InboundMessageType | null = contentType.includes('image')
     ? 'image'
     : contentType.includes('document')

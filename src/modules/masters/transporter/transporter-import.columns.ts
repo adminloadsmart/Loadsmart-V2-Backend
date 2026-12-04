@@ -159,6 +159,8 @@ const truckTypes = repeatGroup(TRUCK_TYPE_GROUPS, 'truckTypes', 'Truck', [
   'group' in column.target && column.target.index === 0
     ? {
         ...column,
+        // Truck 1 is the one the form always wants.
+        required: 'yes' as const,
         aliases: {
           bodyType: ['truckbody', 'truckbodytype'],
           capacityTons: ['truckcapacityt', 'truckcapacitytons'],
@@ -190,9 +192,10 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
     'gstin',
     'GSTIN',
     'text',
-    '15-character GSTIN. Verified in the background after upload',
+    '15-character GSTIN, mandatory as on the form. Verified in the background after upload',
     '27ABCDE1234F1Z5',
     {
+      required: 'yes',
       aliases: ['gst', 'gstnumber'],
     },
   ),

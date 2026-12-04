@@ -97,7 +97,7 @@ export function createLoadPostingModule(
     postingService,
   );
   const contractService = new CustomerContractService(repository, deps.auditService);
-  const draftService = new LoadDraftService(repository, deps.settings);
+  const draftService = new LoadDraftService(repository);
 
   const controller = new LoadPostingController(
     postingService,

@@ -80,6 +80,7 @@ export class OrganizationService {
       lateDeliveryThresholdMinutes: number | null;
       onlineKycVerifierId: string | null;
       physicalKycAgentId: string | null;
+      salesUserId: string | null;
       onlineKycCompletedAt: Date | null;
       physicalKycApprovedAt: Date | null;
       decisionReason: string | null;

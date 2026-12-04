@@ -99,7 +99,10 @@ import {
  * no longer applies. LS_N_0026 is also queued by tracking's geofence exit (see
  * tracking-events.consumer.ts); its resolver sends it once per load, whichever comes first.
  */
-export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEventNotifier {
+export function createLoadEventNotifier(
+  triggers: NotificationTriggers,
+  cards?: Pick<LoadAlertRepository, 'closeMemoCards' | 'clearLoadTodos'>,
+): LoadEventNotifier {
   return async (event) => {
     const { tenantId } = event;
     const loadId = event.loadId ?? '';
@@ -185,6 +188,8 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           }
           // LS_N_0098 — Closed has its own notification (once per load), not the generic card.
           if (event.to === 'closed') {
+            // Its to-dos (Upload the POD, Add the receiver, ...) are done with the load.
+            await cards?.clearLoadTodos(tenantId, loadId);
             await triggers.enqueue('load.closed', tenantId, {
               loadId,
               closedAt: event.at.toISOString(),
@@ -214,6 +219,8 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           });
           return;
         case 'memo_sent': {
+          // A newer version replaces the older ones: their cards stop offering Accept / Reject.
+          await cards?.closeMemoCards(tenantId, { loadId, exceptMemoId: event.memoId }, 'replaced');
           const context = {
             loadId,
             memoId: event.memoId,
@@ -228,6 +235,7 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           return;
         }
         case 'memo_accepted':
+          await cards?.closeMemoCards(tenantId, { memoId: event.memoId }, 'accepted');
           await triggers.enqueue('load.truck_assigned', tenantId, {
             loadId,
             memoId: event.memoId,
@@ -245,7 +253,11 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             transporterId: event.transporterId,
           });
           return;
+        case 'memo_rejected':
+          await cards?.closeMemoCards(tenantId, { memoId: event.memoId }, 'rejected');
+          return;
         case 'memo_expired':
+          await cards?.closeMemoCards(tenantId, { memoId: event.memoId }, 'expired');
           await triggers.enqueue('load.memo_timed_out', tenantId, {
             loadId,
             memoId: event.memoId,
@@ -333,6 +345,7 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             assignedAt: event.at.toISOString(),
             vehicleChecked: event.vehicleChecked,
             driverChecked: event.driverChecked,
+            vehicleVerifiedOnVahan: event.vehicleVerifiedOnVahan ?? false,
           });
           // LS_N_0050 — sent only if the driver's licence doesn't cover the vehicle or cargo.
           await triggers.enqueue('load.licence_mismatch', tenantId, {

@@ -11,8 +11,10 @@ import {
   finishReport,
   ImportReport,
   ImportRowError,
+  missingFieldErrors,
   rowErrors,
   startReport,
+  withMissingFields,
 } from '../../shared/import/report';
 import { ImportSource } from '../../shared/import/upload';
 import { AuditService } from '../audit/audit.service';
@@ -20,6 +22,37 @@ import { CustomerGstVerificationService } from './customer-gst-verification.serv
 import { GstinOwnerLookup, gstinUsedByTransporter } from '../masters/gstin-owner';
 
 export type { ImportReport, ImportRowError } from '../../shared/import/report';
+
+/**
+ * U33 / U31: an uploaded row is held to the Add Customer form's mandatory fields — Customer Name,
+ * the registered address (unless a GSTIN will fill it from the GST register), a contact with
+ * name, phone and email, and every unloading point's PIN and receiver name and phone. Checked on
+ * the raw row so every missing column is reported. Returns the template headers that are missing.
+ */
+export function missingCustomerFormFields(input: Partial<CreateCustomerInput>): string[] {
+  const filled = (value: unknown) =>
+    value !== undefined && value !== null && String(value).trim() !== '';
+  const missing: string[] = [];
+  if (!filled(input.name)) missing.push('Customer Name');
+  if (!filled(input.registeredAddress) && !filled(input.gstin)) missing.push('Registered Address');
+  const contacts = input.contacts ?? [];
+  if (!contacts.length && !filled(input.mobile) && !filled(input.contactPersonNumber)) {
+    missing.push('Contact 1 Name', 'Contact 1 Phone', 'Contact 1 Email');
+  }
+  contacts.forEach((contact, index) => {
+    if (!filled(contact.fullName)) missing.push(`Contact ${index + 1} Name`);
+    if (!filled(contact.phone)) missing.push(`Contact ${index + 1} Phone`);
+    if (!filled(contact.email)) missing.push(`Contact ${index + 1} Email`);
+  });
+  (input.deliveryPoints ?? []).forEach((point, index) => {
+    const n = index + 1;
+    if (!filled(point.location)) missing.push(`Delivery Point ${n} Location`);
+    if (!filled(point.pinCode)) missing.push(`Delivery Point ${n} PIN`);
+    if (!filled(point.pocName)) missing.push(`Delivery Point ${n} Receiver Name`);
+    if (!filled(point.pocPhone)) missing.push(`Delivery Point ${n} Receiver Phone`);
+  });
+  return missing;
+}
 
 export class CustomerImportService {
   constructor(
@@ -42,21 +75,31 @@ export class CustomerImportService {
     // Dedupe within the file on whichever identifier a row carries (mobile and/or GSTIN).
     const seen = new Set<string>();
     for (const item of parsed.rows) {
+      const missing = missingFieldErrors(
+        item.row,
+        missingCustomerFormFields(item.input),
+        'Add Customer',
+      );
       const result = customerValidators.importRow.safeParse({ body: item.input });
-      if (!result.success) {
-        errors.push(
-          ...rowErrors(
-            IMPORT_COLUMNS,
-            item.row,
-            result.error.issues.map((issue) => ({ ...issue, path: issue.path.slice(1) })),
-            item.slots,
-          ),
-        );
+      if (!result.success || missing.length) {
+        const schemaErrors = result.success
+          ? []
+          : rowErrors(
+              IMPORT_COLUMNS,
+              item.row,
+              result.error.issues.map((issue) => ({ ...issue, path: issue.path.slice(1) })),
+              item.slots,
+            );
+        errors.push(...withMissingFields(schemaErrors, missing));
         continue;
       }
       const input = result.data.body as CreateCustomerInput;
+      // A row is known in the file by its GSTIN, its mobile (older sheets) or its first contact's
+      // phone.
+      const contactPhone = input.contacts?.[0]?.phone;
       const keys = [
         input.mobile ? `mobile:${input.mobile}` : null,
+        !input.mobile && contactPhone ? `mobile:${contactPhone}` : null,
         input.gstin ? `gstin:${input.gstin}` : null,
       ].filter((key): key is string => Boolean(key));
       const repeated = keys.find((key) => seen.has(key));
@@ -64,8 +107,8 @@ export class CustomerImportService {
         const isGstin = repeated.startsWith('gstin:');
         errors.push({
           row: item.row,
-          field: isGstin ? 'GSTIN' : 'Mobile',
-          message: `Duplicate ${isGstin ? 'GSTIN' : 'mobile number'} — already used by an earlier row in this file`,
+          field: isGstin ? 'GSTIN' : 'Contact 1 Phone',
+          message: `Duplicate ${isGstin ? 'GSTIN' : 'phone number'} — already used by an earlier row in this file`,
         });
         continue;
       }

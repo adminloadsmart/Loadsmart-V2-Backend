@@ -72,8 +72,9 @@ export interface Msg91TemplateExtras {
   headerImage?: Msg91HeaderImage;
   /** The dynamic part of URL buttons: `position` is the button's 1-based place in the template. */
   urlButtons?: { position: number; value: string }[];
-  /** WhatsApp Flow buttons (a form opened from the message), by 1-based place in the template. */
-  flowButtons?: { position: number }[];
+  /** WhatsApp Flow buttons (a form opened from the message), by 1-based place in the template.
+   *  `flowToken` is returned by the form in `response_json.flow_token` (Meta's default is "unused"). */
+  flowButtons?: { position: number; flowToken?: string }[];
 }
 
 /**
@@ -104,11 +105,17 @@ export function templateExtraComponents(extras: Msg91TemplateExtras): Msg91Whats
       ]),
     ),
     // MSG91's sample for a template with a Flow button (ls_n_0105_rate_request_lane): the form is
-    // fixed in the approved template, so the slot carries no value.
+    // fixed in the approved template, so the slot carries no form. Our `flow_token` (the message's
+    // own id) rides in `value` — Meta's template payload takes it under the button's `action`;
+    // MSG91 doesn't document this slot, so check a form answer returns it (else it stays "unused").
     ...Object.fromEntries(
       (extras.flowButtons ?? []).map((button) => [
         `button_${button.position}`,
-        { subtype: 'flow', type: 'action', value: {} },
+        {
+          subtype: 'flow',
+          type: 'action',
+          value: button.flowToken ? { flow_token: button.flowToken } : {},
+        },
       ]),
     ),
   };
