@@ -179,6 +179,8 @@ export type LoadEvent =
       at: Date;
       vehicleChecked: boolean;
       driverChecked: boolean;
+      /** A market truck that isn't in the masters but passed VAHAN (an accepted bid's truck). */
+      vehicleVerifiedOnVahan?: boolean;
     }
   | AssignmentBlockedEvent
   /** Every stage move (LoadStageService.transition) — load.stage_changed for the stages that have

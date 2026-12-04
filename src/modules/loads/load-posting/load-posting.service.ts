@@ -191,7 +191,8 @@ export class LoadPostingService {
       return {
         settingsVersion: version,
         minReportingLeadMinutes: values.minReportingLeadMinutes,
-        earliestReportingAt: earliestReporting(now, values.minReportingLeadMinutes).toISOString(),
+        earliestReportingAt: earliestReporting(now).toISOString(),
+        marketEarliestReportingAt: earliestReporting(now, 'market_fleet').toISOString(),
         memoExpiryMinutes: values.memoExpiryMinutes,
       };
     } catch (error) {
@@ -219,11 +220,7 @@ export class LoadPostingService {
       // PL-13 — checked again here, not just in the picker. pickupAt is the truck reporting time.
       const settings = await this.settings.current();
       const pickupAt = new Date(input.pickupAt);
-      const leadError = reportingLeadError(
-        pickupAt,
-        new Date(),
-        settings.values.minReportingLeadMinutes,
-      );
+      const leadError = reportingLeadError(pickupAt, new Date(), input.mode);
       if (leadError) throw new ValidationError(leadError);
 
       const customer = input.customerId
