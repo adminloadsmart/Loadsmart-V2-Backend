@@ -12,6 +12,10 @@ import { CUSTOMER_INVOICE_AGAINST } from './utils/customer.status';
 
 /**
  * The customer bulk-upload sheet — the one place a header is tied to a POST /customers field.
+ * U33: the template carries exactly what the Add / Edit Customer form captures (and the customer
+ * view shows), so nothing an upload saves is hidden from the screens. Older sheets' extra columns
+ * (advance / balance %, rate contract, billing address, top-level email, landmark…) are no longer
+ * read — they are reported as ignored columns instead of being saved out of sight.
  * customer-import.sample.ts builds the template from TEMPLATE_COLUMNS and customer-import.mapper.ts
  * reads uploads through IMPORT_COLUMNS (template + legacy aliases), so the two can't drift apart.
  */
@@ -36,20 +40,27 @@ function invoiceAgainstValue(raw: string): string {
   return optionValue(INVOICE_AGAINST_OPTIONS, raw);
 }
 
-/** Legacy "Payment Terms" cell — "Credit 30 days, advance 20%" → creditDays / percentages. */
+/** Legacy "Payment Terms" cell — "Credit 30 days, advance 20%" → creditDays. The advance and
+ *  balance percentages aren't on the customer form, so they are not taken (U33). */
 function applyPaymentTerms(draft: Record<string, unknown>, raw: string) {
   const creditDays = raw.match(/credit\s*(\d+(?:\.\d+)?)\s*days?/i);
-  const advancePercentage = raw.match(/advance\s*(\d+(?:\.\d+)?)\s*%/i);
-  const balancePercentage = raw.match(/balance\s*(\d+(?:\.\d+)?)\s*%/i);
-  if (creditDays) draft.creditDays = Number(creditDays[1]);
-  if (advancePercentage) draft.advancePercentage = Number(advancePercentage[1]);
-  if (balancePercentage) draft.balancePercentage = Number(balancePercentage[1]);
+  if (creditDays) {
+    draft.creditDays = Number(creditDays[1]);
+    return;
+  }
   // A plain number in this column is credit days.
-  if (!creditDays && !advancePercentage && !balancePercentage) {
+  if (/^\s*\d+(?:\.\d+)?\s*$/.test(raw)) {
     const parsed = numberValue(raw);
     if (Number.isFinite(parsed)) draft.creditDays = parsed;
   }
 }
+
+/** Older templates' headers for the same unloading-point fields, per slot. */
+const OLD_POINT_HEADERS: Partial<Record<string, string>> = {
+  addressLine2: 'Address Line 2',
+  pocName: 'POC Name',
+  pocPhone: 'POC Phone',
+};
 
 /** Legacy "Delivery Points" cell — a JSON array of POST /customers points, or "Pune | Nashik". */
 function applyDeliveryPointList(draft: Record<string, unknown>, raw: string) {
@@ -84,39 +95,30 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
     field: 'gstin',
     header: 'GSTIN',
     kind: 'text',
-    required: 'one-of',
-    requiredNote: 'GSTIN or Mobile is required',
-    format: '15-character GSTIN. Verified in the background after upload',
+    required: 'no',
+    format:
+      '15-character GSTIN, optional. Verified in the background after upload; fills the registered address when that is blank',
     example: '27AAPFU0939F1ZV',
     aliases: ['gst', 'gstnumber', 'gstno', 'taxnumber'],
-  }),
-  topColumn({
-    key: 'mobile',
-    field: 'mobile',
-    header: 'Mobile',
-    kind: 'text',
-    required: 'one-of',
-    requiredNote: 'GSTIN or Mobile is required',
-    format: '10–15 digits, unique per customer',
-    example: '9876543210',
-    aliases: ['mobileno', 'mobilenumber', 'phone', 'phonenumber', 'contactnumber', 'contact'],
   }),
   topColumn({
     key: 'registeredAddress',
     field: 'registeredAddress',
     header: 'Registered Address',
     kind: 'text',
-    required: 'no',
-    format: 'Text, up to 1000 characters. Filled from the GST register when left blank',
+    required: 'one-of',
+    requiredNote: 'Required, unless a GSTIN is given (then filled from the GST register)',
+    format: 'Text, up to 1000 characters',
     example: 'Plot 12, MIDC Industrial Area, Andheri East, Mumbai, Maharashtra 400093',
     aliases: ['address', 'gstaddress'],
   }),
+  // As on the form: every contact has a name, mobile and email; designation is optional.
   ...repeatGroup(CONTACT_GROUPS, 'contacts', 'Contact', [
     {
       field: 'fullName',
       label: 'Name',
       kind: 'text',
-      required: 'no',
+      required: 'group',
       format: 'Text, up to 150 characters',
       example: 'Ravi Kumar',
     },
@@ -144,16 +146,14 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
       format: 'Email address',
       example: 'ravi.kumar@acme.example',
     },
-    {
-      field: 'isWhatsapp',
-      label: 'WhatsApp',
-      kind: 'yesno',
-      required: 'no',
-      format: 'Yes or No',
-      example: 'Yes',
-      options: YES_NO_OPTIONS,
-    },
-  ]),
+  ]).map((column) =>
+    // The first contact is the primary one: mandatory, as on the form.
+    'group' in column.target && column.target.index === 0 && column.required === 'group'
+      ? { ...column, required: 'yes' as const }
+      : column,
+  ),
+  // As on the form's unloading point card: name, address, area / locality, city, state, PIN and
+  // the receiver (name and mobile, mandatory with the name and PIN).
   ...repeatGroup(DELIVERY_POINT_GROUPS, 'deliveryPoints', 'Delivery Point', [
     {
       field: 'location',
@@ -163,28 +163,72 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
       format: 'Name of the unloading point, up to 255 characters',
       example: 'Bhiwandi Warehouse',
     },
-    ...(
-      [
-        ['addressLine1', 'Address Line 1', 'Text, up to 255 characters', 'Gala 4, Building B2'],
-        ['addressLine2', 'Address Line 2', 'Text, up to 255 characters', 'Rahnal Village'],
-        ['landmark', 'Landmark', 'Text, up to 255 characters', 'Near Mumbai–Nashik Highway'],
-        ['areaLocality', 'Locality', 'Text, up to 255 characters', 'Rahnal'],
-        ['city', 'City', 'Text, up to 100 characters', 'Bhiwandi'],
-        ['state', 'State', 'Text, up to 100 characters', 'Maharashtra'],
-        ['pinCode', 'PIN', '6 digits', '421302'],
-        ['pocName', 'POC Name', 'Receiving person, up to 150 characters', 'Suresh Patil'],
-        ['pocPhone', 'POC Phone', '10–15 digits', '9876500002'],
-        ['pocEmail', 'POC Email', 'Email address', 'suresh.patil@acme.example'],
-      ] as const
-    ).map(([field, label, format, example]) => ({
-      field,
-      label,
-      format,
-      example,
-      kind: 'text' as const,
-      required: 'no' as const,
-    })),
-  ]),
+    {
+      field: 'addressLine1',
+      label: 'Address Line 1',
+      kind: 'text',
+      required: 'no',
+      format: 'Text, up to 255 characters',
+      example: 'Gala 4, Building B2',
+    },
+    {
+      field: 'addressLine2',
+      label: 'Area / Locality',
+      kind: 'text',
+      required: 'no',
+      format: 'Text — saved with Address Line 1, as the form does',
+      example: 'Rahnal Village',
+    },
+    {
+      field: 'city',
+      label: 'City',
+      kind: 'text',
+      required: 'no',
+      format: 'Text, up to 100 characters',
+      example: 'Bhiwandi',
+    },
+    {
+      field: 'state',
+      label: 'State',
+      kind: 'text',
+      required: 'no',
+      format: 'Text, up to 100 characters',
+      example: 'Maharashtra',
+    },
+    {
+      field: 'pinCode',
+      label: 'PIN',
+      kind: 'text',
+      required: 'group',
+      format: '6 digits',
+      example: '421302',
+    },
+    {
+      field: 'pocName',
+      label: 'Receiver Name',
+      kind: 'text',
+      required: 'group',
+      format: 'Receiving person, up to 150 characters',
+      example: 'Suresh Patil',
+    },
+    {
+      field: 'pocPhone',
+      label: 'Receiver Phone',
+      kind: 'text',
+      required: 'group',
+      format: '10–15 digits',
+      example: '9876500002',
+    },
+  ]).map((column) => {
+    if (!('group' in column.target)) return column;
+    const old = OLD_POINT_HEADERS[column.target.field];
+    return old
+      ? {
+          ...column,
+          aliases: [normalizeHeader(`Delivery Point ${column.target.index + 1} ${old}`)],
+        }
+      : column;
+  }),
   topColumn({
     key: 'invoiceAgainst',
     field: 'invoiceAgainst',
@@ -196,6 +240,16 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
     options: INVOICE_AGAINST_OPTIONS,
     parse: invoiceAgainstValue,
     aliases: ['invoicebasis', 'podbasis'],
+  }),
+  topColumn({
+    key: 'freightBalancePaidByCustomer',
+    field: 'freightBalancePaidByCustomer',
+    header: 'Freight Balance Paid by Customer',
+    kind: 'yesno',
+    required: 'no',
+    format: 'Yes or No',
+    example: 'No',
+    options: YES_NO_OPTIONS,
   }),
   topColumn({
     key: 'creditDays',
@@ -249,11 +303,13 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
 
 /** Pre-redesign sheet columns, still read so existing customer files keep importing. */
 const LEGACY_COLUMNS: ImportColumn[] = [
+  // A sheet with only a mobile (no contact columns) still imports: the mobile becomes the
+  // customer's contact, which the form shows and edits.
   legacyColumn({
-    key: 'email',
-    field: 'email',
+    key: 'mobile',
+    field: 'mobile',
     kind: 'text',
-    aliases: ['emailid', 'emailaddress', 'mail'],
+    aliases: ['mobileno', 'mobilenumber', 'phone', 'phonenumber', 'contactnumber', 'contact'],
   }),
   legacyColumn({
     key: 'contactPersonName',
@@ -280,34 +336,10 @@ const LEGACY_COLUMNS: ImportColumn[] = [
     aliases: ['contactdesignation', 'designation'],
   }),
   legacyColumn({
-    key: 'contactPersonDesignationOther',
-    field: 'contactPersonDesignationOther',
-    kind: 'text',
-    aliases: ['otherdesignation'],
-  }),
-  legacyColumn({
-    key: 'advancePercentage',
-    field: 'advancePercentage',
-    kind: 'number',
-    aliases: ['advance', 'advancepercent', 'advancepct'],
-  }),
-  legacyColumn({
-    key: 'balancePercentage',
-    field: 'balancePercentage',
-    kind: 'number',
-    aliases: ['balance', 'balancepercent', 'balancepct'],
-  }),
-  legacyColumn({
     key: 'paymentTerms',
     field: 'creditDays',
     kind: 'custom',
     apply: applyPaymentTerms,
-  }),
-  legacyColumn({
-    key: 'rateContract',
-    field: 'rateContract',
-    kind: 'text',
-    aliases: ['contract', 'contractname', 'ratetype'],
   }),
   legacyColumn({
     key: 'deliveryPoints',
@@ -322,33 +354,6 @@ const LEGACY_COLUMNS: ImportColumn[] = [
       'unloadingpoints',
       'deliveryaddress',
     ],
-  }),
-  legacyColumn({
-    key: 'billingAddressLine1',
-    field: 'billingAddressLine1',
-    kind: 'text',
-    aliases: ['billingaddress1', 'billingaddress'],
-  }),
-  legacyColumn({
-    key: 'billingAddressLine2',
-    field: 'billingAddressLine2',
-    kind: 'text',
-    aliases: ['billingaddress2'],
-  }),
-  legacyColumn({ key: 'billingLandmark', field: 'billingLandmark', kind: 'text' }),
-  legacyColumn({
-    key: 'billingAreaLocality',
-    field: 'billingAreaLocality',
-    kind: 'text',
-    aliases: ['billinglocality'],
-  }),
-  legacyColumn({ key: 'billingCity', field: 'billingCity', kind: 'text' }),
-  legacyColumn({ key: 'billingState', field: 'billingState', kind: 'text' }),
-  legacyColumn({
-    key: 'billingPinCode',
-    field: 'billingPinCode',
-    kind: 'text',
-    aliases: ['billingpin', 'billingzip'],
   }),
 ];
 

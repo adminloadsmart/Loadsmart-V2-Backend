@@ -66,3 +66,26 @@ export function rowErrors(
     message: issue.message,
   }));
 }
+
+/**
+ * One error per mandatory field the row left empty — "GSTIN is missing (mandatory on the Add
+ * Transporter form) — row not added" — so the upload result and its error CSV list every missing
+ * column of the row, not just the first.
+ */
+export function missingFieldErrors(row: number, missing: string[], form: string): ImportRowError[] {
+  return missing.map((field) => ({
+    row,
+    field,
+    message: `${field} is missing (mandatory on the ${form} form) — row not added`,
+  }));
+}
+
+/** The schema's errors and the missing mandatory fields together, one per column: a column the
+ *  schema already reported (e.g. a malformed value) isn't reported again as missing. */
+export function withMissingFields(
+  schemaErrors: ImportRowError[],
+  missing: ImportRowError[],
+): ImportRowError[] {
+  const reported = new Set(schemaErrors.map((error) => error.field).filter(Boolean));
+  return [...schemaErrors, ...missing.filter((error) => !reported.has(error.field))];
+}

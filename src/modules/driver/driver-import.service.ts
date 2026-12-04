@@ -92,6 +92,23 @@ export class DriverImportService {
         message,
       });
 
+      // The Add Driver form makes the emergency contact mandatory (a name and a number to call);
+      // checked on the raw row, so it is listed with any other problem the row has.
+      const raw = item.input as Record<string, unknown>;
+      const emergencyMissing = (
+        [
+          ['emergencyContactName', 'Emergency contact name'],
+          ['emergencyContactPhone', 'Emergency contact phone'],
+        ] as const
+      )
+        .filter(([key]) => !String(raw[key] ?? '').trim())
+        .map(([key, label]) =>
+          rowError(
+            key,
+            'missing_required',
+            `${label} is missing (mandatory on the Add Driver form) — row not added`,
+          ),
+        );
       const result = driverValidators.onboardDriver.safeParse({ body: item.input });
       if (!result.success) {
         const errors = result.error.issues.map((issue) => {
@@ -107,23 +124,16 @@ export class DriverImportService {
             message,
           };
         });
-        return { item, errors };
+        const reported = new Set(errors.map((error) => error.field));
+        return {
+          item,
+          errors: [...errors, ...emergencyMissing.filter((error) => !reported.has(error.field))],
+        };
       }
 
       const input = result.data.body as OnboardDriverInput;
       const errors: DriverImportRowError[] = [];
-      // The Add Driver form makes the emergency contact mandatory (a name and a number to call);
-      // a row without it is not added either.
-      for (const [key, label] of [
-        ['emergencyContactName', 'Emergency contact name'],
-        ['emergencyContactPhone', 'Emergency contact phone'],
-      ] as const) {
-        if (!String(input[key] ?? '').trim()) {
-          errors.push(
-            rowError(key, 'missing_required', `${label} is required, as on the Add Driver form`),
-          );
-        }
-      }
+      errors.push(...emergencyMissing);
       const firstPhoneRow = phones.get(input.phoneNumber);
       if (firstPhoneRow !== undefined)
         errors.push(
