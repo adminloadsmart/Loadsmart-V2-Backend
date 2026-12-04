@@ -657,6 +657,7 @@ export interface VehicleNearingDropContext extends LoadSummary {
   enteredAt: string;
   // Filled in by the resolver:
   destination?: string | null;
+  createdBy?: string | null;
 }
 
 /** Tracking's "Detention detected": inside the loading or unloading geofence for more than the
@@ -3239,32 +3240,33 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
-  // Tracking's `trip.entered_drop_geofence` — the vehicle entered the delivery point's geofence.
-  // Sent at once, so the consignee can be told "will reach shortly"; the arrival (LS_N_0031) comes
-  // only after the vehicle has been stopped there for 10 minutes. Once per load. Push only, P3,
-  // to trip.track holders.
+  // LS_N_0085 (reworked; user, 4 Dec) — tracking's `trip.entered_drop_geofence`: the truck
+  // entered the unloading point's geofence. Once per load; the arrival (LS_N_0031) comes only after
+  // it has stood there 10 minutes. P3, in app to the account and the poster (was push to
+  // trip.track holders). Track truck opens the load's live map.
   'load.vehicle_nearing_drop': {
-    label: 'Vehicle will reach unloading point shortly',
+    label: 'Truck reaching soon',
     category: 'trip_execution',
-    description: 'The vehicle has entered the delivery point’s geofence and will reach it shortly.',
-    recipientRoles: [],
-    recipientPermission: () => ({ permission: TRIP_TRACK }),
-    channels: ['push'],
-    defaultChannels: ['push'],
+    intent: 'update',
+    description: 'The truck entered the unloading point’s geofence and will reach it soon.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: VehicleNearingDropContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
     severity: 'p3_info',
     dedupeKey: (context: VehicleNearingDropContext) => context.loadId,
     buildContent: (context: VehicleNearingDropContext) => {
-      const vehicleNo = context.vehicleNo ?? 'The vehicle';
-      const destination = context.destination ?? context.consignee ?? 'the delivery point';
+      const vehicleNo = context.vehicleNo ?? 'The truck';
+      const destination = context.destination ?? 'destination';
       return {
-        title: `${vehicleNo} will reach ${destination} shortly`,
-        body: `Entered the unloading point's geofence at ${formatIndiaTime(context.enteredAt)}.`,
+        title: `Truck reaching ${destination} soon`,
+        body: `${vehicleNo} is near the unloading point.`,
         highlights: [vehicleNo],
         metadata: {
           ...loadMetadataOf(context),
           destination: context.destination ?? '',
           entered_at: context.enteredAt,
-          cta_label: 'View load',
+          cta_label: 'Track truck',
           cta_path: `/loads/${context.loadId}`,
         },
       };

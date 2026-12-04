@@ -1,4 +1,5 @@
 import type { LoadDocumentType } from '../documents/load-document.types';
+import type { DeliveryPointDetails } from './new-trip.interface';
 
 /**
  * Load moments the other side of a load is told about on WhatsApp (modules/messaging): the
@@ -48,6 +49,10 @@ export type LoadPartyNotice =
    *  when on the driver app, else WhatsApp). Carries the driver and truck as they were, since a
    *  truck cancel clears them from the load. */
   | { kind: 'trip_cancelled'; tenantId: string; loadId: string; trip: CancelledTrip }
+  /** LS_N_0131 — the unloading contact or appointment is on the load as it travels to the drop:
+   *  its driver is told where to unload (WhatsApp when not on the driver app; the app gets a
+   *  push). On entering In-transit for unloading, and on every change after. */
+  | { kind: 'delivery_point'; tenantId: string; loadId: string; details: DeliveryPointDetails }
   /** LS_N_0084 — the e-way bill ends before the truck is projected to reach the destination (or
    *  tracking has no live ETA): every shipper user is told, at each check (12 h and 4 h before). */
   | {

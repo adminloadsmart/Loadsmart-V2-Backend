@@ -1,6 +1,7 @@
 import { createNewTripPushHook } from './alerts/new-trip-push';
 import { PhotoRejectionNotifier } from './alerts/photo-not-accepted';
 import { TripCancelledNotifier } from './alerts/trip-cancelled';
+import { DeliveryPointNotifier } from './alerts/delivery-point';
 import { WhatsappResubmissionService } from './documents/whatsapp-resubmission.service';
 import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
@@ -154,12 +155,16 @@ export function createLoadsModule(
 
   // Everything that reacts to a stage move — the alert scheduler here, and the Loadsmart ops
   // module (built later, it pushes its own hook in composition-root.ts).
+  // LS_N_0131 — the driver hears where to unload (push, else WhatsApp once messaging sets the
+  // party notifier): on entering In-transit for unloading, and on every save of the details.
+  const deliveryPointNotifier = new DeliveryPointNotifier(loadRepository, deps.driverTripNotifier);
   const stageHooks: LoadStageHook[] = [
     loadAlertScheduler.onStageEntered,
     // Saves loads.tracking_source when a truck is assigned.
     createTrackingSourceHook(dataSource, loadRepository),
     // LS_N_0128 — "New trip" push to the driver app once the memo is accepted.
     createNewTripPushHook(loadRepository, deps.driverTripNotifier),
+    deliveryPointNotifier.onStageEntered,
   ];
   const runStageHooks = async (load: LoadEntity, to: LoadStatus) => {
     for (const hook of stageHooks) {
@@ -341,6 +346,7 @@ export function createLoadsModule(
   loadService.setExpectedTotalResolver(loadPaymentService.expectedTotal);
   const matchDriverAccount = createDriverAccountMatcher(dataSource);
   loadService.setDriverAccountMatcher(matchDriverAccount);
+  loadService.setDeliveryPointHook(deliveryPointNotifier.onDetailsSaved);
   loadMemoService.setDriverAccountMatcher(matchDriverAccount);
   elrService.setDriverAccountMatcher(matchDriverAccount);
   loadMemoService.setDriverLicenceLookup(createDriverLicenceLookup(dataSource));
@@ -456,6 +462,7 @@ export function createLoadsModule(
     // driver's photo reply (the WhatsApp router).
     photoRejectionNotifier,
     tripCancelledNotifier,
+    deliveryPointNotifier,
     whatsappResubmissionService,
     protectedRouter,
     loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier, (job) =>

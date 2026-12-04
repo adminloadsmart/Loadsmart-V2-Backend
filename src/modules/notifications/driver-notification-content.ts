@@ -93,6 +93,25 @@ const RENDERERS: DriverMessageRenderers = {
       rejectReason: params.rejectReason,
     }),
   }),
+  // LS_N_0131 — title `Deliver at {{unloading_point}}`, body `Receiver {{receiver_name}},
+  // {{receiver_phone}}. Slot {{slot}}.` (each part only when known); Get directions in the app.
+  'driver.trip.delivery_point': (params, locale) => {
+    const receiver = [params.receiverName, params.receiverPhone].filter(Boolean).join(', ');
+    return {
+      title: t(locale, 'driverNotifications.deliveryPoint.title', {
+        unloadingPoint:
+          params.unloadingPoint ?? t(locale, 'driverNotifications.deliveryPoint.theUnloadingPoint'),
+      }),
+      body: [
+        receiver ? t(locale, 'driverNotifications.deliveryPoint.receiver', { receiver }) : '',
+        params.slot
+          ? t(locale, 'driverNotifications.deliveryPoint.slot', { slot: params.slot })
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    };
+  },
   // LS_N_0133 — title `Trip cancelled`, body `Don't go to {{loading_point}}. Truck
   // {{vehicle_no}} is no longer needed.`; the app's See my trips opens the trip list.
   'driver.trip.cancelled': (params, locale) => ({

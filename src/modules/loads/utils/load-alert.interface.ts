@@ -45,5 +45,8 @@ export interface DriverTripNotifier {
   ): Promise<void>;
 }
 
+/** LS_N_0131 — the unloading details were saved on a load (LoadService.setUnloadingDetails). */
+export type DeliveryPointHook = (tenantId: string, loadId: string) => Promise<void>;
+
 /** LS_N_0133 — told the load as it was before a load or truck cancel (the driver still on it). */
 export type TripCancelledHook = (load: LoadEntity) => Promise<void>;

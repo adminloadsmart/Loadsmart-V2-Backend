@@ -118,6 +118,18 @@ export interface DriverDocumentRejectedMessageParams {
   rejectReason: string;
 }
 
+/** LS_N_0131 — where the driver unloads and who receives (the app's Get directions opens the
+ *  drop). */
+export interface DriverDeliveryPointMessageParams {
+  loadId: string;
+  loadCode: string;
+  unloadingPoint: string | null;
+  receiverName: string | null;
+  receiverPhone: string | null;
+  /** "5 Dec, 10:00–12:00"; null without an appointment. */
+  slot: string | null;
+}
+
 /** LS_N_0133 — the load or its truck was cancelled: the driver mustn't go to the loading point. */
 export interface DriverTripCancelledMessageParams {
   loadId: string;
@@ -166,6 +178,7 @@ export interface DriverMessageParamsByType {
   'driver.trip.pod_reminder': DriverPodReminderMessageParams;
   'driver.trip.document_rejected': DriverDocumentRejectedMessageParams;
   'driver.trip.cancelled': DriverTripCancelledMessageParams;
+  'driver.trip.delivery_point': DriverDeliveryPointMessageParams;
   'load.assigned': DriverLoadAssignedMessageParams;
   'load.loading_contact_changed': DriverLoadingContactMessageParams;
   'load.loading_point_changed': DriverLoadingPointMessageParams;

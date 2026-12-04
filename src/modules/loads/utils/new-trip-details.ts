@@ -4,7 +4,7 @@ import { resolveLoadOrigin } from './load-origin';
 import { NewTripDetails } from './new-trip.interface';
 
 /** "lat,lng" when both are known, else the address parts joined; null when there is nothing. */
-function mapsDestinationOf(
+export function mapsDestinationOf(
   latitude: string | number | null | undefined,
   longitude: string | number | null | undefined,
   addressParts: (string | null | undefined)[],

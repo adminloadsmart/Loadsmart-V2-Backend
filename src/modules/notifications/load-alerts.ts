@@ -913,6 +913,7 @@ export function createLoadAlertResolvers(
         ...context,
         ...summaryOf(context.loadId, snapshot),
         destination: snapshot.destinationCity,
+        createdBy: snapshot.createdBy,
       };
     },
 
