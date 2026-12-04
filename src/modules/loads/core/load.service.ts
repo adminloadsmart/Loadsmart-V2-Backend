@@ -101,7 +101,7 @@ import {
 } from '../utils/trip-view';
 import { shipperAdvanceCharges } from '../money/charge-paid-with';
 import { DEFAULT_LOCALE, Locale } from '../../../shared/i18n/locales';
-import { DriverTripNotifier } from '../utils/load-alert.interface';
+import { DeliveryPointHook, DriverTripNotifier } from '../utils/load-alert.interface';
 import {
   DRIVER_LOADING_CONTACT_CHANGED_NOTIFICATION_TYPE,
   DRIVER_LOADING_POINT_CHANGED_NOTIFICATION_TYPE,
@@ -1503,6 +1503,7 @@ export class LoadService {
         },
         newData: { id: loadId, ...details },
       });
+      await this.deliveryPointHook?.(tenantId, loadId);
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to save the unloading details');
@@ -2194,6 +2195,13 @@ export class LoadService {
   /** Set by the loads module: the driver account behind a market load's driver mobile number
    *  (tracking-source.hook.ts createDriverAccountMatcher). */
   private matchDriverAccount?: DriverAccountMatcher;
+
+  private deliveryPointHook?: DeliveryPointHook;
+
+  /** LS_N_0131 — the driver hears of saved unloading details (loads/alerts/delivery-point.ts). */
+  setDeliveryPointHook(hook: DeliveryPointHook): void {
+    this.deliveryPointHook = hook;
+  }
 
   setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
     this.matchDriverAccount = matcher;

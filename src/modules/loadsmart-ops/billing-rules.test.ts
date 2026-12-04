@@ -4,6 +4,8 @@ import {
   rebalance,
   gstRows,
   placeOfSupplyLabel,
+  splitFor,
+  gstView,
   type InvoiceDraftInput,
 } from './billing-rules';
 
@@ -79,5 +81,49 @@ describe('recalculating an issued invoice (B48)', () => {
     expect(fixed.total).toBe(12_300);
     expect(fixed.advanceReceived).toBe(8_260);
     expect(fixed.balanceDue).toBe(4_040);
+  });
+});
+
+describe('splitFor (also rebuilds the split of invoices issued before it was stored)', () => {
+  it('halves the GST into CGST + SGST inside Loadsmart’s state', () => {
+    expect(
+      splitFor({
+        gst: 500.01,
+        reverseCharge: false,
+        loadsmartStateCode: '03',
+        shipperStateCode: '03',
+      }),
+    ).toMatchObject({ interState: false, cgst: 250.01, sgst: 250, igst: 0, placeOfSupply: '03' });
+  });
+
+  it('charges IGST outside it, with the place of supply named', () => {
+    const split = splitFor({
+      gst: 500,
+      reverseCharge: true,
+      loadsmartStateCode: '03',
+      shipperStateCode: '27',
+    });
+    expect(split).toMatchObject({
+      interState: true,
+      cgst: 0,
+      sgst: 0,
+      igst: 500,
+      reverseCharge: true,
+    });
+    const view = gstView(split, { percent: 5, taxable: 10_000, gst: 500, total: 10_000 });
+    expect(view.rows).toEqual([{ label: 'IGST 5%', percent: 5, amount: 500 }]);
+    expect(view.placeOfSupply.label).toBe('27 – Maharashtra');
+  });
+
+  it('matches what buildInvoiceDraft stores', () => {
+    const draft = buildInvoiceDraft({ ...base, shipperStateCode: '09' });
+    expect(
+      splitFor({
+        gst: draft.gst,
+        reverseCharge: false,
+        loadsmartStateCode: '27',
+        shipperStateCode: '09',
+      }),
+    ).toEqual(draft.split);
   });
 });

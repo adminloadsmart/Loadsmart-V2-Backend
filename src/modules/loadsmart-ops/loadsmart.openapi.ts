@@ -1106,7 +1106,7 @@ const ROWS: Row[] = [
     schema: v.load,
     permissions: [PAYMENTS_MANAGE],
     description:
-      "Loadsmart's invoice and its PDF, with `payTo` (Loadsmart's bank account and UPI from Settings), `openAmount`, `dueDate` and `creditDays`. Report a payment with POST /loads/{loadId}/payments/balance (with the UTR); Receivables matches it against the bank.",
+      "Loadsmart's invoice and its PDF, with `gst` (CGST + SGST inside Loadsmart's state or IGST outside it, as ready-to-show `gst.rows`, with `gst.placeOfSupply` and `gst.reverseCharge`; null only for an old invoice whose shipper GSTIN is gone), `gstTreatment` (reverse_charge / forward_charge), `payTo` (Loadsmart's bank account and UPI from Settings), `openAmount`, `dueDate` and `creditDays`. Report a payment with POST /loads/{loadId}/payments/balance (with the UTR); Receivables matches it against the bank.",
   },
   {
     method: 'get',

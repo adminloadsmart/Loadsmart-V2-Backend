@@ -224,15 +224,16 @@ describe('tracking geofence events', () => {
 });
 
 describe('new tracking notification cards', () => {
-  it('"will reach shortly" names the vehicle and the delivery point', () => {
+  it('LS_N_0085 "Truck reaching soon" names the destination and the truck', () => {
     const content = NOTIFICATION_CATALOG['load.vehicle_nearing_drop'].buildContent({
       loadId: 'load-1',
       vehicleNo: 'MH12AB1234',
       destination: 'Bhiwandi',
       enteredAt: AT,
     });
-    expect(content.title).toBe('MH12AB1234 will reach Bhiwandi shortly');
-    expect(content.metadata?.cta_path).toBe('/loads/load-1');
+    expect(content.title).toBe('Truck reaching Bhiwandi soon');
+    expect(content.body).toBe('MH12AB1234 is near the unloading point.');
+    expect(content.metadata).toMatchObject({ cta_label: 'Track truck', cta_path: '/loads/load-1' });
   });
 
   it('detention detected says which point and for how long', () => {

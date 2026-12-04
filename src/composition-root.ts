@@ -725,6 +725,8 @@ export function buildContainer(dataSource: DataSource): Container {
   // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
   loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
   loads.tripCancelledNotifier.setPartyNotifier(loadNotices.notify);
+  // LS_N_0131 — "Delivery point" on WhatsApp for a driver not on the app.
+  loads.deliveryPointNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
     .schedule()
     .catch((error) => console.error('Failed to register the WhatsApp follow-up schedule', error));

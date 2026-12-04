@@ -41,9 +41,9 @@ import {
   gstRows,
   placeOfSupplyLabel,
   reconcile,
+  gstView,
+  type InvoiceGstView,
 } from './billing-rules';
-import type { GstSplit } from './billing-rules';
-import { GST_STATE_CODES } from '../../shared/constants/gst-state-codes';
 import { tripAmount } from './loadsmart-rules';
 import { shipperAdvanceCharges, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { attachPaymentProof } from './ls-payment-proof';
@@ -170,40 +170,6 @@ export interface InvoicePreview {
   gstTreatmentSource: GstTreatmentSource;
   /** CGST + SGST or IGST with the place of supply, ready to show (null without a draft). */
   gst: InvoiceGstView | null;
-}
-
-/** The invoice's GST as the screen shows it — the split rows, never a single "GST" line. */
-export interface InvoiceGstView {
-  percent: number;
-  taxable: number;
-  /** CGST + SGST, or IGST. */
-  amount: number;
-  /** The invoice total (GST left out under reverse charge). */
-  invoiceTotal: number;
-  interState: boolean;
-  reverseCharge: boolean;
-  placeOfSupply: { code: string; name: string | null; label: string };
-  rows: { label: string; percent: number; amount: number }[];
-}
-
-function gstView(
-  split: GstSplit,
-  amounts: { percent: number; taxable: number; gst: number; total: number },
-): InvoiceGstView {
-  return {
-    percent: amounts.percent,
-    taxable: amounts.taxable,
-    amount: amounts.gst,
-    invoiceTotal: amounts.total,
-    interState: split.interState,
-    reverseCharge: split.reverseCharge,
-    placeOfSupply: {
-      code: split.placeOfSupply,
-      name: split.placeOfSupplyName ?? GST_STATE_CODES[split.placeOfSupply] ?? null,
-      label: placeOfSupplyLabel(split),
-    },
-    rows: gstRows(split, amounts.percent),
-  };
 }
 
 /**

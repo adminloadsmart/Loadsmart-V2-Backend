@@ -445,8 +445,9 @@ describe('LoadPartyWhatsapp — on the way to the drop (LS_N_0080, LS_N_0081, LS
     store.etaAt = new Date('2026-11-18T12:30:00Z');
     await notices.onLoadEvent({ kind: 'in_transit', tenantId: TENANT, loadId: 'load-1', at });
     await notices.onLoadEvent({ kind: 'in_transit', tenantId: TENANT, loadId: 'load-1', at });
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({
+    const shipperSends = requests.filter((request) => request.templateKey === 'LS_N_0080');
+    expect(shipperSends).toHaveLength(1);
+    expect(shipperSends[0]).toMatchObject({
       templateKey: 'LS_N_0080',
       recipient: { kind: 'shipper_user', refId: 'user-1' },
       variables: {
@@ -460,14 +461,23 @@ describe('LoadPartyWhatsapp — on the way to the drop (LS_N_0080, LS_N_0081, LS
   });
 
   it('LS_N_0081 when no receiver or appointment; the reminder 4 h before the ETA, else deliver-by', async () => {
-    const { store, requests, notices, noticeReminders, clock } = setup();
+    const { store, requests: allRequests, notices, noticeReminders, clock } = setup();
+    // LS_N_0113 to the truck owner goes on the same event (it has its own test).
+    const shipperRequests = () =>
+      allRequests.filter((request) => request.templateKey !== 'LS_N_0113');
     const inTransit = (loadId: string) =>
       notices.onLoadEvent({ kind: 'in_transit', tenantId: TENANT, loadId, at });
     store.load = loadOf({ status: 'in_transit_unloading', elrNumber: 'LR-77' });
     store.etaAt = new Date(clock.now.getTime() + 10 * HOUR);
     await inTransit('load-1');
-    expect(requests.map((request) => request.templateKey)).toEqual(['LS_N_0080', 'LS_N_0081']);
-    expect(requests[1]!.variables).toMatchObject({ lr_no: 'LR-77', destination: 'Ludhiana' });
+    expect(shipperRequests().map((request) => request.templateKey)).toEqual([
+      'LS_N_0080',
+      'LS_N_0081',
+    ]);
+    expect(shipperRequests()[1]!.variables).toMatchObject({
+      lr_no: 'LR-77',
+      destination: 'Ludhiana',
+    });
     expect(noticeReminders).toEqual([
       { job: { tenantId: TENANT, loadId: 'load-1', kind: 'add_receiver' }, delayMs: 6 * HOUR },
     ]);
@@ -487,9 +497,9 @@ describe('LoadPartyWhatsapp — on the way to the drop (LS_N_0080, LS_N_0081, LS
       loadId: 'load-2',
       kind: 'add_receiver',
     });
-    expect(requests.at(-1)!.templateKey).toBe('LS_N_0081');
+    expect(shipperRequests().at(-1)!.templateKey).toBe('LS_N_0081');
     expect(hook).toHaveBeenCalledWith(TENANT, 'load-2');
-    const sent = requests.length;
+    const sent = shipperRequests().length;
     store.load = loadOf({
       id: 'load-2',
       status: 'in_transit_unloading',
@@ -500,7 +510,7 @@ describe('LoadPartyWhatsapp — on the way to the drop (LS_N_0080, LS_N_0081, LS
       loadId: 'load-2',
       kind: 'add_receiver',
     });
-    expect(requests).toHaveLength(sent);
+    expect(shipperRequests()).toHaveLength(sent);
   });
 
   it('LS_N_0132 on arrival and after 3 h while there is no POD; held for a driver on the app', async () => {

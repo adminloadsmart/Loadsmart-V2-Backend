@@ -97,6 +97,13 @@ export const en = {
       title: 'Request declined',
       body: 'Your request to join {tenantName} was declined.',
     },
+    // LS_N_0131 — the unloading point, receiver and slot.
+    deliveryPoint: {
+      title: 'Deliver at {unloadingPoint}',
+      receiver: 'Receiver {receiver}.',
+      slot: 'Slot {slot}.',
+      theUnloadingPoint: 'the unloading point',
+    },
     // LS_N_0133 — the load or its truck was cancelled.
     tripCancelled: {
       title: 'Trip cancelled',
