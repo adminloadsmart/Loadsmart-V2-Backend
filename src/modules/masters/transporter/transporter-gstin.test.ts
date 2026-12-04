@@ -176,6 +176,28 @@ describe('transporter import GSTIN checks', () => {
     ]);
   });
 
+  it('does not treat a GSTIN as an in-file duplicate when the earlier row was rejected', async () => {
+    const svc = importService({
+      findByPhone: vi
+        .fn()
+        .mockImplementation((_t: string, phone: string) =>
+          Promise.resolve(phone === '9876543210' ? { id: 'existing' } : null),
+        ),
+      findByGstin: vi.fn().mockResolvedValue(null),
+    });
+    const result = await inspect(svc)(
+      {
+        rows: [
+          row(2, { name: 'A', phone: '9876543210', gstin: GSTIN }),
+          row(3, { name: 'B', phone: '9876543211', gstin: GSTIN }),
+        ],
+      },
+      TENANT,
+    );
+    expect(result.valid).toHaveLength(1);
+    expect(result.errors).toEqual([expect.objectContaining({ row: 2, field: 'Phone' })]);
+  });
+
   it('flags a GSTIN that already belongs to a transporter', async () => {
     const svc = importService({
       findByPhone: vi.fn().mockResolvedValue(null),

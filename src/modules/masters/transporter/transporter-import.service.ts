@@ -98,8 +98,6 @@ export class TransporterImportService {
         });
         continue;
       }
-      phones.add(input.phone);
-      if (input.gstin) gstins.add(input.gstin);
       if (await this.repository.findByPhone(tenantId, input.phone)) {
         errors.push({
           row: item.row,
@@ -127,6 +125,10 @@ export class TransporterImportService {
         });
         continue;
       }
+      // Only a row that will be saved reserves its phone and GSTIN: a rejected row must not
+      // make a later row with the same GSTIN look like an in-file duplicate.
+      phones.add(input.phone);
+      if (input.gstin) gstins.add(input.gstin);
       valid.push({ row: item.row, input });
     }
     return { valid, errors };

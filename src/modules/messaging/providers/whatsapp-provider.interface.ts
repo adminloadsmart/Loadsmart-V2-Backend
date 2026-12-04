@@ -35,8 +35,9 @@ export interface TemplateMessage {
   headerImage?: TemplateHeaderImage;
   /** The dynamic part of the template's URL buttons; `position` is the button's 1-based place. */
   urlButtons?: { position: number; value: string }[];
-  /** The template's WhatsApp Flow buttons, by 1-based place. */
-  flowButtons?: { position: number }[];
+  /** The template's WhatsApp Flow buttons, by 1-based place. `flowToken` (our message_log id)
+   *  rides in the button so the form's answer comes back with it (`flow_token` in response_json). */
+  flowButtons?: { position: number; flowToken?: string }[];
 }
 
 export interface ReplyButton {
