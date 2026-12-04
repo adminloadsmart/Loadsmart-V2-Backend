@@ -46,7 +46,10 @@ const listFilters = {
 };
 
 /** One bulk-upload row — the transporter is named by the template's dropdown value
- *  ("TRP-0001 · ABC Logistics"), or by code, GSTIN or exact name. */
+ *  ("TRP-0001 · ABC Logistics"), or by code, GSTIN or exact name. Held to the Add Contract form:
+ *  transporter, both ends of the lane (city and state), rate and both dates are mandatory, and the
+ *  expiry must be after the valid-from date. Billing unit and priority default as on the form
+ *  (per ton, P1) when left blank. */
 export const contractImportRowSchema = z
   .object({
     transporter: z.string().trim().min(1).optional(),
@@ -55,15 +58,18 @@ export const contractImportRowSchema = z
     transporterName: z.string().trim().min(1).optional(),
     ...lane,
     agreedRate: fields.agreedRate,
-    billingUnit: fields.billingUnit,
+    billingUnit: fields.billingUnit.default('per_ton'),
     validFrom: isoDateSchema,
     validTo: isoDateSchema,
-    priority: fields.priority,
+    priority: fields.priority.default(1),
     sharePercentage: fields.sharePercentage,
     notes: fields.notes,
   })
   .strict()
-  .refine(validityOrder, VALIDITY_MESSAGE)
+  .refine((row) => row.validTo > row.validFrom, {
+    message: 'Expiry date must be after the valid-from date',
+    path: ['validTo'],
+  })
   .refine(
     (row) => row.transporter || row.transporterCode || row.transporterGstin || row.transporterName,
     { message: 'Transporter is required', path: ['transporter'] },

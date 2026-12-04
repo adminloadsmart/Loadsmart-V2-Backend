@@ -627,7 +627,10 @@ export function buildContainer(dataSource: DataSource): Container {
     linkFile: (fileKey) =>
       storage.service.getPresignedDownloadUrlForKey(fileKey, WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS),
   });
-  const notifyLoadEventInApp = createLoadEventNotifier(notifications.triggers);
+  const notifyLoadEventInApp = createLoadEventNotifier(
+    notifications.triggers,
+    notifications.loadAlertRepository,
+  );
   const loads = createLoadsModule(dataSource, {
     auditService: audit.service,
     authService: auth.service,

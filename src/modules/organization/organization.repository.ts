@@ -47,14 +47,22 @@ export class OrganizationRepository {
     return repo.findOne({
       where: { id },
       relations: {
-        referralCode: true,
+        referralCode: { owner: true },
         onlineKycVerifier: true,
         physicalKycAgent: true,
+        salesUser: true,
       },
       select: {
         referralCode: {
           id: true,
           code: true,
+          ownerUserId: true,
+          owner: { id: true, fullName: true, email: true },
+        },
+        salesUser: {
+          id: true,
+          fullName: true,
+          email: true,
         },
         onlineKycVerifier: {
           id: true,
@@ -210,6 +218,7 @@ export class OrganizationRepository {
       lateDeliveryThresholdMinutes: number | null;
       onlineKycVerifierId: string | null;
       physicalKycAgentId: string | null;
+      salesUserId: string | null;
       onlineKycCompletedAt: Date | null;
       physicalKycApprovedAt: Date | null;
       decisionReason: string | null;
