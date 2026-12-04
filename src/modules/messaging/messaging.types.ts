@@ -112,7 +112,18 @@ export const SEND_ERROR_CODES = [
 export type SendErrorCode = (typeof SEND_ERROR_CODES)[number];
 
 /** Actions encoded in our reply-button ids / template button payloads. */
-export const OFFER_ACTIONS = ['accept', 'negotiate', 'reject', 'give_rate'] as const;
+// keep_bid: "No, keep my bid" on BID-T5 (Placement console v2).
+// not_confirmed: "Not confirmed by me" on LS_N_0137 (a rate agreed on a call).
+export const OFFER_ACTIONS = [
+  'accept',
+  'negotiate',
+  'reject',
+  'give_rate',
+  'keep_bid',
+  'not_confirmed',
+  // Placed elsewhere on LS_N_0138 (no truck yet).
+  'placed_elsewhere',
+] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 
 /** Where a recipient stands on one load — decides which reply values that load accepts. */

@@ -1,3 +1,5 @@
+import type { TruckCancellationService } from '../loads/sourcing/truck-cancellation.service';
+import type { PlacementBidSource, PositionedBid } from './placement-bidding';
 import type { ChargeReplyTag } from '../loads/money/charge.types';
 import type {
   BrokerResponse,
@@ -157,6 +159,26 @@ export interface PartnerBidView {
   createdAt: string;
   /** Last change to the bid — a revised rate, a truck, or its status. */
   updatedAt: string;
+  /** Placement console v2, on a bid just saved: where the rate came from, cuts used and left,
+   *  and whether the bid is now locked. */
+  source?: PlacementBidSource;
+  cutsUsed?: number;
+  cutsLeft?: number;
+  locked?: boolean;
+}
+
+/** Placement console v2's ranking and messages around a saved bid (LsPlacementBiddingService). */
+export interface PlacementBidHook {
+  /** The ranks on the load now — taken just before a bid is saved. */
+  positions(sourcingId: string): Promise<PositionedBid[]>;
+  /** After the bid is saved: re-rank, BID-T5 to who needs it, BID-T8 for a call rate, and the
+   *  new-lowest alert. */
+  afterBid(
+    sourcingId: string,
+    partnerId: string,
+    source: PlacementBidSource,
+    before: PositionedBid[],
+  ): Promise<void>;
 }
 
 /** The broker's latest answer that came in on WhatsApp (their own tap or typed reply). */
@@ -321,6 +343,36 @@ export interface LoadBoardNotifier {
   postedToBoard(offer: LoadBoardOffer): Promise<void>;
   /** Sends the offer to each of `offer.partners` and says, per partner, whether it went. */
   sendRequirement(offer: LoadBoardOffer): Promise<RequirementSendResult[]>;
+}
+
+/**
+ * Placement console v2's WhatsApp to brokers after the rate request (modules/messaging implements
+ * it). No shipper name, price or load ID in any of them — the load travels in the message's
+ * metadata. Each never throws: a send that fails comes back `failed`.
+ */
+export interface PlacementBrokerMessenger {
+  /** BID-T5 — "Someone has bid lower": his bid, position in words, the minimum step and cuts
+   *  left; Reduce bid (the rate form) and No, keep my bid. */
+  positionUpdate(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: { bid: number; position: string; minStep: number; cutsLeft: number },
+  ): Promise<RequirementSendResult>;
+  /** BID-T8 — the rate Placement logged after a call with him. */
+  callRateLogged(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: { rate: number },
+  ): Promise<RequirementSendResult>;
+  /** PLC-01 — "Add truck number" for his bid. */
+  askTruckNumber(offer: LoadBoardOffer, partner: BoardPartner): Promise<RequirementSendResult>;
+  /** PLC-03 — bidding extended: the new close (and reporting time); Give or update rate. */
+  biddingExtended(
+    offer: LoadBoardOffer,
+    partners: BoardPartner[],
+  ): Promise<RequirementSendResult[]>;
+  /** PLC-04 — the load changed (reporting time, address or truck type) or bidding reopened. */
+  loadUpdated(offer: LoadBoardOffer, partners: BoardPartner[]): Promise<RequirementSendResult[]>;
 }
 
 /** One partner's WhatsApp offer: queued to go (`sent`) or refused before sending (`failed`). */
@@ -499,6 +551,8 @@ export interface LoadsmartOpsModuleDeps {
   trackingClient: TrackingClient;
   /** Super Admin approves or rejects a shipper's cancellation of a load Loadsmart has won. */
   loadCancelService: LoadCancelService;
+  /** Placement console v2: Truck cancelled after the memo (ADM-PLC-029). */
+  truckCancellationService?: Pick<TruckCancellationService, 'cancel'>;
   /** Tells the partner on WhatsApp about payments and the original POD (modules/messaging). */
   partyNotifier?: LoadPartyNotifier;
   /** Notifications to shipper users (e.g. Tracking answered a question on a charge). */

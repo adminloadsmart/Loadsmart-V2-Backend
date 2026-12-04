@@ -450,13 +450,16 @@ export class LoadMemoService {
   }
 
   /** The driver's licence (front, back) and the RC copy, for the memo PDF. Best effort: a file
-   *  that can't be read becomes a note, never a failed memo. */
+   *  that can't be read becomes a note, never a failed memo. A Loadsmart load's memo carries the
+   *  DL number only, never the licence photo (Placement console spec, LS_N_0069). */
   private async driverAttachments(load: LoadEntity) {
-    const labels: Record<string, string> = {
-      driver_licence_front: 'Driving licence (front)',
-      driver_licence_back: 'Driving licence (back)',
-      rc_copy: 'RC copy',
-    };
+    const labels: Record<string, string> = isLoadsmartLoad(load)
+      ? { rc_copy: 'RC copy' }
+      : {
+          driver_licence_front: 'Driving licence (front)',
+          driver_licence_back: 'Driving licence (back)',
+          rc_copy: 'RC copy',
+        };
     try {
       const keys = await this.documents.currentFileKeys(
         load.tenantId,

@@ -14,6 +14,17 @@ import { LsStaffNotifier } from './ls-staff-notifier';
 import { LsCallLogService } from './ls-call-log.service';
 import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
 import { LsCsService } from './ls-cs.service';
+import { createJobQueue } from '../../jobs/queue-registry';
+import { LsPlacementTimelineService } from './ls-placement-timeline.service';
+import { LsPlacementMemoService } from './ls-placement-memo.service';
+import { LsPlacementOfferService } from './ls-placement-offer.service';
+import { LsPlacementBiddingService } from './ls-placement-bidding.service';
+import {
+  createPlacementTimersWorker,
+  PLACEMENT_TIMERS_QUEUE,
+  schedulePlacementTimers,
+} from './workers/placement-timers.worker';
+import { LsPlacementQueueService } from './ls-placement-queue.service';
 import { LsPlacementBoardService } from './ls-placement-board.service';
 import { LsReceivablesService } from './ls-receivables.service';
 import { LsPayablesService } from './ls-payables.service';
@@ -66,7 +77,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     staffNotifier,
   );
 
-  // Placement (brokers, round robin, inbox, lost, memo) and Approval (post for a shipper).
+  // Placement (brokers, claim and move, inbox, lost, memo) and Approval (post for a shipper).
   const placement = new LsPlacementService(
     repository,
     deps.loadActivityService,
@@ -74,6 +85,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadMemoService,
     deps.settings,
   );
+  placement.setStaffNotifier(staffNotifier);
   const approval = new LsApprovalService(
     dataSource,
     deps.loadPostingService,
@@ -185,17 +197,23 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     if (!owners && by === 'shipper') await staffNotifier.notifyPermission([LS_PLACEMENT], notice);
   });
 
-  // Hooks into the loads module: a market post (or a rejected indent) opens a sourcing, which goes
-  // to the next Placement member on duty.
+  // Hooks into the loads module: a market post (or a rejected indent) opens a sourcing, which lands
+  // in Placement's queue unclaimed — a member claims it.
   deps.postingHooks.onMarketLoadsPosted = async (loads) => {
     await sourcing.createForLoads(loads);
-    await placement.assignNew(loads);
   };
   // Edited before any bid: the sourcing re-checks what the posting is missing.
   deps.postingHooks.onMarketLoadsEdited = async (loads) => {
     await sourcing.refreshForEditedLoads(loads);
+    // Placement console v2: brokers who got the rate request hear about the change (PLC-04).
+    await placementBidding.onLoadsEdited(loads);
   };
-  deps.loadBidService.setLoadsmartBidAcceptedHook(sourcing.onLoadsmartBidAccepted);
+  // Placement console v2 (placementOffer, built below — the hooks run after the module is built):
+  // the shipper's answers on Loadsmart's bid move Placement's status and alert the owner.
+  deps.loadBidService.setLoadsmartBidAcceptedHook(async (bid, load, actorId) => {
+    await sourcing.onLoadsmartBidAccepted(bid, load, actorId);
+    await placementOffer.onShipperAccepted(bid, load, actorId);
+  });
   // LS_N_0069 Reject memo on Loadsmart's bid: the sourcing goes back to bidding and Placement is
   // told on the console (the load's Placement owner, else everyone on Placement).
   deps.loadBidService.setLoadsmartAwardReleasedHook(async (bid, load, actorId, cause) => {
@@ -238,8 +256,15 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     if (!owners) await staffNotifier.notifyPermission([LS_PLACEMENT], notice);
   });
   deps.loadBidService.setLoadsmartBidEventHooks({
-    countered: sourcing.onLoadsmartBidCountered,
-    rejected: sourcing.onLoadsmartBidRejected,
+    // Negotiate (the shipper's price) — Shipper negotiating.
+    countered: async (bid, load) => {
+      await sourcing.onLoadsmartBidCountered(bid, load);
+      await placementOffer.onShipperNegotiated(bid, load);
+    },
+    rejected: async (bid, load) => {
+      await sourcing.onLoadsmartBidRejected(bid, load);
+      await placementOffer.onShipperRejected(bid, load);
+    },
   });
   deps.loadPaymentService.setLoadsmartBilling({ balanceDueOf: receivables.balanceDueOf });
   deps.stageHooks.push(settlement.onStageEntered, async (load, to) => {
@@ -283,6 +308,66 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     consoleRepository,
     sourcing,
   );
+  // Placement console v2: the work queue (ADM-PLC-001) and the load page header.
+  const placementQueue = new LsPlacementQueueService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    dataSource,
+    deps.settings,
+    consoleRepository,
+    sourcing,
+  );
+  // Placement console v2 bidding: ranks and position messages after every bid, Log a call, the
+  // truck-number ask, Extend bidding and the minute timer sweep.
+  const placementBidding = new LsPlacementBiddingService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    dataSource,
+    sourcing,
+  );
+  placementBidding.setStaffNotifier(staffNotifier);
+  placementBidding.setSettings(deps.settings);
+  // LS_N_0138 (no truck yet) goes to the shipper on WhatsApp through the party notifier.
+  if (deps.partyNotifier) placementBidding.setPartyNotifier(deps.partyNotifier);
+  sourcing.setPlacementBidHook(placementBidding);
+  // Loadsmart's bid to the shipper, floor approvals, Log shipper call, LS_N_0137 and its dispute.
+  const placementOffer = new LsPlacementOfferService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    dataSource,
+    deps.settings,
+    sourcing,
+    deps.loadBidService,
+    placementBidding,
+  );
+  placementOffer.setStaffNotifier(staffNotifier);
+  if (deps.partyNotifier) placementOffer.setPartyNotifier(deps.partyNotifier);
+  // Truck, driver and the memo: the checklist, Remind broker, memo statuses and alerts.
+  const placementMemo = new LsPlacementMemoService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    dataSource,
+    sourcing,
+  );
+  placementMemo.setStaffNotifier(staffNotifier);
+  if (deps.partyNotifier) placementMemo.setPartyNotifier(deps.partyNotifier);
+  sourcing.setConfirmMemoGuard((loadId) => placementMemo.assertShipperCallSinceMemo(loadId));
+  if (deps.truckCancellationService) {
+    placementMemo.setTruckCancellation(deps.truckCancellationService);
+  }
+  // The Timeline tab and bids after acceptance.
+  const placementTimeline = new LsPlacementTimelineService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    dataSource,
+    deps.settings,
+  );
+  const placementTimersQueue = createJobQueue(PLACEMENT_TIMERS_QUEUE);
   // Lane matching: board offers, Placement's matched list and the requirement go only to the
   // brokers on the load's lane (modules/lane-matching).
   if (deps.brokerMatcher) {
@@ -295,6 +380,19 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     notifyEwayBillAtRisk,
     sourcingService: sourcing,
     settlementService: settlement,
+    /** Placement console v2 bidding — composition-root sets its WhatsApp messenger and the
+     *  shipper's in-app LS_N_0139. */
+    placementBidding,
+    /** Placement console v2 offers — composition-root sets the shipper's in-app LS_N_0137, and
+     *  messaging takes its Not confirmed by me. */
+    placementOffer,
+    /** Placement console v2 memo — composition-root feeds it the memo's load events and notices. */
+    placementMemo,
+    placementTimersWorker: createPlacementTimersWorker(async () => {
+      await placementBidding.sweep();
+      await placementMemo.sweep();
+    }),
+    schedulePlacementTimers: () => schedulePlacementTimers(placementTimersQueue),
     shipperService: shipper,
     opsRouter: createLoadsmartOpsRoutes(
       new LoadsmartOpsController(
@@ -311,10 +409,15 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
         callLog,
         placementBoard,
         new LsShipperDirectoryService(dataSource, sourcing),
+        placementQueue,
+        placementBidding,
+        placementOffer,
+        placementMemo,
+        placementTimeline,
       ),
     ),
     shipperRouter: createLoadsmartShipperRoutes(
-      new LoadsmartShipperController(shipper, receivables),
+      new LoadsmartShipperController(shipper, receivables, placementOffer, placementBidding),
     ),
   };
 }

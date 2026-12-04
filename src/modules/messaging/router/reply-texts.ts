@@ -75,6 +75,17 @@ export const REPLY_TEXTS = {
   // LS_N_0105 (load-flow spec §13): the Give rate form's confirmation, and Reject on a rate
   // request. No load code: brokers know a load by its route and truck.
   rateIn: 'Thanks. Your rate is in.',
+  /** BID-T4 — a bid or cut saved, with the cuts left (Placement console v2). */
+  bidSaved: (rate: number, cutsLeft: number) =>
+    cutsLeft > 0
+      ? `Thanks. Your bid of ₹${rate.toLocaleString('en-IN')} is in. You can reduce it ${cutsLeft === 1 ? '1 more time' : `${cutsLeft} more times`}.`
+      : `Thanks. Your bid of ₹${rate.toLocaleString('en-IN')} is in. That was your last change on WhatsApp — Loadsmart will call you if needed.`,
+  /** The 4th change: the bid is locked after 3 cuts. */
+  bidLocked:
+    "You've used all 3 changes to your bid on WhatsApp, so it's locked. Loadsmart will call you to discuss.",
+  /** BID-T7 — No, keep my bid. */
+  bidKept:
+    "Okay, we'll keep your bid as it is. We won't send you more position updates for this load.",
   rateRequestRejected: 'Noted. Thanks for letting us know.',
   biddingClosed: 'Bidding on this load has closed, so this rate was not recorded.',
   // The form came without a usable rate or truck number.
@@ -89,10 +100,26 @@ export const REPLY_TEXTS = {
   // CTA sheet, Loadsmart's bid to the shipper (LS_N_0067): Accept → "Done. Truck details will
   // follow."; Counter → "Type your price in ₹", then "Got it. We'll come back to you."; Reject →
   // "Noted. We'll come back with a better bid."
-  loadsmartBidAccepted: (loadRef: string) => `${loadRef}: Done. Truck details will follow.`,
+  // Placement console spec (30 Nov 2026), Loadsmart's bid card and LS_N_0067.
+  loadsmartBidAccepted: (_loadRef: string) =>
+    "Done. We'll send you the load memo with the driver details shortly.",
   priceRequest: (loadRef: string) => `${loadRef}: Type your price in ₹.`,
-  counterRecorded: (loadRef: string, price: number) =>
-    `${loadRef}: ₹${price.toLocaleString('en-IN')} noted. Got it. We'll come back to you.`,
+  /** Negotiate: the price he wants is noted; Placement calls him. */
+  counterRecorded: (_loadRef: string, _price: number) =>
+    'Thanks. Our representative will call you shortly.',
+  /** A tap on an older LS_N_0067 after a revised bid went out. */
+  bidUpdated: 'This bid has been updated. Check the latest one.',
+  bidAlready: (state: 'accepted' | 'rejected' | 'expired') => `This bid is already ${state}.`,
+  /** LS_N_0138 answers. */
+  placedElsewhere: "Noted. We've stopped looking for a truck.",
+  stillNeedIt: (reportingAt: string) => `Done. We're finding a truck for ${reportingAt}.`,
+  stillNeedItNotReadable:
+    "We couldn't read the new reporting time. Please tap Still need it again and pick a date and time.",
+  noTruckClosed: 'This load is no longer open for a truck from Loadsmart.',
+  /** LS_N_0137 Not confirmed by me. */
+  callRateDisputed: 'Noted. Our team will call you.',
+  callRateConfirmedByMemo:
+    'You have accepted the load memo, so this rate is confirmed. Our team will call you if needed.',
   loadsmartBidRejected: (loadRef: string) =>
     `${loadRef}: Noted. We'll come back with a better bid.`,
   // CTA sheet: Accept memo (WhatsApp) → "Confirmed. Truck {{vehicle_no}} is on its way."; an

@@ -84,6 +84,15 @@ class FakeBoard implements PartnerBoardGateway {
     this.live.set(key, {
       vehicleNumber: input.vehicleNumber ?? this.live.get(key)?.vehicleNumber ?? null,
     });
+    return this.cutsLeft === null ? undefined : { cutsLeft: this.cutsLeft };
+  }
+  /** What the board says is left after a bid (Placement console v2); null: not said. */
+  cutsLeft: number | null = null;
+  kept: string[] = [];
+  async keepPartnerBid(sourcingId: string, partnerId: string) {
+    const live = this.live.has(`${sourcingId}|${partnerId}`);
+    if (live) this.kept.push(`${sourcingId}|${partnerId}`);
+    return live;
   }
   status: PartnerLoadStatus | null = null;
   async partnerLoadStatus() {
@@ -210,6 +219,41 @@ describe('PartnerReplyActions', () => {
     });
   });
 
+  it('BID-T4: the rate form reply names the bid and the cuts left', async () => {
+    board.cutsLeft = 2;
+    // Before the fixture's bidding close (15 Nov, 09:00 IST).
+    const beforeClose = new PartnerReplyActions(
+      board,
+      { latestOfferAnswer: async () => null },
+      () => new Date(Date.UTC(2026, 10, 15, 2, 0)),
+    );
+    expect(
+      await beforeClose.applyRateForm(context, { rate: 39_000, truckNumber: null }, inbound),
+    ).toMatchObject({
+      resolution: 'bid_recorded',
+      confirmationText: 'Thanks. Your bid of ₹39,000 is in. You can reduce it 2 more times.',
+    });
+  });
+
+  it('the 4th change to a bid is refused: locked, Loadsmart will call', async () => {
+    board.failWith = new ConflictError('locked', { reason: 'bid_locked' });
+    expect(await actions.applyRate(context, 37_000, null, inbound)).toMatchObject({
+      resolution: 'validation_failed',
+      confirmationText: expect.stringContaining('locked'),
+    });
+  });
+
+  it('No, keep my bid (BID-T5) keeps the bid and stops position messages', async () => {
+    board.live.set('sourcing-1|partner-A', { vehicleNumber: null });
+    expect(await actions.applyOfferAction(context, 'keep_bid', inbound)).toMatchObject({
+      resolution: 'accepted',
+      confirmationText: expect.stringContaining('keep your bid'),
+    });
+    expect(board.kept).toEqual(['sourcing-1|partner-A']);
+    // Never mistaken for an Accept at the board rate.
+    expect(board.calls).toEqual([]);
+  });
+
   it('a load off the board is late; a load code shared by two shippers is not guessed', async () => {
     board.loads = [];
     expect(await actions.applyOfferAction(context, 'accept', inbound)).toMatchObject({
@@ -252,7 +296,7 @@ describe('CompositeReplyActions', () => {
 });
 
 describe('PartnerBoardNotifier', () => {
-  it('sends the board load to the partners on its lane, by rate or as a quote request', async () => {
+  it('sends every board load as the LS_N_0105 rate request — never a rate', async () => {
     const sent: { templateKey: string; refId: string | null; variables: Record<string, string> }[] =
       [];
     const notifier = new PartnerBoardNotifier({
@@ -265,21 +309,14 @@ describe('PartnerBoardNotifier', () => {
         return { messageLogId: 'log', status: 'queued' } as OutboundResult;
       },
     });
+    // A target price (Placement console v2, 30 Nov): still the rate request — no rate is ever
+    // sent to a broker.
     await notifier.postedToBoard(boardLoad());
     expect(sent.map((item) => `${item.templateKey}:${item.refId}`)).toEqual([
-      'LS_N_0105_RATE_OFFER:partner-A',
-      'LS_N_0105_RATE_OFFER:partner-B',
+      'LS_N_0105:partner-A',
+      'LS_N_0105:partner-B',
     ]);
-    // A target price: the rate offer — area, truck, weight, reporting time and rate, never the
-    // shipper's name.
-    expect(sent[0].variables).toEqual({
-      from_area: 'Gurugram',
-      to_area: 'Ludhiana',
-      truck_type: '24 ft',
-      weight: '18',
-      reporting_time: expect.any(String),
-      rate: '42,000',
-    });
+    expect(Object.values(sent[0].variables).join(' ')).not.toMatch(/42,000/);
     // Asked for quotes: the LS_N_0105 rate request — full addresses (never the point's label),
     // the truck type and when bidding closes; no rate.
     await notifier.postedToBoard(boardLoad({ partnerRate: null }));

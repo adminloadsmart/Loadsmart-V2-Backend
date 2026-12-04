@@ -251,6 +251,18 @@ export class LoadSourcingController {
     respond(res, { sent: true });
   };
 
+  /** "I still want the truck" after the memo expired: the truck's owner is asked if it is still
+   *  free (MEMO-01). `outcome`: requested / already_requested / not_expired / superseded / closed. */
+  requestNewMemo = async (req: Request<LoadParams>, res: Response) =>
+    respond(res, {
+      outcome: await this.memoService.requestNewMemo(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadId,
+        (req.body as { memoId: string }).memoId,
+      ),
+    });
+
   rejectMemo = async (req: Request<LoadParams>, res: Response) => {
     const memo = await this.memoService.reject(
       requireTenantId(req),

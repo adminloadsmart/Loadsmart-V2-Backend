@@ -199,6 +199,49 @@ export type LoadEvent =
   /** LS_N_0066 — a market-fleet or indent load was posted (by the shipper, or by Loadsmart staff
    *  for the shipper). load.load_posted. Own-fleet posts don't send it. */
   | { kind: 'load_posted'; tenantId: string; loadId: string; at: Date }
+  /** LS_N_0138 (in app) — no truck confirmed 15 minutes before bidding closes: Placed elsewhere
+   *  or Still need it on the load. load.no_truck_yet. */
+  | {
+      kind: 'no_truck_yet';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      reportingAt: Date;
+      closesAt: Date;
+    }
+  /** LS_N_0100 (in app) — the truck was cancelled after the memo was accepted, before loading.
+   *  load.truck_cancelled. */
+  | {
+      kind: 'truck_cancelled';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      vehicleNumber: string | null;
+      next: 'new_truck' | 'reopen';
+    }
+  /** LS_N_0101 (in app) — the load was cancelled, by the shipper or by Loadsmart's admin.
+   *  load.load_cancelled. */
+  | {
+      kind: 'load_cancelled';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      cancelledBy: 'shipper' | 'loadsmart';
+      reason: string | null;
+    }
+  /** LS_N_0137 (in app) — Placement recorded the rate agreed with the shipper on a call; he can
+   *  tap Not confirmed by me until he accepts the memo. load.call_rate_agreed. */
+  | { kind: 'call_rate_agreed'; tenantId: string; loadId: string; at: Date; price: string }
+  /** LS_N_0139 — Placement changed the reporting time after agreeing it with the shipper on a
+   *  call (Extend bidding). In app only. load.reporting_changed. */
+  | {
+      kind: 'reporting_changed';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      reportingAt: Date;
+      closesAt: Date;
+    }
   /** LS_N_0069 (in app) — a load memo version went to the shipper; it expires at `expiresAt`. */
   | {
       kind: 'memo_sent';

@@ -87,10 +87,10 @@ import { LsReceiptEntity } from '../modules/loadsmart-ops/entities/ls-receipt.en
 import { LsUnclaimedPaymentEntity } from '../modules/loadsmart-ops/entities/ls-unclaimed-payment.entity';
 import { LsOriginalPodEntity } from '../modules/loadsmart-ops/entities/ls-original-pod.entity';
 import { LsPartnerTruckTypeEntity } from '../modules/loadsmart-ops/entities/ls-partner-truck-type.entity';
-import { LsPlacementRosterEntity } from '../modules/loadsmart-ops/entities/ls-placement-roster.entity';
 import { LoadElrRevisionEntity } from '../modules/loads/elr/load-elr-revision.entity';
 import { ElrSeriesEntity } from '../modules/loads/elr/elr-series.entity';
 import { LsCommercialTermsEntity } from '../modules/loadsmart-ops/entities/ls-commercial-terms.entity';
+import { LsFloorApprovalEntity } from '../modules/loadsmart-ops/entities/ls-floor-approval.entity';
 import { LsSourcingEntity } from '../modules/loadsmart-ops/entities/ls-sourcing.entity';
 import { LsPartnerBidEntity } from '../modules/loadsmart-ops/entities/ls-partner-bid.entity';
 import { LoadChargeEntity } from '../modules/loads/money/load-charge.entity';
@@ -211,10 +211,10 @@ export const AppDataSource = new DataSource({
     LsUnclaimedPaymentEntity,
     LsOriginalPodEntity,
     LsPartnerTruckTypeEntity,
-    LsPlacementRosterEntity,
     LoadElrRevisionEntity,
     ElrSeriesEntity,
     LsCommercialTermsEntity,
+    LsFloorApprovalEntity,
     LsSourcingEntity,
     LsPartnerBidEntity,
     LoadChargeEntity,

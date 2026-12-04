@@ -510,6 +510,15 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
       // LS_N_0066 — a market-fleet or indent load was posted.
       'load.load_posted': loadAlertResolvers.loadPosted,
+      // LS_N_0138 / LS_N_0100 (in app) — no truck yet; truck cancelled after the memo.
+      'load.no_truck_yet': loadAlertResolvers.noTruckYet,
+      'load.truck_cancelled': loadAlertResolvers.truckCancelled,
+      // LS_N_0137 (in app) — the rate agreed with the shipper on a call.
+      'load.call_rate_agreed': loadAlertResolvers.callRateAgreed,
+      // LS_N_0139 — Placement changed the reporting time (Extend bidding).
+      'load.reporting_changed': loadAlertResolvers.reportingChanged,
+      // LS_N_0101 — the load was cancelled (by the shipper, or by Loadsmart's admin).
+      'load.load_cancelled': loadAlertResolvers.loadCancelled,
       // LS_N_0069 (in app) — the memo to accept, and its 20-minute P1 reminder.
       'load.memo_to_accept': loadAlertResolvers.memoToAccept,
       'load.memo_expiring': loadAlertResolvers.memoToAccept,
@@ -613,6 +622,8 @@ export function buildContainer(dataSource: DataSource): Container {
     onLoadEvent: async (event) => {
       await notifyLoadEventInApp(event);
       await loadNotices.onLoadEvent(event);
+      // Placement console v2: the memo's status and alerts on the console.
+      await loadsmart.placementMemo.onLoadEvent(event);
     },
     // Load-time truck (VAHAN via ULIP) and driver (Sarathi) checks.
     vehicleRegistry: ulipClient,
@@ -658,6 +669,7 @@ export function buildContainer(dataSource: DataSource): Container {
     elrService: loads.elrService,
     trackingClient,
     loadCancelService: loads.loadCancelService,
+    truckCancellationService: loads.truckCancellationService,
     partyNotifier: loadNotices.notify,
     notificationTriggers: notifications.triggers,
   });
@@ -665,6 +677,27 @@ export function buildContainer(dataSource: DataSource): Container {
   // WhatsApp: board loads go to partners; replies (accept / rate / truck number) from transporters
   // and partners become bids, indent acceptances and partner bids (modules/messaging/integration).
   loadsmart.sourcingService.setLoadBoardNotifier(messaging.createPartnerBoardNotifier());
+  // Placement console v2: BID-T5 / BID-T8 / PLC-01 / PLC-03 / PLC-04 to brokers, LS_N_0139 to the
+  // shipper in app, and the minute timer sweep.
+  loadsmart.placementBidding.setMessenger(messaging.createPlacementBrokerNotifier());
+  loadsmart.placementOffer.setCallRateNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'call_rate_agreed', at: new Date(), ...event }),
+  );
+  loadsmart.placementBidding.setNoTruckNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'no_truck_yet', at: new Date(), ...event }),
+  );
+  loadsmart.placementMemo.setTruckCancelledNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'truck_cancelled', at: new Date(), ...event }),
+  );
+  loads.loadCancelService.setShipperNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'load_cancelled', at: new Date(), ...event }),
+  );
+  loadsmart.placementBidding.setReportingChangedNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'reporting_changed', at: new Date(), ...event }),
+  );
+  loadsmart
+    .schedulePlacementTimers()
+    .catch((error) => console.error('Failed to register the Placement timer sweep', error));
   // Masters → Drivers: drivers Placement names on a broker's load join that broker's drivers.
   loadsmart.sourcingService.setBrokerDriverRecorder((driver) =>
     loads.brokerDriverService.recordFromPlacement(driver),
@@ -676,12 +709,21 @@ export function buildContainer(dataSource: DataSource): Container {
     memos: loads.loadMemoService,
     shipperBids: loads.loadBidService,
     driverDocuments: loads.whatsappResubmissionService,
+    // LS_N_0137 Not confirmed by me; LS_N_0138 Placed elsewhere / Still need it (Placement v2).
+    callRates: loadsmart.placementOffer,
+    noTruck: loadsmart.placementBidding,
   });
-  loads.loadMemoService.setPartyNotifier(loadNotices.notify);
+  // The memo's and bids' WhatsApp notices also raise Placement's alerts (check failed, memo
+  // rejected, shipper still wants the truck).
+  const notifyAndAlertPlacement: typeof loadNotices.notify = async (notice) => {
+    await loadNotices.notify(notice);
+    await loadsmart.placementMemo.onPartyNotice(notice);
+  };
+  loads.loadMemoService.setPartyNotifier(notifyAndAlertPlacement);
   // BID-T9 Remind (POST /loads/:loadId/details-reminder).
   loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);
   loads.loadPaymentService.setPartyNotifier(loadNotices.notify);
-  loads.loadBidService.setPartyNotifier(loadNotices.notify);
+  loads.loadBidService.setPartyNotifier(notifyAndAlertPlacement);
   // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
   loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
@@ -850,6 +892,7 @@ export function buildContainer(dataSource: DataSource): Container {
       messaging.inboundWorker,
       messaging.outboundWorker,
       loadNotices.worker,
+      loadsmart.placementTimersWorker,
       notificationTriggerWorker,
       notificationScheduleWorker,
       organization.documentVerificationWorker,

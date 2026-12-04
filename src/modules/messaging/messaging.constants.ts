@@ -45,6 +45,14 @@ export const RATE_SUFFIX_MULTIPLIER = 1_000; // "45k", "45 hazar"
 /** The template whose Give rate form (WhatsApp Flow ls_rate_form) is taken on WhatsApp, and the
  *  fields the form returns on submit (load-flow spec §5). */
 export const RATE_REQUEST_TEMPLATE_KEY = 'LS_N_0105';
+/** Every template whose button opens the same rate form (ls_rate_form): the rate request, and
+ *  Placement console v2's Reduce bid (BID-T5) and Give or update rate (PLC-03 / PLC-04). */
+export const RATE_FORM_TEMPLATE_KEYS: readonly string[] = [
+  RATE_REQUEST_TEMPLATE_KEY,
+  'BID_T5',
+  'PLC_03',
+  'PLC_04',
+];
 /** LS_N_0070: its I still want the truck asks for a new memo (ShipperReplyActions). */
 export const MEMO_TIMED_OUT_TEMPLATE_KEY = 'LS_N_0070';
 /** MEMO-01: its Yes / Not available answer whether the truck is still free, not a bid. */
@@ -53,8 +61,15 @@ export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as con
 
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
  *  and v2. Its submit (the truck number) is the indent's acceptance (load-flow spec §13). */
-export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0120_V2'];
+export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0120_V2', 'PLC_01'];
 export const TRUCK_FORM_FIELDS = { truckNumber: 'truck_no' } as const;
+/** LS_N_0138 Still need it opens ls_new_reporting_form: the new reporting date (YYYY-MM-DD) and
+ *  time (HH:mm, India time). */
+export const NO_TRUCK_TEMPLATE_KEY = 'LS_N_0138';
+export const NEW_REPORTING_FORM_FIELDS = {
+  date: 'reporting_date',
+  time: 'reporting_time',
+} as const;
 
 export const INDIAN_TRUCK_NUMBER_PATTERN = /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/;
 export const INDIAN_MOBILE_PATTERN = /^[6-9]\d{9}$/;
@@ -360,6 +375,9 @@ export const BIDS_ROLLUP_JOB_ID_PREFIX = 'bids-rollup-';
 /** The extra variable LS_N_0069 / MEMO-02 messages carry (not in the template): the memo version
  *  they are for — a tap on an older version is answered "A newer memo has been sent". */
 export const MEMO_ID_VARIABLE = 'memo_id';
+/** The Loadsmart bid an LS_N_0067 message was for — not in the template; a tap on an older one is
+ *  told the bid was updated. */
+export const BID_ID_VARIABLE = 'bid_id';
 
 export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
 /** The delayed memo reminder on the whatsapp-schedules queue, one per memo version. */

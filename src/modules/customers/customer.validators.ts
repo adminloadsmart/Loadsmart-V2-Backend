@@ -133,7 +133,10 @@ export const customerValidators = {
         contacts: z.array(contact).max(20).optional(),
       })
       .strict()
-      .refine((row) => row.mobile || row.gstin, 'A mobile number or GSTIN is required'),
+      .refine(
+        (row) => row.mobile || row.gstin || row.contacts?.length,
+        'A contact (Contact 1 Phone) or GSTIN is required',
+      ),
   }),
   list: z.object({ query: listQuery }),
   export: z.object({ query: listQuery.omit({ page: true, limit: true }) }),

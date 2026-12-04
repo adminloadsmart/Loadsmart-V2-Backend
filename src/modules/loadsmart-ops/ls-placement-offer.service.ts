@@ -1,0 +1,813 @@
+import { DataSource, In } from 'typeorm';
+import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../shared/errors';
+import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
+import { AuditService } from '../audit/audit.service';
+import { LoadActivityService } from '../loads/activity/load-activity.service';
+import { LoadBidEntity } from '../loads/bids/load-bid.entity';
+import type { LoadBidService } from '../loads/bids/load-bid.service';
+import { LoadEntity } from '../loads/entities/load.entity';
+import { OrganizationEntity } from '../organization/entities/organization.entity';
+import { SettingsReader } from '../settings/settings.types';
+import { LsFloorApprovalEntity } from './entities/ls-floor-approval.entity';
+import { LsPartnerBidEntity } from './entities/ls-partner-bid.entity';
+import { LsSourcingEntity } from './entities/ls-sourcing.entity';
+import { LsServiceBase } from './ls-base';
+import { LsPlacementBiddingService } from './ls-placement-bidding.service';
+import { LsSourcingService } from './ls-sourcing.service';
+import type { LsStaffNotifier, StaffNotice } from './ls-staff-notifier';
+import { LoadsmartRepository } from './loadsmart.repository';
+import { tripToLoadRate } from './loadsmart-rules';
+import { PlacementCallOutcome } from './placement-bidding';
+import {
+  disputeOutcome,
+  FloorApprovalKind,
+  FloorApprovalStatus,
+  floorCheck,
+  NotLowestReason,
+  notLowestReasonError,
+} from './placement-offer';
+import { lowestPriceAllowed, marginPercent, marginView, MarginSettings } from './placement-pricing';
+
+/** Statuses where Loadsmart's bid may be sent (a broker has bid; nothing accepted yet). */
+const OFFER_STATUSES = [
+  'collecting_bids',
+  'with_shipper',
+  'shipper_negotiating',
+  'floor_approval_pending',
+] as const;
+
+export interface SendOfferInput {
+  partnerBidId: string;
+  /** Price to the shipper, a trip total. */
+  price: number;
+  notLowestReason?: NotLowestReason;
+  reasonText?: string;
+  note?: string;
+}
+
+export interface FloorRequestInput {
+  kind: FloorApprovalKind;
+  /** Required for send_bid: the broker bid the price is built on. */
+  partnerBidId?: string;
+  price: number;
+  note: string;
+}
+
+export interface ShipperCallInput {
+  outcome: Extract<
+    PlacementCallOutcome,
+    'revised_rate' | 'accepted_our_bid' | 'rejected_our_bid' | 'no_change' | 'no_answer'
+  >;
+  /** Revised rate only — a trip total. */
+  rate?: number;
+  notes?: string;
+  contactName?: string;
+  phone?: string;
+  callBackMinutes?: number;
+}
+
+/** LS_N_0137 in app, via the notifications module. */
+export type CallRateNotifier = (event: {
+  tenantId: string;
+  loadId: string;
+  price: string;
+}) => Promise<void>;
+
+/**
+ * Placement console v2 — everything between a broker's rate and the shipper's acceptance (spec
+ * steps 6–7, ADM-PLC-011 send bar, 012, 023, 028): sending Loadsmart's bid (one at a time, a
+ * Vahan-cleared truck, a reason when not P1, the margin floor), Super Admin's floor approvals,
+ * accepting the shipper's Negotiate price, Log shipper call (a revised rate is his acceptance and
+ * sends LS_N_0137), his dispute of it, and the bid thread.
+ */
+export class LsPlacementOfferService extends LsServiceBase {
+  constructor(
+    repository: LoadsmartRepository,
+    loadActivityService: LoadActivityService,
+    auditService: AuditService,
+    private readonly dataSource: DataSource,
+    private readonly settings: SettingsReader,
+    private readonly sourcingService: LsSourcingService,
+    private readonly bids: Pick<
+      LoadBidService,
+      | 'replaceLiveLoadsmartBids'
+      | 'setLoadsmartBidRateFromCall'
+      | 'acceptBid'
+      | 'rejectBid'
+      | 'answerCounter'
+      | 'listLiveLoadsmartBids'
+    >,
+    private readonly bidding: LsPlacementBiddingService,
+    now?: () => Date,
+  ) {
+    super(repository, loadActivityService, auditService, now);
+  }
+
+  private staffNotifier?: Pick<LsStaffNotifier, 'notifyUsers' | 'notifyPermission'>;
+  private callRateInApp?: CallRateNotifier;
+  /** Loads Placement is accepting on the shipper's behalf right now — not a "shipper accepted". */
+  private readonly acceptingForShipper = new Set<string>();
+
+  setStaffNotifier(notifier: Pick<LsStaffNotifier, 'notifyUsers' | 'notifyPermission'>): void {
+    this.staffNotifier = notifier;
+  }
+
+  setCallRateNotifier(notifier: CallRateNotifier): void {
+    this.callRateInApp = notifier;
+  }
+
+  // --- Send Loadsmart's bid (ADM-PLC-011 send bar, 023) --------------------------------------
+
+  /** "Send to shipper": the bid must carry a truck number that cleared Vahan; a broker who isn't
+   *  P1 needs a reason; a price below the floor needs Super Admin's approval first. The new bid
+   *  replaces any Loadsmart bid already with the shipper (his old card shows Replaced). */
+  async sendOffer(actorId: string, sourcingId: string, input: SendOfferInput) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      if (!(OFFER_STATUSES as readonly string[]).includes(sourcing.placementStatus)) {
+        throw new ConflictError("Loadsmart's bid can't be sent at this stage of the load");
+      }
+      const bid = await this.partnerBidOn(sourcingId, input.partnerBidId);
+      if (!bid.vehicleNumber || bid.truckVerified !== true) {
+        throw new ConflictError(
+          `${bid.partner.name}'s bid needs a truck number that has cleared Vahan — ask for it first`,
+          { reason: 'truck_not_cleared' },
+        );
+      }
+      const rank =
+        (await this.bidding.positions(sourcingId)).find((row) => row.partnerId === bid.partnerId)
+          ?.rank ?? 1;
+      const reasonError = notLowestReasonError(rank, input.notLowestReason, input.reasonText);
+      if (reasonError) throw new ValidationError(reasonError, { reason: 'not_lowest' });
+
+      const brokerRate = this.tripOf(bid.rate, sourcing.load);
+      const check = await this.checkFloor(sourcing, input.price, brokerRate, {
+        kind: 'send_bid',
+        partnerBidId: bid.id,
+      });
+
+      // One Loadsmart bid with the shipper at a time: the others are Replaced and their broker
+      // bids can be picked again.
+      const replaced = await this.bids.replaceLiveLoadsmartBids(
+        sourcing.tenantId,
+        sourcing.loadId,
+        actorId,
+        bid.id,
+      );
+      const freed = replaced.map((row) => row.lsPartnerBidId).filter(Boolean) as string[];
+      if (freed.length) {
+        await this.repository.partnerBids.update(
+          { id: In(freed), status: 'sent' },
+          { status: 'received' },
+        );
+      }
+      const loadBid = await this.sourcingService.sendBid(
+        actorId,
+        sourcingId,
+        {
+          partnerBidId: bid.id,
+          shipperPrice: input.price,
+          ...(input.note?.trim() ? { negotiationNote: input.note.trim() } : {}),
+        },
+        { floorChecked: true },
+      );
+      if (check.approvalId) await this.useApproval(check.approvalId);
+      // A new bid starts a new conversation: an earlier call rate no longer stands.
+      await this.repository.updateSourcing(sourcingId, {
+        callRate: null,
+        callRateAt: null,
+        callRateDisputedAt: null,
+      });
+      const margin = marginPercent(input.price, brokerRate);
+      await this.step(sourcing, actorId, 'offer.sent', 'LS_BID_SENT', {
+        bidId: loadBid.id,
+        partnerId: bid.partnerId,
+        partnerName: bid.partner.name,
+        rank,
+        brokerRate,
+        price: input.price,
+        marginPercent: margin,
+        notLowestReason: rank > 1 ? (input.notLowestReason ?? null) : null,
+        reasonText: rank > 1 ? (input.reasonText?.trim() ?? null) : null,
+        floorApprovalId: check.approvalId ?? null,
+        replaced: replaced.map((row) => row.id),
+      });
+      return { bidId: loadBid.id, price: input.price, brokerRate, marginPercent: margin, rank };
+    } catch (error) {
+      rethrow(error, "Failed to send Loadsmart's bid");
+    }
+  }
+
+  // --- Floor approvals (ADM-PLC-028, the Approvals queue) --------------------------------------
+
+  /** "Send to Super Admin": a price below the floor waits for Super Admin; the load shows Floor
+   *  approval pending until the decision. */
+  async requestFloorApproval(actorId: string, sourcingId: string, input: FloorRequestInput) {
+    try {
+      if (!input.note.trim()) throw new ValidationError('Add a note for Super Admin');
+      const sourcing = await this.assertSourcing(sourcingId);
+      const partnerBid =
+        input.kind === 'send_bid'
+          ? await this.partnerBidOn(sourcingId, input.partnerBidId ?? '')
+          : await this.partnerBidWithShipper(sourcing);
+      const brokerRate = this.tripOf(partnerBid.rate, sourcing.load);
+      const margins = await this.marginsOf(sourcing.load);
+      const check = floorCheck(
+        input.price,
+        brokerRate,
+        margins,
+        {
+          kind: input.kind,
+          partnerBidId: partnerBid.id,
+        },
+        [],
+      );
+      if (check.ok) {
+        throw new ConflictError('This price is not below the floor — no approval is needed');
+      }
+      const repo = this.dataSource.getRepository(LsFloorApprovalEntity);
+      const waiting = await repo.findOneBy({
+        sourcingId,
+        kind: input.kind,
+        partnerBidId: partnerBid.id,
+        price: String(input.price),
+        status: 'pending',
+      });
+      if (waiting) return this.approvalView(waiting, margins);
+      const prior =
+        sourcing.placementStatus === 'floor_approval_pending'
+          ? ((
+              await repo.findOne({
+                where: { sourcingId, status: 'pending' },
+                order: { createdAt: 'ASC' },
+              })
+            )?.priorPlacementStatus ?? 'collecting_bids')
+          : sourcing.placementStatus;
+      const saved = await repo.save(
+        repo.create({
+          tenantId: sourcing.tenantId,
+          sourcingId,
+          loadId: sourcing.loadId,
+          kind: input.kind,
+          partnerBidId: partnerBid.id,
+          price: String(input.price),
+          brokerRate: String(brokerRate),
+          marginPercent: check.marginPercent === null ? null : String(check.marginPercent),
+          note: input.note.trim(),
+          status: 'pending',
+          priorPlacementStatus: prior,
+          requestedBy: actorId,
+        }),
+      );
+      await this.repository.updateSourcing(sourcingId, {
+        placementStatus: 'floor_approval_pending',
+      });
+      await this.step(sourcing, actorId, 'floor.requested', 'LS_BID_SENT', {
+        approvalId: saved.id,
+        kind: input.kind,
+        price: input.price,
+        brokerRate,
+        marginPercent: check.marginPercent,
+        lowestAllowed: check.lowestAllowed,
+        note: saved.note,
+      });
+      await this.staffNotifier?.notifyPermission([LS_SETTINGS_MANAGE], {
+        type: 'placement.floor_approval_requested',
+        title: `${sourcing.load.code}: price below the floor`,
+        body: `₹${input.price.toLocaleString('en-IN')} leaves ${check.marginPercent ?? '—'}% margin. Approve or reject in Approvals.`,
+        loadId: sourcing.loadId,
+        metadata: { sourcingId, approvalId: saved.id },
+      });
+      return this.approvalView(saved, margins);
+    } catch (error) {
+      rethrow(error, 'Failed to send the price to Super Admin');
+    }
+  }
+
+  /** Super Admin approves or rejects (Approvals queue). Placement is told either way; the load
+   *  goes back to where it was. Approved: the price can be sent, accepted or recorded once. */
+  async decideFloorApproval(
+    actorId: string,
+    approvalId: string,
+    input: { approved: boolean; note?: string },
+  ) {
+    try {
+      const repo = this.dataSource.getRepository(LsFloorApprovalEntity);
+      const approval = await repo.findOneBy({ id: approvalId });
+      if (!approval) throw new NotFoundError('Approval not found');
+      if (approval.status !== 'pending') {
+        throw new ConflictError(`This request is already ${approval.status}`);
+      }
+      const status: FloorApprovalStatus = input.approved ? 'approved' : 'rejected';
+      const decided = await repo.save({
+        ...approval,
+        status,
+        decidedBy: actorId,
+        decidedAt: this.now(),
+        decisionNote: input.note?.trim() || null,
+      });
+      const sourcing = await this.assertSourcing(approval.sourcingId);
+      const stillWaiting = await repo.countBy({
+        sourcingId: approval.sourcingId,
+        status: 'pending',
+      });
+      if (sourcing.placementStatus === 'floor_approval_pending' && !stillWaiting) {
+        await this.repository.updateSourcing(sourcing.id, {
+          placementStatus: approval.priorPlacementStatus,
+        });
+      }
+      await this.step(sourcing, actorId, 'floor.decided', 'LS_BID_SENT', {
+        approvalId,
+        approved: input.approved,
+        price: Number(approval.price),
+        note: decided.decisionNote,
+      });
+      await this.alert(sourcing, {
+        type: 'placement.floor_decided',
+        title: `${sourcing.load.code}: below-floor price ${input.approved ? 'approved' : 'rejected'}`,
+        body: input.approved
+          ? `₹${Number(approval.price).toLocaleString('en-IN')} can now be sent, accepted or recorded.`
+          : 'Go back to the shipper or the broker for a better price.',
+        loadId: sourcing.loadId,
+        metadata: { sourcingId: sourcing.id, approvalId, tab: 'shipper_bid' },
+      });
+      return this.approvalView(decided, await this.marginsOf(sourcing.load));
+    } catch (error) {
+      rethrow(error, 'Failed to decide the approval');
+    }
+  }
+
+  /** The Approvals queue's below-floor items, newest first. */
+  async listFloorApprovals(status: FloorApprovalStatus | undefined) {
+    const rows = await this.dataSource.getRepository(LsFloorApprovalEntity).find({
+      where: status ? { status } : {},
+      order: { createdAt: 'DESC' },
+      take: 200,
+    });
+    if (!rows.length) return [];
+    const [loads, orgs, names] = await Promise.all([
+      this.dataSource.getRepository(LoadEntity).find({
+        where: { id: In(rows.map((row) => row.loadId)) },
+        select: { id: true, code: true, settingsVersionId: true },
+      }),
+      this.dataSource.getRepository(OrganizationEntity).find({
+        where: { id: In([...new Set(rows.map((row) => row.tenantId))]) },
+        select: { id: true, name: true },
+      }),
+      this.repository.staffNames([
+        ...new Set(rows.flatMap((row) => [row.requestedBy, row.decidedBy]).filter(Boolean)),
+      ] as string[]),
+    ]);
+    return Promise.all(
+      rows.map(async (row) => {
+        const load = loads.find((item) => item.id === row.loadId);
+        const margins = load
+          ? await this.marginsOf(load)
+          : { centralMarginPercent: 5, marginFloorPercent: -5 };
+        return {
+          ...(await this.approvalView(row, margins)),
+          loadCode: load?.code ?? null,
+          shipperName: orgs.find((org) => org.id === row.tenantId)?.name ?? null,
+          requestedByName: names.get(row.requestedBy) ?? null,
+          decidedByName: row.decidedBy ? (names.get(row.decidedBy) ?? null) : null,
+        };
+      }),
+    );
+  }
+
+  // --- The shipper's Negotiate price (ADM-PLC-012) ---------------------------------------------
+
+  /** "Accept ₹X (accepts his price; same as his own Accept)". Below the floor it needs Super
+   *  Admin's approval first. */
+  async acceptShipperPrice(actorId: string, sourcingId: string) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      const live = await this.liveLoadsmartBid(sourcing);
+      if (live.counterStatus !== 'pending' || !live.counterRate) {
+        throw new ConflictError("The shipper hasn't asked for a price on Loadsmart's bid");
+      }
+      const partnerBid = await this.partnerBidWithShipper(sourcing);
+      const price = this.tripOf(live.counterRate, sourcing.load);
+      const check = await this.checkFloor(
+        sourcing,
+        price,
+        this.tripOf(partnerBid.rate, sourcing.load),
+        {
+          kind: 'shipper_price',
+          partnerBidId: partnerBid.id,
+        },
+      );
+      await this.bids.answerCounter(
+        sourcing.tenantId,
+        actorId,
+        sourcing.loadId,
+        live.id,
+        { accepted: true },
+        true,
+      );
+      await this.acceptForShipper(sourcing, actorId, live.id);
+      if (check.approvalId) await this.useApproval(check.approvalId);
+      await this.step(sourcing, actorId, 'offer.accepted', 'LS_BID_WON', {
+        by: 'placement',
+        price,
+        floorApprovalId: check.approvalId ?? null,
+      });
+      return { price, accepted: true };
+    } catch (error) {
+      rethrow(error, "Failed to accept the shipper's price");
+    }
+  }
+
+  // --- Log shipper call (ADM-PLC-021, shipper) -----------------------------------------------
+
+  /** After a call with the shipper. A revised rate counts as his acceptance straight away: the
+   *  load moves to Truck and driver, the broker gets LS_N_0107, and the shipper gets LS_N_0137
+   *  with Not confirmed by me. Below the floor it needs Super Admin's approval first. */
+  async logShipperCall(actorId: string, sourcingId: string, input: ShipperCallInput) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      if (input.outcome === 'revised_rate' && input.rate === undefined) {
+        throw new ValidationError('Give the rate agreed on the call');
+      }
+      const acts = ['revised_rate', 'accepted_our_bid', 'rejected_our_bid'].includes(input.outcome);
+      const live = acts ? await this.liveLoadsmartBid(sourcing) : null;
+      let approvalId: string | undefined;
+      if (input.outcome === 'revised_rate' && input.rate !== undefined) {
+        const partnerBid = await this.partnerBidWithShipper(sourcing);
+        const check = await this.checkFloor(
+          sourcing,
+          input.rate,
+          this.tripOf(partnerBid.rate, sourcing.load),
+          { kind: 'call_rate', partnerBidId: partnerBid.id },
+        );
+        approvalId = check.approvalId;
+      }
+      const { call } = await this.bidding.logCall(actorId, sourcingId, {
+        party: 'shipper',
+        outcome: input.outcome,
+        ...(input.rate !== undefined ? { rate: input.rate } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(input.contactName ? { contactName: input.contactName } : {}),
+        ...(input.phone ? { phone: input.phone } : {}),
+        ...(input.callBackMinutes ? { callBackMinutes: input.callBackMinutes } : {}),
+      });
+
+      if (live && input.outcome === 'revised_rate' && input.rate !== undefined) {
+        const loadRate = tripToLoadRate(
+          input.rate,
+          sourcing.load.freightType,
+          Number(sourcing.load.plannedCapacityTonnes),
+        );
+        if (loadRate === null)
+          throw new ValidationError('This load has no weight for a per-tonne rate');
+        await this.bids.setLoadsmartBidRateFromCall(
+          sourcing.tenantId,
+          actorId,
+          sourcing.loadId,
+          live.id,
+          String(loadRate),
+        );
+        await this.acceptForShipper(sourcing, actorId, live.id);
+        if (approvalId) await this.useApproval(approvalId);
+        await this.repository.updateSourcing(sourcing.id, {
+          callRate: String(loadRate),
+          callRateAt: this.now(),
+          callRateDisputedAt: null,
+        });
+        await this.step(sourcing, actorId, 'offer.call_agreed', 'LS_BID_WON', {
+          callId: call.id,
+          price: input.rate,
+          floorApprovalId: approvalId ?? null,
+        });
+        // LS_N_0137 on WhatsApp and in app.
+        await this.notifyParties?.({
+          kind: 'call_rate_agreed',
+          tenantId: sourcing.tenantId,
+          loadId: sourcing.loadId,
+          price: String(input.rate),
+          vehicleNumber: live.vehicleNumber,
+        });
+        await this.callRateInApp?.({
+          tenantId: sourcing.tenantId,
+          loadId: sourcing.loadId,
+          price: String(input.rate),
+        });
+      } else if (live && input.outcome === 'accepted_our_bid') {
+        if (live.counterStatus === 'pending') {
+          // He takes Loadsmart's price after all: his Negotiate price is answered no.
+          await this.bids.answerCounter(
+            sourcing.tenantId,
+            actorId,
+            sourcing.loadId,
+            live.id,
+            { accepted: false },
+            true,
+          );
+        }
+        await this.acceptForShipper(sourcing, actorId, live.id);
+        await this.step(sourcing, actorId, 'offer.accepted', 'LS_BID_WON', {
+          by: 'placement_after_call',
+          callId: call.id,
+        });
+      } else if (live && input.outcome === 'rejected_our_bid') {
+        await this.bids.rejectBid(sourcing.tenantId, actorId, sourcing.loadId, live.id);
+        await this.step(sourcing, actorId, 'offer.rejected', 'LS_BID_SENT', {
+          by: 'placement_after_call',
+          callId: call.id,
+        });
+      }
+      return { call };
+    } catch (error) {
+      rethrow(error, 'Failed to log the shipper call');
+    }
+  }
+
+  // --- The shipper disputes a call rate (LS_N_0137) --------------------------------------------
+
+  /** "Not confirmed by me" — WhatsApp (ShipperReplyActions) or the app. Before he accepts the
+   *  memo the rate is marked Disputed and Placement is alerted; after, the tap changes nothing. */
+  async disputeCallRate(tenantId: string, loadId: string, userId: string) {
+    const sourcing = await this.repository.findSourcingByLoad(loadId);
+    if (!sourcing || sourcing.tenantId !== tenantId) return 'no_call_rate' as const;
+    const outcome = disputeOutcome({
+      callRateAt: sourcing.callRateAt,
+      disputedAt: sourcing.callRateDisputedAt,
+      memoAccepted: Boolean(sourcing.load.memoAcceptedAt),
+    });
+    if (outcome !== 'disputed') return outcome;
+    await this.repository.updateSourcing(sourcing.id, { callRateDisputedAt: this.now() });
+    await this.step(sourcing, userId, 'offer.disputed', 'LS_BID_SENT', {
+      callRate: sourcing.callRate === null ? null : this.tripOf(sourcing.callRate, sourcing.load),
+    });
+    await this.alert(sourcing, {
+      type: 'placement.call_rate_disputed',
+      title: `${sourcing.load.code}: shipper disputed the call rate`,
+      body: 'He tapped Not confirmed by me. Call the shipper.',
+      loadId,
+      metadata: { sourcingId: sourcing.id, action: 'call_shipper', tab: 'shipper_bid' },
+    });
+    return outcome;
+  }
+
+  // --- Shipper answers on Loadsmart's bid (LoadBidService hooks) ------------------------------
+
+  /** Negotiate: the load moves to Shipper negotiating and Placement is alerted with his price,
+   *  the margin it leaves and whether it is below the floor. */
+  onShipperNegotiated = async (bid: LoadBidEntity, load: LoadEntity): Promise<void> => {
+    const sourcing = await this.repository.findSourcingByLoad(load.id);
+    if (!sourcing || !bid.counterRate || !bid.lsPartnerBidId) return;
+    await this.repository.updateSourcing(sourcing.id, { placementStatus: 'shipper_negotiating' });
+    const partnerBid = await this.repository.partnerBids.findOneBy({ id: bid.lsPartnerBidId });
+    const asked = this.tripOf(bid.counterRate, load);
+    const margins = await this.marginsOf(load);
+    const view = partnerBid ? marginView(asked, this.tripOf(partnerBid.rate, load), margins) : null;
+    await this.alert(sourcing, {
+      type: 'placement.shipper_negotiate',
+      title: `${load.code}: shipper asked for ₹${asked.toLocaleString('en-IN')}`,
+      body: view
+        ? `Margin ${view.percent}%${view.tone === 'red' ? ' — below the floor' : ''}. Call the shipper.`
+        : 'Call the shipper.',
+      loadId: load.id,
+      metadata: { sourcingId: sourcing.id, action: 'call_shipper', tab: 'shipper_bid' },
+    });
+  };
+
+  onShipperRejected = async (bid: LoadBidEntity, load: LoadEntity): Promise<void> => {
+    if (bid.rejectionReason === 'replaced') return;
+    const sourcing = await this.repository.findSourcingByLoad(load.id);
+    if (!sourcing) return;
+    await this.alert(sourcing, {
+      type: 'placement.shipper_rejected',
+      title: `${load.code}: shipper rejected Loadsmart's bid`,
+      body: 'Pick the next bid, or call the shipper.',
+      loadId: load.id,
+      metadata: { sourcingId: sourcing.id, tab: 'brokers_and_bids' },
+    });
+  };
+
+  onShipperAccepted = async (bid: LoadBidEntity, load: LoadEntity, actorId: string) => {
+    // Placement accepting on his behalf already knows.
+    if (this.acceptingForShipper.has(load.id)) return;
+    const sourcing = await this.repository.findSourcingByLoad(load.id);
+    if (!sourcing || actorId === sourcing.placementOwnerId) return;
+    await this.alert(sourcing, {
+      type: 'placement.shipper_accepted',
+      title: `${load.code}: shipper accepted Loadsmart's bid`,
+      body: 'The broker was asked for the driver details (LS_N_0107).',
+      loadId: load.id,
+      metadata: { sourcingId: sourcing.id, tab: 'truck_and_driver' },
+    });
+  };
+
+  // --- The bid thread (ADM-PLC-012) ------------------------------------------------------------
+
+  /** Every Loadsmart bid to this shipper, newest first: price, truck, status (sent, accepted,
+   *  rejected, replaced, expired), the price he asked when he tapped Negotiate, and the margin
+   *  each leaves; plus the rate agreed on a call and whether he disputed it. */
+  async thread(sourcingId: string) {
+    const sourcing = await this.assertSourcing(sourcingId);
+    const load = sourcing.load;
+    const [bids, margins, approvals] = await Promise.all([
+      this.dataSource.getRepository(LoadBidEntity).find({
+        where: { loadId: load.id, source: 'loadsmart' },
+        order: { createdAt: 'DESC' },
+      }),
+      this.marginsOf(load),
+      this.dataSource.getRepository(LsFloorApprovalEntity).find({
+        where: { sourcingId },
+        order: { createdAt: 'DESC' },
+      }),
+    ]);
+    const partnerBids = bids.length
+      ? await this.repository.partnerBids.findBy({
+          id: In(bids.map((bid) => bid.lsPartnerBidId).filter(Boolean) as string[]),
+        })
+      : [];
+    const brokerRateOf = (bid: LoadBidEntity) => {
+      const partnerBid = partnerBids.find((row) => row.id === bid.lsPartnerBidId);
+      return partnerBid ? this.tripOf(partnerBid.rate, load) : null;
+    };
+    const versions = bids.length;
+    return {
+      bids: bids.map((bid, index) => {
+        const price = this.tripOf(bid.rate, load);
+        const brokerRate = brokerRateOf(bid);
+        const asked = bid.counterRate ? this.tripOf(bid.counterRate, load) : null;
+        return {
+          id: bid.id,
+          version: versions - index,
+          price,
+          vehicleNumber: bid.vehicleNumber,
+          status:
+            bid.status === 'rejected' && bid.rejectionReason === 'replaced'
+              ? 'replaced'
+              : bid.status === 'received' && bid.counterStatus === 'pending'
+                ? 'negotiate'
+                : bid.status === 'received'
+                  ? 'sent'
+                  : bid.status,
+          sentAt: bid.createdAt,
+          decidedAt: bid.decidedAt,
+          margin: brokerRate === null ? null : marginOf(price, brokerRate, margins),
+          priceAsked:
+            asked === null
+              ? null
+              : {
+                  price: asked,
+                  at: bid.counteredAt,
+                  answer: bid.counterStatus,
+                  margin: brokerRate === null ? null : marginOf(asked, brokerRate, margins),
+                  lowestAllowed:
+                    brokerRate === null ? null : lowestPriceAllowed(brokerRate, margins),
+                },
+        };
+      }),
+      callRate: sourcing.callRateAt
+        ? {
+            price: sourcing.callRate === null ? null : this.tripOf(sourcing.callRate, load),
+            at: sourcing.callRateAt,
+            disputedAt: sourcing.callRateDisputedAt,
+            status: sourcing.callRateDisputedAt
+              ? 'disputed'
+              : load.memoAcceptedAt
+                ? 'confirmed'
+                : 'confirmed_by_default',
+          }
+        : null,
+      floorApprovals: await Promise.all(approvals.map((row) => this.approvalView(row, margins))),
+      settings: margins,
+    };
+  }
+
+  // --- Helpers ---------------------------------------------------------------------------------
+
+  /** Accepts Loadsmart's bid as Placement, for the shipper (his price, or after a call). The award
+   *  runs the usual hooks: Truck and driver, LS_N_0107 to the broker, LS_N_0068 to the shipper. */
+  private async acceptForShipper(sourcing: LsSourcingEntity, actorId: string, bidId: string) {
+    this.acceptingForShipper.add(sourcing.loadId);
+    try {
+      await this.bids.acceptBid(sourcing.tenantId, actorId, sourcing.loadId, bidId);
+    } finally {
+      this.acceptingForShipper.delete(sourcing.loadId);
+    }
+  }
+
+  private tripOf(rate: string, load: Pick<LoadEntity, 'freightType' | 'plannedCapacityTonnes'>) {
+    return this.tripRateOf(rate, load) ?? Number(rate);
+  }
+
+  private async marginsOf(load: { settingsVersionId: string | null }): Promise<MarginSettings> {
+    const { values } = await this.settings.forLoad(load);
+    return {
+      centralMarginPercent: values.centralMarginPercent,
+      marginFloorPercent: values.marginFloorPercent,
+    };
+  }
+
+  /** The floor check, refusing a price below it that Super Admin hasn't approved (409
+   *  `below_floor` with the margin and the lowest price allowed — the floor prompt). */
+  private async checkFloor(
+    sourcing: LsSourcingEntity,
+    price: number,
+    brokerRate: number,
+    wanted: { kind: FloorApprovalKind; partnerBidId: string | null },
+  ): Promise<{ approvalId?: string }> {
+    const approvals = await this.dataSource
+      .getRepository(LsFloorApprovalEntity)
+      .findBy({ sourcingId: sourcing.id });
+    const check = floorCheck(
+      price,
+      brokerRate,
+      await this.marginsOf(sourcing.load),
+      wanted,
+      approvals.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        partnerBidId: row.partnerBidId,
+        price: Number(row.price),
+        status: row.status,
+        usedAt: row.usedAt,
+      })),
+    );
+    if (!check.ok) {
+      throw new ConflictError(
+        check.pending
+          ? 'This price is waiting for Super Admin'
+          : 'This price is below the margin floor — send it to Super Admin first',
+        check,
+      );
+    }
+    return check.approvalId ? { approvalId: check.approvalId } : {};
+  }
+
+  private async useApproval(approvalId: string): Promise<void> {
+    await this.dataSource
+      .getRepository(LsFloorApprovalEntity)
+      .update({ id: approvalId }, { usedAt: this.now() });
+  }
+
+  private async partnerBidOn(sourcingId: string, partnerBidId: string) {
+    const bid = await this.repository.partnerBids.findOne({
+      where: { id: partnerBidId, sourcingId },
+      relations: { partner: true },
+    });
+    if (!bid || (bid.status !== 'received' && bid.status !== 'sent')) {
+      throw new NotFoundError('Broker bid not found on this load');
+    }
+    return bid;
+  }
+
+  /** Loadsmart's bid now with the shipper. */
+  private async liveLoadsmartBid(sourcing: LsSourcingEntity): Promise<LoadBidEntity> {
+    const [live] = await this.bids.listLiveLoadsmartBids(sourcing.tenantId, sourcing.loadId);
+    if (!live) throw new ConflictError("Loadsmart's bid isn't with the shipper");
+    return live;
+  }
+
+  /** The broker bid behind Loadsmart's bid now with the shipper. */
+  private async partnerBidWithShipper(sourcing: LsSourcingEntity): Promise<LsPartnerBidEntity> {
+    const live = await this.liveLoadsmartBid(sourcing);
+    const partnerBid = live.lsPartnerBidId
+      ? await this.repository.partnerBids.findOneBy({ id: live.lsPartnerBidId })
+      : null;
+    if (!partnerBid) throw new NotFoundError("The broker bid behind Loadsmart's bid is gone");
+    return partnerBid;
+  }
+
+  private async approvalView(row: LsFloorApprovalEntity, margins: MarginSettings) {
+    const brokerRate = Number(row.brokerRate);
+    return {
+      id: row.id,
+      sourcingId: row.sourcingId,
+      loadId: row.loadId,
+      kind: row.kind,
+      partnerBidId: row.partnerBidId,
+      price: Number(row.price),
+      brokerRate,
+      marginPercent: row.marginPercent === null ? null : Number(row.marginPercent),
+      lowestAllowed: lowestPriceAllowed(brokerRate, margins),
+      floorPercent: margins.marginFloorPercent,
+      note: row.note,
+      status: row.status,
+      requestedBy: row.requestedBy,
+      requestedAt: row.createdAt,
+      decidedBy: row.decidedBy,
+      decidedAt: row.decidedAt,
+      decisionNote: row.decisionNote,
+      used: Boolean(row.usedAt),
+    };
+  }
+
+  /** Alerts go to the load's owner; an unclaimed load's to every Placement member. */
+  private async alert(sourcing: LsSourcingEntity, notice: StaffNotice): Promise<void> {
+    if (!this.staffNotifier) return;
+    const sent = await this.staffNotifier.notifyUsers([sourcing.placementOwnerId], notice);
+    if (!sent) await this.staffNotifier.notifyPermission([LS_PLACEMENT], notice);
+  }
+}
+
+/** A margin under the key the margin redaction strips for teams without margin view. */
+function marginOf(price: number, brokerRate: number, margins: MarginSettings) {
+  const view = marginView(price, brokerRate, margins);
+  return view ? { marginPercent: view.percent, tone: view.tone } : null;
+}

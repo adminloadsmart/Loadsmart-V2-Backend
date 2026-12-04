@@ -445,6 +445,8 @@ export function createLoadsModule(
     reevaluateDriverTracking: createDriverTrackingReevaluator(dataSource, loadRepository),
     elrService,
     loadCancelService,
+    // Placement console v2 marks a Loadsmart truck cancelled (ADM-PLC-029).
+    truckCancellationService,
     loadDocumentService,
     // LS_N_0129 — WhatsApp for the rejection (composition-root sets its party notifier) and the
     // driver's photo reply (the WhatsApp router).

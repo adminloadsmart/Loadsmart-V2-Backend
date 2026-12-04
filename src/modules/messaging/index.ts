@@ -58,11 +58,14 @@ import { TypeormTransporterOfferStore } from './integration/transporter-load-sto
 import { CompositeReplyActions } from './integration/composite-reply-actions';
 import { PartnerBoardGateway, PartnerReplyActions } from './integration/partner-reply-actions';
 import { PartnerBoardNotifier } from './integration/partner-board-notifier';
+import { PlacementBrokerNotifier } from './integration/placement-broker-notifier';
 import { LoadRecipientStatusListener } from './integration/load-recipient-status.listener';
 import { RequirementRecipientStatusListener } from './integration/requirement-recipient-status.listener';
 import { TemplateFallbackListener } from './outbound/template-fallback.listener';
 import { LoadPartyWhatsapp } from './integration/load-party-whatsapp';
 import {
+  CallRateGateway,
+  NoTruckGateway,
   FileLinker,
   MemoGateway,
   ShipperBidGateway,
@@ -113,12 +116,19 @@ export interface MessagingModule {
     shipperBids: ShipperBidGateway;
     /** LS_N_0129 — a driver's photo reply replaces the rejected document. */
     driverDocuments: DriverDocumentGateway;
+    /** LS_N_0137 Not confirmed by me — LsPlacementOfferService. */
+    callRates?: CallRateGateway;
+    /** LS_N_0138 Placed elsewhere / Still need it — LsPlacementBiddingService. */
+    noTruck?: NoTruckGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
   createLoadNotices(deps: { settings: SettingsReader; linkFile: FileLinker }): LoadNotices;
   /** Sends loads posted on Loadsmart's board to the partners on their lane
    *  (LsSourcingService.setLoadBoardNotifier). */
   createPartnerBoardNotifier(): PartnerBoardNotifier;
+  /** Placement console v2's broker messages: BID-T5, BID-T8, PLC-01, PLC-03, PLC-04
+   *  (LsPlacementBiddingService.setMessenger). */
+  createPlacementBrokerNotifier(): PlacementBrokerNotifier;
 }
 
 /** MSG91 sends when MSG91_AUTH_KEY and MSG91_WHATSAPP_INTEGRATED_NUMBER are set; otherwise every
@@ -223,6 +233,8 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       memos,
       shipperBids,
       driverDocuments,
+      callRates,
+      noTruck,
     }) {
       const actions = new CompositeReplyActions(
         {
@@ -239,6 +251,8 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             new TypeormShipperLoadStore(dataSource),
             memos,
             shipperBids,
+            callRates,
+            noTruck,
           ),
           driver: new DriverReplyActions(
             new TypeormDriverPhotoStore(dataSource),
@@ -253,6 +267,9 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
     },
     createPartnerBoardNotifier() {
       return new PartnerBoardNotifier(outbound);
+    },
+    createPlacementBrokerNotifier() {
+      return new PlacementBrokerNotifier(outbound);
     },
     createLoadNotices({ settings, linkFile }) {
       const schedules = createJobQueue(MESSAGING_QUEUES.schedules);

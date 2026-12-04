@@ -6,7 +6,9 @@ import { RecipientLoadContext } from '../router/reply-router.ports';
 import { ShipperReplyActions } from './shipper-reply-actions';
 import { storedPhoneVariantsOf } from './phone-variants';
 import {
+  CallRateGateway,
   LiveLoadsmartBid,
+  TappedBid,
   MemoGateway,
   ShipperBidGateway,
   ShipperLoad,
@@ -37,6 +39,8 @@ interface SetupOptions {
   bid?: LiveLoadsmartBid | null;
   latestAnswer?: InboundResolution | null;
   failWith?: Error;
+  tappedBid?: TappedBid | null;
+  dispute?: Awaited<ReturnType<CallRateGateway['disputeCallRate']>>;
 }
 
 function setup({
@@ -44,6 +48,8 @@ function setup({
   bid = null,
   latestAnswer = null,
   failWith,
+  tappedBid = null,
+  dispute = 'disputed',
 }: SetupOptions = {}) {
   const calls: unknown[][] = [];
   const store: ShipperLoadStore = {
@@ -55,6 +61,7 @@ function setup({
     findLiveLoadsmartBid: async () => bid,
     latestAnswer: async () => latestAnswer,
     memoOfMessage: async () => null,
+    bidOfMessage: async () => tappedBid,
   };
   const record =
     (name: string) =>
@@ -77,7 +84,13 @@ function setup({
     counterBid: record('counterBid'),
     rejectBid: record('rejectBid'),
   };
-  return { actions: new ShipperReplyActions(store, memos, bids), calls };
+  const callRates: CallRateGateway = {
+    disputeCallRate: async (...args) => {
+      calls.push(['disputeCallRate', ...args]);
+      return dispute;
+    },
+  };
+  return { actions: new ShipperReplyActions(store, memos, bids, callRates), calls };
 }
 
 const LS_BID: LiveLoadsmartBid = { id: 'bid-ls', rate: '47500.00' };
@@ -89,11 +102,11 @@ describe("ShipperReplyActions — Loadsmart's bid (LS_N_0067)", () => {
     expect(calls).toEqual([['acceptBid', 'tenant-1', 'user-1', 'load-1', 'bid-ls']]);
     expect(outcome).toMatchObject({
       resolution: 'accepted',
-      confirmationText: 'LD-1001: Done. Truck details will follow.',
+      confirmationText: "Done. We'll send you the load memo with the driver details shortly.",
     });
   });
 
-  it('Counter asks for the price; the typed price counters the bid', async () => {
+  it('Negotiate asks for the price; the typed price is noted and Placement will call', async () => {
     const { actions, calls } = setup({ bid: LS_BID, latestAnswer: 'negotiating' });
     expect(await actions.applyOfferAction(CONTEXT, 'negotiate', inbound)).toEqual({
       resolution: 'negotiating',
@@ -106,15 +119,49 @@ describe("ShipperReplyActions — Loadsmart's bid (LS_N_0067)", () => {
     ]);
     expect(outcome).toMatchObject({
       resolution: 'bid_recorded',
-      confirmationText: "LD-1001: ₹45,000 noted. Got it. We'll come back to you.",
+      confirmationText: 'Thanks. Our representative will call you shortly.',
     });
   });
 
-  it('Reject rejects the bid: "Noted. We\'ll come back with a better bid."', async () => {
+  it('Reject rejects the bid, with no reply to him', async () => {
     const { actions, calls } = setup({ bid: LS_BID });
     const outcome = await actions.applyOfferAction(CONTEXT, 'reject', inbound);
     expect(calls).toEqual([['rejectBid', 'tenant-1', 'user-1', 'load-1', 'bid-ls']]);
-    expect(outcome.confirmationText).toBe("LD-1001: Noted. We'll come back with a better bid.");
+    expect(outcome.confirmationText).toBeUndefined();
+  });
+
+  it('a tap on an older bid after a revised one: "This bid has been updated"', async () => {
+    const { actions, calls } = setup({
+      bid: LS_BID,
+      tappedBid: { bidId: 'bid-old', status: 'rejected', rejectionReason: 'replaced' },
+    });
+    const outcome = await actions.applyOfferAction(CONTEXT, 'accept', inbound);
+    expect(calls).toEqual([]);
+    expect(outcome).toMatchObject({
+      resolution: 'late',
+      confirmationText: 'This bid has been updated. Check the latest one.',
+    });
+  });
+
+  it('a tap on a bid already accepted says so and changes nothing', async () => {
+    const { actions, calls } = setup({
+      tappedBid: { bidId: 'bid-ls', status: 'accepted', rejectionReason: null },
+    });
+    const outcome = await actions.applyOfferAction(CONTEXT, 'reject', inbound);
+    expect(calls).toEqual([]);
+    expect(outcome.confirmationText).toBe('This bid is already accepted.');
+  });
+
+  it('Not confirmed by me (LS_N_0137) disputes the call rate until the memo is accepted', async () => {
+    const disputed = setup();
+    expect(
+      await disputed.actions.applyOfferAction(CONTEXT, 'not_confirmed', inbound),
+    ).toMatchObject({ confirmationText: 'Noted. Our team will call you.' });
+    expect(disputed.calls).toEqual([['disputeCallRate', 'tenant-1', 'load-1', 'user-1']]);
+    const late = setup({ dispute: 'confirmed_by_memo' });
+    expect(await late.actions.applyOfferAction(CONTEXT, 'not_confirmed', inbound)).toMatchObject({
+      resolution: 'late',
+    });
   });
 
   it("the bid service's refusal comes back as late, not an error", async () => {

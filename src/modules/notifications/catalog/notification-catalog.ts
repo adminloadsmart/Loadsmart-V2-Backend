@@ -514,6 +514,44 @@ export interface LoadPostedContext extends LoadSummary {
   reportingAt?: string | null;
 }
 
+/** LS_N_0138 — no truck confirmed yet. */
+export interface NoTruckYetContext extends LoadSummary {
+  reportingAt: string;
+  closesAt: string;
+}
+
+/** LS_N_0100 — the truck was cancelled after the memo, before loading. */
+export interface TruckCancelledContext extends LoadSummary {
+  vehicleNumber: string | null;
+  /** new_truck: the same broker sends another truck; reopen: Loadsmart finds a truck again. */
+  next: 'new_truck' | 'reopen';
+  cancelledAt: string;
+}
+
+/** LS_N_0137 — the rate agreed with the shipper on a call. */
+export interface CallRateAgreedContext extends LoadSummary {
+  /** The agreed trip total, in rupees. */
+  price: string;
+  /** When Placement recorded it (ISO). */
+  agreedAt: string;
+}
+
+/** LS_N_0101 — the load was cancelled. */
+export interface LoadCancelledContext extends LoadSummary {
+  cancelledBy: 'shipper' | 'loadsmart';
+  /** The reason's label, when known. */
+  reason: string | null;
+  cancelledAt: string;
+}
+
+/** LS_N_0139 — Placement changed the reporting time, as agreed with the shipper on a call. */
+export interface ReportingChangedContext extends LoadSummary {
+  /** The new reporting time (ISO). */
+  reportingAt: string;
+  /** When bidding now closes (ISO). */
+  closesAt: string;
+}
+
 /** load.stage_changed — a stage without a notification of its own (STAGE_CHANGED_CARD_LABELS). */
 export interface StageChangedContext extends LoadSummary {
   stage: LoadStatus;
@@ -2607,6 +2645,138 @@ export const NOTIFICATION_CATALOG = {
         title: `Load posted: ${lane}`,
         body: `We're finding a truck${forWhen}. Bids will show here.`,
         highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0138 — "No truck confirmed yet" (Placement console spec), in app; the WhatsApp half goes
+  // from modules/messaging. The app shows Placed elsewhere / Still need it on the load.
+  'load.no_truck_yet': {
+    label: 'No truck confirmed yet',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Bidding closes soon and no truck is confirmed. Tell us if you still need it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: NoTruckYetContext) => `${context.loadId}:${context.closesAt}`,
+    buildContent: (context: NoTruckYetContext) => ({
+      title: `No truck confirmed yet: ${context.loadCode ?? 'your load'}`,
+      body: `Reporting ${formatIndiaDateTime(context.reportingAt)}; bidding closes ${formatIndiaDateTime(context.closesAt)}. Has it been placed elsewhere, or do you still need it?`,
+      highlights: [context.loadCode ?? 'Your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        cta_label: 'Answer',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // LS_N_0100 — "Truck cancelled" after the memo, before loading (Placement console spec,
+  // ADM-PLC-029). Information only, so in app only.
+  'load.truck_cancelled': {
+    label: 'Truck cancelled',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The truck on your load was cancelled before loading.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: TruckCancelledContext) => `${context.loadId}:${context.cancelledAt}`,
+    buildContent: (context: TruckCancelledContext) => ({
+      title: `Truck cancelled: ${context.loadCode ?? 'your load'}`,
+      body:
+        context.next === 'new_truck'
+          ? `Truck ${context.vehicleNumber ?? ''} can't come. The same transporter is sending another truck; you'll get a new load memo to accept.`
+          : `Truck ${context.vehicleNumber ?? ''} can't come. We're finding another truck for your load.`,
+      highlights: [context.loadCode ?? 'Your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        cta_label: 'View load',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // LS_N_0101 — "Load cancelled" (Placement console spec), in app, to every user on the shipper
+  // account: the shipper's own cancellation confirmed, or Loadsmart's admin cancelled it.
+  'load.load_cancelled': {
+    label: 'Load cancelled',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'A load was cancelled.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: LoadCancelledContext) => context.loadId,
+    buildContent: (context: LoadCancelledContext) => {
+      const loadName = context.loadCode ?? 'Your load';
+      const why = context.reason ? ` Reason: ${context.reason}.` : '';
+      return {
+        title: `Load cancelled: ${loadName}`,
+        body:
+          context.cancelledBy === 'shipper'
+            ? `${loadName} is cancelled. Transporters and brokers working on it have been told.${why}`
+            : `Loadsmart cancelled ${loadName}.${why} Call us if this is unexpected.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0137 — "Rate agreed on call" (Placement console spec, 30 Nov 2026), in app; the WhatsApp
+  // half goes from modules/messaging. The app shows Not confirmed by me on the load until he
+  // accepts the memo.
+  'load.call_rate_agreed': {
+    label: 'Rate agreed on call',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Loadsmart recorded the rate you agreed on a call.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: CallRateAgreedContext) => `${context.loadId}:${context.agreedAt}`,
+    buildContent: (context: CallRateAgreedContext) => {
+      const price = Number(context.price).toLocaleString('en-IN');
+      return {
+        title: `Rate agreed on call: ₹${price}`,
+        body: `As discussed on call, the revised rate for ${context.loadCode ?? 'your load'} is ₹${price}. If this is not what you agreed, tap Not confirmed by me on the load.`,
+        highlights: [context.loadCode ?? 'Your load'],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0139 — "Reporting time changed" (Placement console spec, 30 Nov 2026). Information only,
+  // so in app only, to every user on the shipper account.
+  'load.reporting_changed': {
+    label: 'Reporting time changed',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'Loadsmart changed the truck reporting time, as agreed with you on a call.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: ReportingChangedContext) => `${context.loadId}:${context.reportingAt}`,
+    buildContent: (context: ReportingChangedContext) => {
+      const reporting = formatIndiaDateTime(context.reportingAt);
+      return {
+        title: `Reporting time changed to ${reporting}`,
+        body: `As agreed on call, the truck for ${context.loadCode ?? 'your load'} now reports at ${reporting}. Bidding closes at ${formatIndiaDateTime(context.closesAt)}.`,
+        highlights: [context.loadCode ?? 'Your load'],
         metadata: {
           ...loadMetadataOf(context),
           cta_label: 'View load',

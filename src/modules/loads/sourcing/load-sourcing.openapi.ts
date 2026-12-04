@@ -491,6 +491,20 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
 
   registry.registerPath({
     method: 'post',
+    path: `${BASE}/loads/{loadId}/memo/request-new`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.requestNewMemo',
+    ...manageDispatch(
+      '"I still want the truck" on an expired memo (LS_N_0070), from the app: logged once per ' +
+        'expired memo, and the truck owner is asked if it is still free (MEMO-01). `outcome`: ' +
+        'requested / already_requested / not_expired / superseded / closed.',
+    ),
+    request: { params: v.requestNewMemo.shape.params, body: json(v.requestNewMemo.shape.body) },
+    responses: { 200: { description: 'What the tap did' } },
+  });
+
+  registry.registerPath({
+    method: 'post',
     path: `${BASE}/loads/{loadId}/memo/accept`,
     tags: [TAGS.LOADS],
     operationId: 'loads.acceptMemo',

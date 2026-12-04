@@ -15,7 +15,6 @@ import { TruckTypeEntity } from '../masters/truck-type/entities/truck-type.entit
 import { OrganizationDocumentEntity } from '../organization/entities/organization-document.entity';
 import { LsPartnerLaneEntity } from './entities/ls-partner-lane.entity';
 import { LsPartnerTruckTypeEntity } from './entities/ls-partner-truck-type.entity';
-import { LsPlacementRosterEntity } from './entities/ls-placement-roster.entity';
 import { LsCreditNoteEntity } from './entities/ls-credit-note.entity';
 import { LsReceiptEntity } from './entities/ls-receipt.entity';
 import { LsUnclaimedPaymentEntity } from './entities/ls-unclaimed-payment.entity';
@@ -56,7 +55,6 @@ export class LoadsmartRepository {
   readonly invoices: Repository<LsInvoiceEntity>;
   readonly lanes: Repository<LsPartnerLaneEntity>;
   readonly partnerTruckTypes: Repository<LsPartnerTruckTypeEntity>;
-  readonly roster: Repository<LsPlacementRosterEntity>;
   readonly creditNotes: Repository<LsCreditNoteEntity>;
   readonly receipts: Repository<LsReceiptEntity>;
   readonly unclaimed: Repository<LsUnclaimedPaymentEntity>;
@@ -84,7 +82,6 @@ export class LoadsmartRepository {
     this.postings = dataSource.getRepository(LoadPostingEntity);
     this.lanes = dataSource.getRepository(LsPartnerLaneEntity);
     this.partnerTruckTypes = dataSource.getRepository(LsPartnerTruckTypeEntity);
-    this.roster = dataSource.getRepository(LsPlacementRosterEntity);
     this.creditNotes = dataSource.getRepository(LsCreditNoteEntity);
     this.receipts = dataSource.getRepository(LsReceiptEntity);
     this.unclaimed = dataSource.getRepository(LsUnclaimedPaymentEntity);
@@ -203,19 +200,6 @@ export class LoadsmartRepository {
       : null;
   }
 
-  /** Who got the most recent new load since `since` (the round robin's last turn today). */
-  async lastPlacementAssignee(since: Date): Promise<string | null> {
-    const row = await this.sourcings
-      .createQueryBuilder('s')
-      .select('s.placement_owner_id', 'ownerId')
-      .where('s.placement_assigned_at >= :since', { since })
-      .andWhere('s.placement_owner_id IS NOT NULL')
-      .orderBy('s.placement_assigned_at', 'DESC')
-      .limit(1)
-      .getRawOne<{ ownerId: string }>();
-    return row?.ownerId ?? null;
-  }
-
   /** Staff users with their role name — to check a Placement roster member. */
   async findStaffRoles(userIds: string[]): Promise<Map<string, string>> {
     if (!userIds.length) return new Map();
@@ -225,6 +209,18 @@ export class LoadsmartRepository {
       select: { id: true, role: { id: true, name: true } },
     });
     return new Map(users.filter((user) => user.role).map((user) => [user.id, user.role.name]));
+  }
+
+  /** Staff users' full names, by id. */
+  async staffNames(userIds: string[]): Promise<Map<string, string>> {
+    if (!userIds.length) return new Map();
+    const users = await this.dataSource.getRepository(UserEntity).find({
+      where: { id: In(userIds) },
+      select: { id: true, fullName: true },
+    });
+    return new Map(
+      users.filter((user) => user.fullName).map((user) => [user.id, user.fullName as string]),
+    );
   }
 
   /** Does this staff user's role carry the permission key? */

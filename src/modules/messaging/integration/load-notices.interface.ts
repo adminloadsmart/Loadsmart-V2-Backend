@@ -190,6 +190,37 @@ export interface ShipperLoad {
   driverName: string | null;
 }
 
+/** The bid behind a tapped LS_N_0067 message. */
+export interface TappedBid {
+  bidId: string;
+  status: string;
+  rejectionReason: string | null;
+}
+
+/** LS_N_0138 answers — LsPlacementBiddingService satisfies this. */
+export interface NoTruckGateway {
+  placedElsewhere(
+    tenantId: string,
+    loadId: string,
+    userId: string,
+  ): Promise<'stopped' | 'already_closed'>;
+  stillNeedIt(
+    tenantId: string,
+    loadId: string,
+    userId: string,
+    reportingAt: Date,
+  ): Promise<{ outcome: 'reopened'; reportingAt: Date } | { outcome: 'already_closed' }>;
+}
+
+/** LS_N_0137 Not confirmed by me — LsPlacementOfferService satisfies this. */
+export interface CallRateGateway {
+  disputeCallRate(
+    tenantId: string,
+    loadId: string,
+    userId: string,
+  ): Promise<'disputed' | 'already_disputed' | 'confirmed_by_memo' | 'no_call_rate'>;
+}
+
 /** Loadsmart's live bid on a load, as the shipper answers it. */
 export interface LiveLoadsmartBid {
   id: string;
@@ -208,6 +239,8 @@ export interface ShipperLoadStore {
   findLiveLoadsmartBid(tenantId: string, loadId: string): Promise<LiveLoadsmartBid | null>;
   /** The user's latest answer (Accept / Counter / Reject) on this load. */
   latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null>;
+  /** The Loadsmart bid a sent LS_N_0067 message was for (its bid_id) and where it stands. */
+  bidOfMessage(messageLogId: string): Promise<TappedBid | null>;
   /** The memo version a sent LS_N_0069 message was for (its memo_id), or null. */
   /** The memo a message was sent for (`memo_id` in its variables) and its template, or null. */
   memoOfMessage(

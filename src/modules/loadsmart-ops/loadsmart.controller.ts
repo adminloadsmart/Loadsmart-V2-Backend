@@ -16,6 +16,11 @@ import { LsApprovalService } from './ls-approval.service';
 import { LsTrackingService } from './ls-tracking.service';
 import { LsCsService } from './ls-cs.service';
 import { LsPlacementBoardService, PlacementBoardQuery } from './ls-placement-board.service';
+import { LsPlacementQueueService, PlacementQueueQuery } from './ls-placement-queue.service';
+import { LsPlacementBiddingService } from './ls-placement-bidding.service';
+import { LsPlacementOfferService } from './ls-placement-offer.service';
+import { LsPlacementMemoService } from './ls-placement-memo.service';
+import { LsPlacementTimelineService, TimelineFilter } from './ls-placement-timeline.service';
 import { LsReceivablesService, ReceivablesBoardQuery } from './ls-receivables.service';
 import type { GstTreatment } from './receivables-rules';
 import { LsPayablesService, OriginalPodFilter } from './ls-payables.service';
@@ -45,7 +50,169 @@ export class LoadsmartOpsController {
     private readonly callLogs: LsCallLogService,
     private readonly placementBoard: LsPlacementBoardService,
     private readonly shipperDirectory: LsShipperDirectoryService,
+    private readonly placementQueueService: LsPlacementQueueService,
+    private readonly placementBidding: LsPlacementBiddingService,
+    private readonly placementOffer: LsPlacementOfferService,
+    private readonly placementMemo: LsPlacementMemoService,
+    private readonly placementTimeline: LsPlacementTimelineService,
   ) {}
+
+  // --- Placement console v2: truck cancelled, timeline, bids after acceptance ---
+  placementTruckCancelled = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementMemo.truckCancelled(req.user!.id, req.params.sourcingId, req.body),
+    );
+  placementTimelineList = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementTimeline.timeline(
+        req.params.sourcingId,
+        (req.validatedQuery as { filter?: TimelineFilter } | undefined)?.filter,
+      ),
+    );
+  placementFinalBids = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementTimeline.finalBids(req.params.sourcingId));
+  placementFinalBidsExport = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const buffer = await this.placementTimeline.exportFinalBids(req.params.sourcingId);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename="placement-bids.xlsx"');
+    res.send(buffer);
+  };
+
+  // --- Placement console v2: truck, driver and memo ---
+  placementChecklist = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementMemo.checklist(req.params.sourcingId));
+  placementRemindBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementMemo.remindBroker(req.user!.id, req.params.sourcingId));
+
+  // --- Placement console v2: Loadsmart's bid to the shipper, floor approvals, shipper calls ---
+  placementSendOffer = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.sendOffer(req.user!.id, req.params.sourcingId, req.body),
+      201,
+    );
+  placementShipperBid = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementOffer.thread(req.params.sourcingId));
+  placementAcceptShipperPrice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.acceptShipperPrice(req.user!.id, req.params.sourcingId),
+    );
+  placementShipperCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.logShipperCall(req.user!.id, req.params.sourcingId, req.body),
+      201,
+    );
+  placementFloorRequest = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.requestFloorApproval(req.user!.id, req.params.sourcingId, req.body),
+      201,
+    );
+  placementFloorList = async (req: Request, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.listFloorApprovals(
+        (req.validatedQuery as { status?: 'pending' | 'approved' | 'rejected' } | undefined)
+          ?.status,
+      ),
+    );
+  placementFloorDecision = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.decideFloorApproval(req.user!.id, req.params.approvalId, req.body),
+    );
+
+  // --- Placement console v2: calls, truck number, minimum cut, extend, broker search ---
+  placementLogCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.logCall(req.user!.id, req.params.sourcingId, req.body),
+      201,
+    );
+  placementBrokersTable = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.brokersTable(
+        req.params.sourcingId,
+        await this.placementService.matchBrokers(req.params.sourcingId),
+      ),
+    );
+  placementAskTruck = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.askTruckNumber(
+        req.user!.id,
+        req.params.sourcingId,
+        req.params.partnerId,
+      ),
+    );
+  placementMinCut = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.setMinCut(req.user!.id, req.params.sourcingId, req.body.amount),
+    );
+  placementExtendBidding = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.extendBidding(req.user!.id, req.params.sourcingId, req.body),
+    );
+  placementBrokerSearch = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.searchBrokers(
+        req.params.sourcingId,
+        (req.validatedQuery as { q: string }).q,
+      ),
+    );
+
+  // --- Placement console v2: work queue and load header ---
+  placementQueueList = async (req: Request, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementQueueService.queue(
+        req.user!.id,
+        (req.validatedQuery ?? {}) as PlacementQueueQuery,
+      ),
+    );
+  placementQueueExport = async (req: Request, res: Response) => {
+    const buffer = await this.placementQueueService.exportQueue(
+      req.user!.id,
+      (req.validatedQuery ?? {}) as PlacementQueueQuery,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="placement-queue-${new Date().toISOString().slice(0, 10)}.xlsx"`,
+    );
+    res.send(buffer);
+  };
+  placementHeader = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementQueueService.header(req.user!, req.params.sourcingId));
 
   // --- Placement work queue and load page ---
   placementBoardList = async (req: Request, res: Response) =>
@@ -332,10 +499,6 @@ export class LoadsmartOpsController {
         (req.validatedQuery ?? {}) as { mine?: boolean; tenantId?: string },
       ),
     );
-  getRoster = async (req: Request, res: Response) =>
-    this.out(req, res, await this.placementService.getRoster());
-  saveRoster = async (req: Request, res: Response) =>
-    this.out(req, res, await this.placementService.saveRoster(req.user!.id, req.body));
   moveOwner = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -346,11 +509,11 @@ export class LoadsmartOpsController {
             req.params.sourcingId,
             req.body.ownerId,
           )
-        : await this.placementService.moveOwner(
-            req.user!.id,
-            req.params.sourcingId,
-            req.body.ownerId,
-          ),
+        : await this.placementService.moveOwner(req.user!.id, req.params.sourcingId, {
+            ownerId: req.body.ownerId,
+            reason: req.body.reason,
+            note: req.body.note,
+          }),
     );
   claimPlacement = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementService.claim(req.user!.id, req.params.sourcingId));
@@ -807,7 +970,49 @@ export class LoadsmartShipperController {
   constructor(
     private readonly service: LsShipperService,
     private readonly receivables: LsReceivablesService,
+    private readonly placementOffer?: LsPlacementOfferService,
+    private readonly placementBidding?: LsPlacementBiddingService,
   ) {}
+
+  /** LS_N_0138 in the app: Placed elsewhere, or Still need it with a new reporting time. */
+  answerNoTruck = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const tenantId = requireTenantId(req);
+    const body = req.body as { answer: 'placed_elsewhere' | 'still_need_it'; reportingAt?: Date };
+    respond(
+      res,
+      body.answer === 'placed_elsewhere'
+        ? {
+            outcome: await this.placementBidding!.placedElsewhere(
+              tenantId,
+              req.params.loadId,
+              req.user!.id,
+            ),
+          }
+        : await this.placementBidding!.stillNeedIt(
+            tenantId,
+            req.params.loadId,
+            req.user!.id,
+            new Date(body.reportingAt!),
+          ),
+    );
+  };
+
+  /** The load page's Loadsmart prompts: the call-rate card and the No truck yet question. */
+  placementPrompts = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    respond(
+      res,
+      await this.placementBidding!.shipperPrompts(requireTenantId(req), req.params.loadId),
+    );
+
+  /** LS_N_0137 in the app: "Not confirmed by me" on a rate agreed on a call. */
+  disputeCallRate = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    respond(res, {
+      outcome: await this.placementOffer!.disputeCallRate(
+        requireTenantId(req),
+        req.params.loadId,
+        req.user!.id,
+      ),
+    });
 
   listCharges = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(

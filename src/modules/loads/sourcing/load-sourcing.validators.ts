@@ -184,6 +184,11 @@ export const loadSourcingValidators = {
   }),
   // LS_N_0069 Reject memo — the portal may say why (kept on the memo).
   remindDetails: z.object({ params }),
+  // "I still want the truck" on an expired memo (LS_N_0070), from the app.
+  requestNewMemo: z.object({
+    params,
+    body: z.object({ memoId: uuid }).strict(),
+  }),
   rejectMemo: z.object({
     params,
     body: z

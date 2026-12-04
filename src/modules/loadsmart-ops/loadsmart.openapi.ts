@@ -298,6 +298,202 @@ const ROWS: Row[] = [
   },
   {
     method: 'get',
+    path: `${OPS}/placement/queue`,
+    op: 'loadsmart.placementQueue',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.placementQueue,
+    description:
+      'Placement console v2 work queue (ADM-PLC-001). `actionCounts`: reporting_soon_no_bid (reporting within 4 h, no Loadsmart bid at the shipper), waiting_on_you (bids or a shipper price waiting), memo_expiring (within 40 min), unclaimed. `tabCounts`: all_active, to_send, collecting_bids, with_shipper, truck_and_driver, memo_sent, no_broker_matched, memo_accepted_today, lost — every count over the same chips and search as the rows. Chips: mine, unclaimed, reportingToday, tenantId (shipper), fromCity / toCity (lane); `q` searches load ID, lane and truck number; `action` filters by one action count. Rows sorted by reporting time, then bidding close; each has lane and truck, own transporters competing, both clocks with countdown tone (normal / amber ≤ 60 min / red ≤ 15 min / passed), shipper price and max buy (or ask for quotes), bid count and best bid with margin and tone, WhatsApp sent / read / to call, Placement status, bucket, next step ({ action, tab, count?, passive? }) and `atRisk` (the red row marker). Money is in trip totals. Paged (default 25).',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/queue/export`,
+    op: 'loadsmart.placementQueueExport',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.placementQueue,
+    description: 'The queue as an Excel file: the tab, chips and search as given, unpaged.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/brokers`,
+    op: 'loadsmart.placementBrokersTable',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description:
+      "The Brokers and bids table (ADM-PLC-010 / 011): one row per broker — fit (lane / en_route), loads placed on the lane, rating, WhatsApp status (not_sent / sent / delivered / read / unread_call / not_opted_in / rejected / failed), the live bid (rate, source whatsapp / call, cuts used and left, locked, kept, rank, truck and Vahan, margin at the shipper price), and the last call. Plus counts (sent, read, bids), whether bidding is open, the shipper price, the margin settings, the minimum cut, and the shipper's own transporters' bids (read only, ranked).",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/calls`,
+    op: 'loadsmart.placementLogCall',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementCall,
+    description:
+      "Log a call (ADM-PLC-021 / 022): one drawer for every call on the load. `party` broker / shipper / shipper_sales / trucker_sales / driver (driver only after the memo); `outcome` from that party's list (broker: picked_up, rate_agreed, no_change, not_interested, no_answer, busy, switched_off, wrong_number); `notes` required unless the call was not picked up. Broker only: `rate` (trip total) is saved as his bid with source Call — re-ranks, never a cut, sends him BID-T8 and BID-T5 to the others if he becomes lowest; `truckNumber` is checked on Vahan. `callBackMinutes` 15 / 30 / 60 sets a reminder for the member. Refused once bidding has closed for a rate. Returns { call, bid }.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/brokers/{partnerId}/ask-truck`,
+    op: 'loadsmart.placementAskTruck',
+    permissions: [LS_PLACEMENT],
+    schema: v.sourcingBroker,
+    description:
+      'Ask for truck number (PLC-01) on a bid without one. At most once every 10 minutes per broker (409 with `retryInMs`), only while bidding is open. His answer on the truck form goes on his bid and Vahan checks it.',
+  },
+  {
+    method: 'put',
+    path: `${OPS}/placement/loads/{sourcingId}/min-cut`,
+    op: 'loadsmart.placementMinCut',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementMinCut,
+    description:
+      "The load's minimum cut, shown to brokers in BID-T5 (`amount` null: the default — ₹500 or 2% of the broker's previous rate, whichever is lower). Not enforced: a smaller cut is still taken.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/extend-bidding`,
+    op: 'loadsmart.placementExtendBidding',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementExtendBidding,
+    description:
+      'Extend bidding (ADM-PLC-024): `minutes` 15 / 30 / 45 / 60, never past the reporting time; `newReportingAt` only when the shipper agreed to a later truck on a call (it moves the latest allowed close with it); `reason` shipper_asked_more_time / few_bids_on_lane / brokers_confirming_trucks / other (Other needs `note`). Every broker who got the rate request gets PLC-03; a new reporting time also sends the shipper LS_N_0139 in app. Returns { closesAt, reportingAt, brokersTold }.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/offer`,
+    op: 'loadsmart.placementSendOffer',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementSendOffer,
+    description:
+      "Send Loadsmart's bid to the shipper (ADM-PLC-011 send bar / 023): `price` is the trip total to the shipper. The broker bid needs a truck number that cleared Vahan (409 `truck_not_cleared`); a broker who isn't P1 needs `notLowestReason` (truck_too_far / broker_denied_on_call / poor_past_service / broker_not_reachable / other + `reasonText`); a price below the margin floor is refused (409 `below_floor` with marginPercent, lowestAllowed and `pending`) until Super Admin approves it. The new bid replaces any Loadsmart bid already with the shipper (its card shows Replaced). The shipper gets LS_N_0067 on WhatsApp and in app. Returns { bidId, price, brokerRate, marginPercent, rank }.",
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/shipper-bid`,
+    op: 'loadsmart.placementShipperBid',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description:
+      "The Shipper bid tab (ADM-PLC-012): every Loadsmart bid to this shipper, newest first — version, price, truck, status (sent / negotiate / accepted / rejected / replaced / expired), margin, and `priceAsked` (his Negotiate price, its margin, the lowest the floor allows, and Placement's answer); `callRate` (agreed on a call: price, at, status confirmed_by_default / confirmed / disputed); the load's floor approvals; the margin settings.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/shipper-bid/accept-price`,
+    op: 'loadsmart.placementAcceptShipperPrice',
+    permissions: [LS_PLACEMENT],
+    schema: v.sourcing,
+    description:
+      'Accept ₹X: accepts the price the shipper asked with Negotiate, the same as his own Accept — the load moves to Truck and driver and the broker gets LS_N_0107. Below the floor: 409 `below_floor` until Super Admin approves (kind shipper_price).',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/shipper-calls`,
+    op: 'loadsmart.placementShipperCall',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementShipperCall,
+    description:
+      "Log shipper call (ADM-PLC-021, shipper): `outcome` revised_rate (with `rate`, a trip total — counts as his acceptance at once: Truck and driver, LS_N_0107 to the broker, LS_N_0137 to the shipper on WhatsApp and in app; below the floor needs Super Admin first, kind call_rate) / accepted_our_bid (accepted for him at the bid price) / rejected_our_bid / no_change / no_answer. `notes` required unless not picked up. Saved in the load's call log either way.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/floor-approvals`,
+    op: 'loadsmart.placementFloorRequest',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementFloorRequest,
+    description:
+      'Send to Super Admin (ADM-PLC-028): a price below the floor with a note. `kind` send_bid (with `partnerBidId`) / shipper_price / call_rate (both read the broker bid behind the Loadsmart bid with the shipper). The load shows Floor approval pending; Super Admin is alerted. A request for the same price already waiting comes back as is. 409 when the price is not below the floor.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/floor-approvals`,
+    op: 'loadsmart.placementFloorList',
+    permissions: [LS_SETTINGS_MANAGE, LS_PLACEMENT],
+    schema: v.placementFloorList,
+    description:
+      "The Approvals queue's below-floor items (newest first; filter by `status`): load, shipper, kind, price, broker rate, margin, lowest the floor allows, the note, who asked and who decided.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/floor-approvals/{approvalId}/decision`,
+    op: 'loadsmart.placementFloorDecision',
+    permissions: [LS_SETTINGS_MANAGE],
+    schema: v.placementFloorDecision,
+    description:
+      'Super Admin approves or rejects a below-floor price. The load goes back to where it was and Placement is alerted either way; an approved price can be sent, accepted or recorded once.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/truck-cancelled`,
+    op: 'loadsmart.placementTruckCancelled',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementTruckCancelled,
+    description:
+      'Truck cancelled (ADM-PLC-029): after the memo is accepted, before Loaded. `reason` truck_broke_down / driver_refused / broker_gave_truck_elsewhere / truck_cant_reach / other (+ `note`); `next` new_truck (the same broker sends another truck — Truck and driver, then a new memo version) or reopen (back to Created — To send, the broker bids open again). The shipper gets LS_N_0100 in app, the driver LS_N_0133, Tracking is alerted and the trip stops.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/timeline`,
+    op: 'loadsmart.placementTimeline',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.placementTimeline,
+    description:
+      'The Timeline tab (ADM-PLC-015): everything on the load, newest first — calls (with what was said), WhatsApp messages out (template, status, delivered / read) and replies in, bids and cuts, shipper actions, system checks and status changes. Each entry: id, at, category (calls / whatsapp / bids / shipper / system), kind, title, detail, `by` ({ id, name } or "auto"), data. `filter` narrows to one category; `counts` per category.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/final-bids`,
+    op: 'loadsmart.placementFinalBids',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description:
+      'Bids after acceptance (ADM-PLC-017): one row per broker — final rate, rank, truck, margin at the sold price, last call, outcome (won / closed_message_sent / rejected / call_only / not_chosen / no_bid); `summary` placed with, sold price, broker rate, margin, placed by; `readOnly` once the memo is accepted.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/final-bids/export`,
+    op: 'loadsmart.placementFinalBidsExport',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description: 'Export bids: the same rows and summary as an Excel file.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/checklist`,
+    op: 'loadsmart.placementChecklist',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description:
+      'The load memo readiness checklist (ADM-PLC-013): `items` rate_agreed, truck_cleared (Vahan, or verified by hand), dl_verified (Sarathi, or verified by hand), driver_entered; `canSendMemo` only when all four are true. Also the truck and driver checks, the blockers (a genuine failure — an expired paper, DL expired / suspended, the wrong class — blocks the memo and cannot be verified by hand), whether each may be verified by hand, and `callRateDisputed`.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/remind-broker`,
+    op: 'loadsmart.placementRemindBroker',
+    permissions: [LS_PLACEMENT],
+    schema: v.sourcing,
+    description:
+      'Remind broker: sends LS_N_0107 (driver details) to the broker again, while the load waits on Truck and driver with no driver in. The system also reminds him once 15 minutes after the award and alerts Placement at 30.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/broker-search`,
+    op: 'loadsmart.placementBrokerSearch',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.placementBrokerSearch,
+    description:
+      'Add broker search (ADM-PLC-025): approved brokers by name, person, city, lane or phone (25 at most). Each with fit (lane_claimed / state_lane / other), WhatsApp opt-in, loads placed, rating and `onLoad` (already on this load — shown, not tickable). `biddingOpen` false: adding is not available. Add them with POST /sourcings/{sourcingId}/brokers/bulk, then send with POST /sourcings/{sourcingId}/requirement.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/header`,
+    op: 'loadsmart.placementHeader',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description:
+      "The load page header (all tabs): load ID, Placement status, shipper, owner, who posted it and when; both clocks with tone; competing own transporters; the requirement (full pickup and drop addresses, distance, truck, goods, tonnes, packaging, terms — advance %, who pays the balance, credit days); the stepper (send_requirement → accepted, each with state done / current / to_come / failed, a one-line summary and `viewable`); the pricing strip (sourcing: shipper price, target buy, max buy, best broker bid, best own-transporter bid — from Bid with shipper on: broker rate, Loadsmart's bid, margin, max buy); the margin settings the load was posted under; and `actions` this user may take (claim, extendBidding, contacts, markLost, moveLoad — Super Admin, truckCancelled — after memo acceptance, before Loaded).",
+  },
+  {
+    method: 'get',
     path: `${OPS}/placement/loads`,
     op: 'loadsmart.placementBoard',
     permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
@@ -393,29 +589,13 @@ const ROWS: Row[] = [
       "Placement's loads by bucket: price due, offer with shipper, truck and driver due, memo sent.",
   },
   {
-    method: 'get',
-    path: `${OPS}/placement/roster`,
-    op: 'loadsmart.getRoster',
-    permissions: [LS_SETTINGS_MANAGE, LS_PLACEMENT],
-    description: 'The Placement round-robin roster: who is on duty, in turn order.',
-  },
-  {
-    method: 'put',
-    path: `${OPS}/placement/roster`,
-    op: 'loadsmart.saveRoster',
-    permissions: [LS_SETTINGS_MANAGE],
-    schema: v.saveRoster,
-    description:
-      'Super Admin sets the round-robin roster. New loads go one by one to members on duty, from midnight IST.',
-  },
-  {
     method: 'patch',
     path: `${OPS}/sourcings/{sourcingId}/owner`,
     op: 'loadsmart.moveOwner',
     permissions: [LS_SETTINGS_MANAGE],
     schema: v.moveOwner,
     description:
-      "Move a load to another team member: Placement's owner by default, or Tracking's with `team: 'tracking'`.",
+      "Move a load to another team member: Placement's owner by default, or Tracking's with `team: 'tracking'`. Placement (Move load, ADM-PLC-030, Super Admin only) needs `reason` (balancing_workload / member_on_leave / shipper_relationship / other — Other needs `note`); `ownerId: null` sends the load back to unclaimed. The new owner gets an alert; the timeline event `load.moved` keeps old and new owner, reason and who moved it.",
   },
   {
     method: 'post',
@@ -1021,6 +1201,33 @@ const ROWS: Row[] = [
   // Shipper side
   {
     method: 'get',
+    path: `${LOADS}/loads/{loadId}/placement-prompts`,
+    op: 'loadsmart.placementPrompts',
+    permissions: [],
+    schema: v.load,
+    description:
+      "The load page's Loadsmart prompts (trip totals): `callRate` — the rate agreed on a call (LS_N_0137) with `disputedAt`, `memoAccepted` and `canDispute` — and `noTruck` ({ reportingAt, closesAt }) while the No truck yet prompt (LS_N_0138) waits for an answer; null otherwise.",
+  },
+  {
+    method: 'post',
+    path: `${LOADS}/loads/{loadId}/no-truck`,
+    op: 'loadsmart.answerNoTruck',
+    permissions: [DISPATCH_PLANNING_MANAGE],
+    schema: v.noTruckAnswer,
+    description:
+      'LS_N_0138 in the app — No truck confirmed yet: `answer` placed_elsewhere (Loadsmart stops working the load; `outcome` stopped / already_closed) or still_need_it with `reportingAt` (bidding reopens until 1 h before it and brokers get PLC-04; `outcome` reopened / already_closed). 422 when the new time leaves no bidding window.',
+  },
+  {
+    method: 'post',
+    path: `${LOADS}/loads/{loadId}/call-rate/dispute`,
+    op: 'loadsmart.disputeCallRate',
+    permissions: [DISPATCH_PLANNING_MANAGE],
+    schema: v.load,
+    description:
+      'LS_N_0137 in the app — Not confirmed by me on a rate Loadsmart recorded after a call. `outcome`: disputed (Placement is alerted and will call) / already_disputed / confirmed_by_memo (the memo is accepted: nothing changes) / no_call_rate.',
+  },
+  {
+    method: 'get',
     path: `${LOADS}/loads/{loadId}/charges`,
     op: 'loads.listCharges',
     schema: v.load,
@@ -1172,7 +1379,8 @@ const ROWS: Row[] = [
     op: 'loadsmart.claimPlacement',
     permissions: [LS_PLACEMENT],
     schema: v.moveOwnerParams,
-    description: 'A Placement member takes a load nobody owns. 409 when it is already owned.',
+    description:
+      'Claim: a Placement member takes a load nobody owns (event `load.claimed`). 409 "Claimed by <name>" when another member got it first, or "This load is already yours".',
   },
   {
     method: 'post',

@@ -7,7 +7,7 @@ import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadRecipientEntity } from '../loads/load-posting/entities/load-recipient.entity';
 import { PostAddress } from '../loads/load-posting/utils/load-posting.types';
-import { bidWindowClosesAt, extendBlocker } from '../loads/bids/bid-rules';
+import { BIDDING_CLOSED_MESSAGE, bidWindowClosesAt, extendBlocker } from '../loads/bids/bid-rules';
 import { MS_PER_HOUR } from './loadsmart.constants';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { SettingsReader } from '../settings/settings.types';
@@ -88,7 +88,7 @@ const BODY_OF_FAMILY: Partial<Record<TruckBodyType, 'open' | 'closed'>> = {
 
 /** Open or closed body of the truck the load asks for; null when neither the posting's picker
  *  choice nor the truck master row says. */
-function truckBodyOf(load: LoadEntity): 'open' | 'closed' | null {
+export function truckBodyOf(load: LoadEntity): 'open' | 'closed' | null {
   // The axle bodies (Single / Multi / Triple axle) are closed containers.
   const picked = load.posting?.truckPick?.body;
   if (picked) return picked === 'open' ? 'open' : 'closed';
@@ -109,7 +109,7 @@ function pointOf(address: PostAddress | null | undefined): LatLng | null {
 }
 
 /** IST midnight of `now`, as a UTC instant. */
-function istDayStart(now: Date): Date {
+export function istDayStart(now: Date): Date {
   const ist = new Date(now.getTime() + IST_OFFSET_MS);
   ist.setUTCHours(0, 0, 0, 0);
   return new Date(ist.getTime() - IST_OFFSET_MS);
@@ -117,7 +117,7 @@ function istDayStart(now: Date): Date {
 
 /** A posting address as the load page shows it: "Plot 66, Gate 1" / "Focal point, Rajpura" /
  *  "Punjab – 140401", plus the raw parts. */
-function fullAddress(address: PostAddress | null | undefined) {
+export function fullAddress(address: PostAddress | null | undefined) {
   if (!address) return null;
   const join = (parts: (string | null | undefined)[], sep: string) =>
     parts.filter((part) => part && part.trim()).join(sep) || null;
@@ -474,6 +474,8 @@ export class LsPlacementBoardService extends LsServiceBase {
     try {
       const sourcing = await this.assertSourcing(sourcingId);
       assertOpenForBrokers(sourcing);
+      // Add broker is "not available after bidding closes".
+      await this.assertBiddingOpen(sourcing);
       // A broker from the broker master gets its partner row (where its bids are kept) first.
       const partnerId = pick.brokerId
         ? await this.brokerMatcher?.partnerForBroker(pick.brokerId)
@@ -486,6 +488,10 @@ export class LsPlacementBoardService extends LsServiceBase {
         throw new ConflictError(`${partner.name} is already on this load's list`);
       }
       await repo.save(repo.create({ sourcingId, partnerId, addedBy: actorId }));
+      // A load with no matched broker has one now: back to To send.
+      if (sourcing.placementStatus === 'no_broker_matched') {
+        await this.repository.updateSourcing(sourcing.id, { placementStatus: 'to_send' });
+      }
       await this.step(sourcing, actorId, 'broker_added', 'LS_BROKER_ADDED', {
         partnerId,
         partnerName: partner.name,
@@ -764,6 +770,8 @@ export class LsPlacementBoardService extends LsServiceBase {
       if (!['posted', 'bid_sent'].includes(sourcing.status)) {
         throw new ConflictError('The requirement goes out while the load is on the load board');
       }
+      // "Once bidding has closed, Placement can't send the rate request." Re-send too.
+      await this.assertBiddingOpen(sourcing);
       const ids = partnerIds?.length ? partnerIds : await this.matchedPartnerIds(sourcing);
       if (!ids.length) throw new ConflictError('No broker to send it to — add a broker first');
       const partners = await this.repository.partners.findBy({ id: In(ids), status: 'active' });
@@ -830,7 +838,15 @@ export class LsPlacementBoardService extends LsServiceBase {
       const sentCount = (await recipients.countBy({ sourcingId, status: 'sent' })) ?? 0;
       await this.repository.sourcings.update(
         { id: sourcing.id },
-        { requirementSentAt: now, requirementSentCount: sentCount },
+        {
+          requirementSentAt: now,
+          requirementSentCount: sentCount,
+          // The rate request is out: the load moves on to Collecting bids.
+          ...(sourcing.placementStatus === 'to_send' ||
+          sourcing.placementStatus === 'no_broker_matched'
+            ? { placementStatus: 'collecting_bids' as const }
+            : {}),
+        },
       );
       await this.step(sourcing, actorId, 'requirement_sent', 'LS_REQUIREMENT_SENT', {
         sent: outcomes.filter((o) => o.status === 'sent').map((o) => o.partnerId),
@@ -877,6 +893,13 @@ export class LsPlacementBoardService extends LsServiceBase {
   }
 
   // --- Helpers -------------------------------------------------------------------------------
+
+  private async assertBiddingOpen(sourcing: LsSourcingEntity): Promise<void> {
+    const closesAt = await this.sourcingService.biddingClosesAt(sourcing);
+    if (closesAt && this.now() >= closesAt) {
+      throw new ConflictError(BIDDING_CLOSED_MESSAGE, { reason: 'bidding_closed' });
+    }
+  }
 
   /** Bidding closes 1 hour before the truck's reporting time (later if extended, never past
    *  reporting). `hours` is the window's full length, posting to close. */

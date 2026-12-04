@@ -6,7 +6,8 @@ import {
   LAST_ASK_WINDOW_MS,
   LOAD_PICK_TTL_MS,
   MEMO_ID_VARIABLE,
-  RATE_REQUEST_TEMPLATE_KEY,
+  NO_TRUCK_TEMPLATE_KEY,
+  RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   TRUCK_FORM_TEMPLATE_KEYS,
@@ -30,6 +31,7 @@ import {
   decodeOfferButtonId,
   loadCodesIn,
   parseRateForm,
+  parseNewReportingForm,
   parseTruckForm,
 } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from './reply-texts';
@@ -331,10 +333,14 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       if (retry) return retry;
     }
     const templateKey = answeredMessage?.templateKey ?? null;
-    const isRateForm = templateKey === RATE_REQUEST_TEMPLATE_KEY;
+    const isRateForm = templateKey !== null && RATE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
-    if (!answeredMessage || (!isRateForm && !isTruckForm && !isNewTruckForm)) {
+    const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
+    if (
+      !answeredMessage ||
+      (!isRateForm && !isTruckForm && !isNewTruckForm && !isNewReportingForm)
+    ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
     }
@@ -343,6 +349,13 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isNewReportingForm && context) {
+      // LS_N_0138 Still need it: the new reporting time reopens bidding.
+      const outcome: ActionOutcome = this.actions.applyStillNeedIt
+        ? await this.actions.applyStillNeedIt(context, parseNewReportingForm(inbound.flowResponse))
+        : { resolution: 'needs_review', note: 'Still need it is not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+    }
     if (isNewTruckForm && context) {
       // LS_N_0108 Send new truck: the truck on the load is replaced and VAHAN runs again.
       const truckNumber = parseTruckForm(inbound.flowResponse);

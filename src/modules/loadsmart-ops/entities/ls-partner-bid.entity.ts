@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { PlacementBidSource } from '../placement-bidding';
 import { PARTNER_BID_STATUSES, PartnerBidStatus } from '../loadsmart.types';
 import { LsPartnerEntity } from './ls-partner.entity';
 import { LsSourcingEntity } from './ls-sourcing.entity';
@@ -67,6 +68,26 @@ export class LsPartnerBidEntity {
 
   @Column({ name: 'entered_by', type: 'uuid', nullable: true })
   enteredBy!: string | null;
+
+  /** How the latest rate came: the broker on WhatsApp, or Placement after a call. */
+  @Column({ type: 'varchar', length: 10, default: 'whatsapp' })
+  source!: PlacementBidSource;
+
+  /** WhatsApp cuts after the first bid (placement-bidding.ts). A call rate is not a cut. */
+  @Column({ name: 'cuts_used', type: 'integer', default: 0 })
+  cutsUsed!: number;
+
+  /** Three cuts used: further WhatsApp changes are refused and Placement calls him. */
+  @Column({ type: 'boolean', default: false })
+  locked!: boolean;
+
+  /** "No, keep my bid" on BID-T5: no more position messages to him on this load. */
+  @Column({ type: 'boolean', default: false })
+  kept!: boolean;
+
+  /** When Placement last asked him for a truck number (PLC-01) — at most once every 10 minutes. */
+  @Column({ name: 'truck_asked_at', type: 'timestamptz', nullable: true })
+  truckAskedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

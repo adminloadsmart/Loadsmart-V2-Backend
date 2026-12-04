@@ -64,6 +64,22 @@ export class LsCallLogEntity {
   @Column({ name: 'eta_target', type: 'varchar', length: 20, nullable: true })
   etaTarget!: EtaTarget | null;
 
+  /** The person spoken to, when not the broker on the row (Placement's Log a call). */
+  @Column({ name: 'contact_name', type: 'varchar', length: 150, nullable: true })
+  contactName!: string | null;
+
+  /** A truck number given on the call (Vahan checks it on save). */
+  @Column({ name: 'truck_no', type: 'varchar', length: 20, nullable: true })
+  truckNo!: string | null;
+
+  /** "Call back: 15 min, 30 min, 1 h" — a reminder for the member. */
+  @Column({ name: 'call_back_at', type: 'timestamptz', nullable: true })
+  callBackAt!: Date | null;
+
+  /** The call-back reminder went out. */
+  @Column({ name: 'call_back_alerted_at', type: 'timestamptz', nullable: true })
+  callBackAlertedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

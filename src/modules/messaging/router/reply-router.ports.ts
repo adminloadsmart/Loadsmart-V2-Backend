@@ -88,6 +88,11 @@ export interface ReplyActions {
     context: RecipientLoadContext,
     truckNumber: string,
   ): Promise<ActionOutcome>;
+  /** LS_N_0138 Still need it: the new reporting time from the form (shipper users only). */
+  applyStillNeedIt?(
+    context: RecipientLoadContext,
+    reportingAt: Date | null,
+  ): Promise<ActionOutcome>;
   /** MEMO-01 Yes, truck available / Not available, for the memo the message was sent for. */
   applyTruckAvailability?(
     context: RecipientLoadContext,

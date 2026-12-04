@@ -35,6 +35,10 @@ export class LsRequirementRecipientEntity {
   @Column({ name: 'sent_by', type: 'uuid' })
   sentBy!: string;
 
+  /** When Placement was told the request sat unread 30 minutes (the broker moved to the call list). */
+  @Column({ name: 'unread_alerted_at', type: 'timestamptz', nullable: true })
+  unreadAlertedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

@@ -77,6 +77,140 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
   );
   // Placement work queue and load page: the queue, the page, brokers added by hand, bid history,
   // broker calls, extending the bid window and sending the requirement.
+  // Placement console v2: the work queue (ADM-PLC-001), its Excel export and the load header.
+  router.get(
+    '/placement/queue',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementQueue),
+    asyncHandler(c.placementQueueList),
+  );
+  router.get(
+    '/placement/queue/export',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementQueue),
+    asyncHandler(c.placementQueueExport),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/brokers',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementBrokersTable),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/calls',
+    team(LS_PLACEMENT),
+    validate(v.placementCall),
+    asyncHandler(c.placementLogCall),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/brokers/:partnerId/ask-truck',
+    team(LS_PLACEMENT),
+    validate(v.sourcingBroker),
+    asyncHandler(c.placementAskTruck),
+  );
+  router.put(
+    '/placement/loads/:sourcingId/min-cut',
+    team(LS_PLACEMENT),
+    validate(v.placementMinCut),
+    asyncHandler(c.placementMinCut),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/extend-bidding',
+    team(LS_PLACEMENT),
+    validate(v.placementExtendBidding),
+    asyncHandler(c.placementExtendBidding),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/offer',
+    team(LS_PLACEMENT),
+    validate(v.placementSendOffer),
+    asyncHandler(c.placementSendOffer),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/shipper-bid',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementShipperBid),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-bid/accept-price',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    asyncHandler(c.placementAcceptShipperPrice),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-calls',
+    team(LS_PLACEMENT),
+    validate(v.placementShipperCall),
+    asyncHandler(c.placementShipperCall),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/floor-approvals',
+    team(LS_PLACEMENT),
+    validate(v.placementFloorRequest),
+    asyncHandler(c.placementFloorRequest),
+  );
+  // The Approvals queue's below-floor items: Placement sees them, only Super Admin decides.
+  router.get(
+    '/placement/floor-approvals',
+    team(LS_SETTINGS_MANAGE, LS_PLACEMENT),
+    validate(v.placementFloorList),
+    asyncHandler(c.placementFloorList),
+  );
+  router.post(
+    '/placement/floor-approvals/:approvalId/decision',
+    team(LS_SETTINGS_MANAGE),
+    validate(v.placementFloorDecision),
+    asyncHandler(c.placementFloorDecision),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/truck-cancelled',
+    team(LS_PLACEMENT),
+    validate(v.placementTruckCancelled),
+    asyncHandler(c.placementTruckCancelled),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/timeline',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementTimeline),
+    asyncHandler(c.placementTimelineList),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/final-bids',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementFinalBids),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/final-bids/export',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementFinalBidsExport),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/checklist',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementChecklist),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/remind-broker',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    asyncHandler(c.placementRemindBroker),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/broker-search',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementBrokerSearch),
+    asyncHandler(c.placementBrokerSearch),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/header',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementHeader),
+  );
   router.get(
     '/placement/loads',
     team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
@@ -138,23 +272,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.sendRequirement),
   );
 
-  // Placement — inbox, round-robin roster (Super Admin), owner, lost, memo withdrawal.
+  // Placement — inbox, owner (claim; Super Admin moves), lost, memo withdrawal.
   router.get(
     '/placement/inbox',
     team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
     validate(v.placementInbox),
     asyncHandler(c.placementInbox),
-  );
-  router.get(
-    '/placement/roster',
-    team(LS_SETTINGS_MANAGE, LS_PLACEMENT),
-    asyncHandler(c.getRoster),
-  );
-  router.put(
-    '/placement/roster',
-    team(LS_SETTINGS_MANAGE),
-    validate(v.saveRoster),
-    asyncHandler(c.saveRoster),
   );
   router.patch(
     '/sourcings/:sourcingId/owner',
@@ -791,6 +914,24 @@ export function createLoadsmartShipperRoutes(c: LoadsmartShipperController): Rou
   // Charges and claims are money, but dispatch decides them — so either key reads them.
   const canSeeChargesAndClaims = requirePermission(PAYMENTS_MANAGE, DISPATCH_PLANNING_MANAGE);
 
+  // Placement console v2 — LS_N_0137 in the app: Not confirmed by me (until the memo is accepted).
+  router.post(
+    '/loads/:loadId/no-truck',
+    canDispatch,
+    validate(v.noTruckAnswer),
+    asyncHandler(c.answerNoTruck),
+  );
+  router.get(
+    '/loads/:loadId/placement-prompts',
+    validate(v.load),
+    asyncHandler(c.placementPrompts),
+  );
+  router.post(
+    '/loads/:loadId/call-rate/dispute',
+    canDispatch,
+    validate(v.load),
+    asyncHandler(c.disputeCallRate),
+  );
   router.get(
     '/loads/:loadId/charges',
     canSeeChargesAndClaims,

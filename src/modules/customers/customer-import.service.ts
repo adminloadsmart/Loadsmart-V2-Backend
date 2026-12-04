@@ -21,6 +21,37 @@ import { GstinOwnerLookup, gstinUsedByTransporter } from '../masters/gstin-owner
 
 export type { ImportReport, ImportRowError } from '../../shared/import/report';
 
+/**
+ * U33 / U31: an uploaded row is held to the Add Customer form's mandatory fields — the registered
+ * address (unless a GSTIN will fill it from the GST register), a contact with name, phone and
+ * email, and every unloading point's PIN and receiver name and phone. Returns the template headers
+ * that are missing.
+ */
+export function missingCustomerFormFields(input: CreateCustomerInput): string[] {
+  const missing: string[] = [];
+  if (!input.registeredAddress?.trim() && !input.gstin) missing.push('Registered Address');
+  const contacts = input.contacts ?? [];
+  if (!contacts.length && !input.mobile && !input.contactPersonNumber) {
+    missing.push('Contact 1 Name', 'Contact 1 Phone', 'Contact 1 Email');
+  }
+  contacts.forEach((contact, index) => {
+    if (!contact.fullName?.trim()) missing.push(`Contact ${index + 1} Name`);
+    if (!contact.email?.trim()) missing.push(`Contact ${index + 1} Email`);
+  });
+  (input.deliveryPoints ?? []).forEach((point, index) => {
+    const n = index + 1;
+    if (!point.pinCode?.trim()) missing.push(`Delivery Point ${n} PIN`);
+    if (!point.pocName?.trim()) missing.push(`Delivery Point ${n} Receiver Name`);
+    if (!point.pocPhone?.trim()) missing.push(`Delivery Point ${n} Receiver Phone`);
+  });
+  return missing;
+}
+
+const joinFields = (fields: string[]) =>
+  fields.length > 1
+    ? `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`
+    : fields[0];
+
 export class CustomerImportService {
   constructor(
     private readonly dataSource: DataSource,
@@ -55,8 +86,21 @@ export class CustomerImportService {
         continue;
       }
       const input = result.data.body as CreateCustomerInput;
+      const missing = missingCustomerFormFields(input);
+      if (missing.length) {
+        errors.push({
+          row: item.row,
+          field: missing[0],
+          message: `Not added: ${joinFields(missing)} ${missing.length > 1 ? 'are' : 'is'} missing (mandatory on the Add Customer form)`,
+        });
+        continue;
+      }
+      // A row is known in the file by its GSTIN, its mobile (older sheets) or its first contact's
+      // phone.
+      const contactPhone = input.contacts?.[0]?.phone;
       const keys = [
         input.mobile ? `mobile:${input.mobile}` : null,
+        !input.mobile && contactPhone ? `mobile:${contactPhone}` : null,
         input.gstin ? `gstin:${input.gstin}` : null,
       ].filter((key): key is string => Boolean(key));
       const repeated = keys.find((key) => seen.has(key));
@@ -64,8 +108,8 @@ export class CustomerImportService {
         const isGstin = repeated.startsWith('gstin:');
         errors.push({
           row: item.row,
-          field: isGstin ? 'GSTIN' : 'Mobile',
-          message: `Duplicate ${isGstin ? 'GSTIN' : 'mobile number'} — already used by an earlier row in this file`,
+          field: isGstin ? 'GSTIN' : 'Contact 1 Phone',
+          message: `Duplicate ${isGstin ? 'GSTIN' : 'phone number'} — already used by an earlier row in this file`,
         });
         continue;
       }

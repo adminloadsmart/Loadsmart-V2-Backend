@@ -234,7 +234,7 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
   it("LS_N_0107: the shipper accepted Loadsmart's bid → the partner behind it, once", async () => {
     const { store, requests, notices } = setup();
     store.load = loadOf({ route: null, awardedParty: 'loadsmart' });
-    store.bids['bid-1'] = { source: 'loadsmart', rate: '47000.00' };
+    store.bids['bid-1'] = { source: 'loadsmart', rate: '47000.00', vehicleNumber: 'PB10AB1234' };
     await notices.onLoadEvent({
       kind: 'assigned',
       tenantId: TENANT,
@@ -252,10 +252,16 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
       driverChecked: false,
     });
     expect(requests).toHaveLength(1);
+    // v2: the truck and "confirm this truck at ₹X" — the broker's rate, never the shipper's.
     expect(requests[0]).toMatchObject({
-      templateKey: 'LS_N_0107',
+      templateKey: 'LS_N_0107_V2',
       recipient: { kind: 'partner', refId: PARTNER.id, phone: PARTNER.phone },
-      variables: { rate: '41,000', from_area: 'Gurugram 122001', to_area: 'Ludhiana' },
+      variables: {
+        rate: '41,000',
+        from_area: 'Gurugram 122001',
+        to_area: 'Ludhiana',
+        vehicle_no: 'PB10AB1234',
+      },
       loadRef: 'LD-1001',
     });
   });
@@ -344,10 +350,12 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
       to: 'truck_assigned',
       at,
     });
+    // v2 carries the agreed rate — his written proof for the loading slip.
     expect(requests[0]).toMatchObject({
-      templateKey: 'LS_N_0110',
+      templateKey: 'LS_N_0110_V2',
       recipient: { kind: 'partner' },
       variables: {
+        rate: '41,000',
         load_id: 'LD-1001',
         vehicle_no: 'PB10AB1234',
         driver_name: 'Ramesh',
@@ -380,7 +388,13 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
       to: 'truck_assigned',
       at,
     });
-    expect(requests).toHaveLength(2);
+    // load-2's own-transporter win also told the broker who bid to Loadsmart (LS_N_0109); the
+    // own-fleet load-3 sends nothing.
+    expect(requests.map((request) => request.templateKey)).toEqual([
+      'LS_N_0110_V2',
+      'LS_N_0123',
+      'LS_N_0109',
+    ]);
   });
 });
 
@@ -544,7 +558,7 @@ describe('LoadPartyWhatsapp — daily original POD follow-up (due in 20 days)', 
 describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
   it("LS_N_0067: Loadsmart's bid to the shipper user who posted the load, every time it is sent", async () => {
     const { store, requests, notices } = setup();
-    store.bids['bid-ls'] = { source: 'loadsmart', rate: '47500.00' };
+    store.bids['bid-ls'] = { source: 'loadsmart', rate: '47500.00', vehicleNumber: 'PB10AB1234' };
     await notices.notify({
       kind: 'loadsmart_bid_sent',
       tenantId: TENANT,
@@ -558,15 +572,18 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
       bidId: 'bid-ls',
     });
     expect(requests).toHaveLength(2);
+    // v2: the truck number, Negotiate; the bid it was for rides along (not in the template).
     expect(requests[0]).toMatchObject({
-      templateKey: 'LS_N_0067',
+      templateKey: 'LS_N_0067_V2',
       recipient: { kind: 'shipper_user', refId: 'user-1' },
       variables: {
         origin: 'Gurugram 122001',
         destination: 'Ludhiana',
+        vehicle_no: 'PB10AB1234',
         truck_type: '32 ft',
         reporting_time: '15 Nov, 10:00 am',
         price: '47,500',
+        bid_id: 'bid-ls',
       },
     });
   });
@@ -623,9 +640,12 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
       to: 'truck_assigned',
       at,
     });
+    // The own transporter won: the brokers who bid to Loadsmart get LS_N_0109 (Placement console).
     expect(requests.map((request) => [request.templateKey, request.recipient.refId])).toEqual([
       ['LS_N_0122', 'transporter-2'],
       ['LS_N_0123', TRANSPORTER.id],
+      ['LS_N_0109', PARTNER.id],
+      ['LS_N_0109', 'partner-2'],
     ]);
     expect(requests[0].variables).toEqual({
       shipper_name: 'ABC Steels',
@@ -643,11 +663,11 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
       at,
     });
     expect(
-      requests.slice(2).map((request) => [request.templateKey, request.recipient.refId]),
+      requests.slice(4).map((request) => [request.templateKey, request.recipient.refId]),
     ).toEqual([
-      ['LS_N_0110', PARTNER.id],
+      ['LS_N_0110_V2', PARTNER.id],
       ['LS_N_0109', 'partner-2'],
     ]);
-    expect(requests[3].variables).toEqual({ from_area: 'Gurugram 122001', to_area: 'Ludhiana' });
+    expect(requests[5].variables).toEqual({ from_area: 'Gurugram 122001', to_area: 'Ludhiana' });
   });
 });

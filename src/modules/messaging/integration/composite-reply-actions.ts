@@ -88,6 +88,17 @@ export class CompositeReplyActions implements ReplyActions {
     return this.for(context).applyRate(context, rate, truckNumber, inbound);
   }
 
+  async applyStillNeedIt(
+    context: RecipientLoadContext,
+    reportingAt: Date | null,
+  ): Promise<ActionOutcome> {
+    const actions = this.for(context);
+    if (!actions.applyStillNeedIt) {
+      return { resolution: 'needs_review', note: `Still need it from a ${context.recipientKind}` };
+    }
+    return actions.applyStillNeedIt(context, reportingAt);
+  }
+
   async applyRateForm(
     context: RecipientLoadContext,
     form: RateFormReply,

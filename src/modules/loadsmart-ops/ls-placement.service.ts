@@ -10,7 +10,6 @@ import {
 } from '../../shared/middleware/require-permission.middleware';
 import { AuditService } from '../audit/audit.service';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
-import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadMemoService } from '../loads/memo/load-memo.service';
 import { SettingsReader } from '../settings/settings.types';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
@@ -21,8 +20,10 @@ import type {
   BrokerWhatsappActivity,
   BrokerWhatsappReply,
 } from './loadsmart.interface';
+import type { LsStaffNotifier } from './ls-staff-notifier';
+import type { MoveLoadReason } from './placement-status';
+import { LOST_REASONS, reasonLabel } from './placement-bidding';
 import {
-  nextOnDuty,
   PLACEMENT_BUCKETS,
   PlacementBucket,
   placementBucket,
@@ -32,7 +33,7 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-/** Midnight in India — the round robin resets then. */
+/** Midnight in India — where "today" starts. */
 const istMidnight = (now: Date) =>
   new Date(now.getTime() - ((now.getTime() + IST_OFFSET_MS) % DAY_MS));
 
@@ -50,8 +51,11 @@ export interface PartnerProfileInput {
   truckerSalesPhone?: string | null;
 }
 
-export interface RosterInput {
-  members: { userId: string; onDuty: boolean; turnOrder: number }[];
+export interface MoveLoadInput {
+  /** The new owner, or null to send the load back to unclaimed. */
+  ownerId: string | null;
+  reason: MoveLoadReason;
+  note?: string;
 }
 
 export interface MarkLostInput {
@@ -59,6 +63,8 @@ export interface MarkLostInput {
   note?: string;
   shipperRate?: number;
   brokerRate?: number;
+  /** The rate the load went at elsewhere, when known (trip total). */
+  winningRate?: number;
 }
 
 export interface PlacementInboxItem {
@@ -76,7 +82,7 @@ export interface PlacementInboxItem {
 
 /**
  * Loadsmart's Placement team — from Created to Truck assigned: brokers matched to the load, the
- * round-robin owner, the inbox, the truck and driver (LsSourcingService.nameDriver), the memo
+ * owner (claimed, or moved by Super Admin), the inbox, the truck and driver (LsSourcingService.nameDriver), the memo
  * (sent once every check passes, withdrawn, or confirmed after a call) and Mark lost. Bids and
  * WhatsApp to brokers are not in this build.
  */
@@ -307,71 +313,18 @@ export class LsPlacementService extends LsServiceBase {
     );
   }
 
-  // --- Owner and roster ----------------------------------------------------------------------
+  // --- Owner: Claim and Move load ------------------------------------------------------------
 
-  /** Posting hook, after the sourcing is opened: the load goes to the next Placement member on
-   *  duty. A load already owned keeps its owner. */
-  assignNew = async (loads: LoadEntity[]): Promise<void> => {
-    for (const load of loads) {
-      try {
-        const sourcing = await this.repository.sourcings.findOneBy({ loadId: load.id });
-        if (!sourcing || sourcing.placementOwnerId) continue;
-        const now = this.now();
-        const ownerId = nextOnDuty(
-          await this.repository.roster.find(),
-          await this.repository.lastPlacementAssignee(istMidnight(now)),
-        );
-        if (!ownerId) continue;
-        await this.repository.updateSourcing(sourcing.id, {
-          placementOwnerId: ownerId,
-          placementAssignedAt: now,
-        });
-        await this.step(
-          { ...sourcing },
-          ownerId,
-          'assigned_to_placement',
-          'LS_PLACEMENT_ASSIGNED',
-          {
-            ownerId,
-            by: 'round_robin',
-          },
-        );
-      } catch (error) {
-        console.warn(`[placement] could not assign load ${load.id}`, error);
-      }
-    }
-  };
+  /** In-app alerts to staff (the bell) — the new owner of a moved load. */
+  private staffNotifier?: Pick<LsStaffNotifier, 'notifyUsers'>;
 
-  getRoster() {
-    return this.repository.roster.find({ order: { turnOrder: 'ASC' } });
+  setStaffNotifier(notifier: Pick<LsStaffNotifier, 'notifyUsers'>): void {
+    this.staffNotifier = notifier;
   }
 
-  /** Super Admin → Settings: who is on duty today and the turn order. Replaces the roster. */
-  async saveRoster(actorId: string, input: RosterInput) {
-    try {
-      await this.assertPlacementUsers(input.members.map((member) => member.userId));
-      await this.repository.transaction(async (manager) => {
-        const roster = manager.getRepository(this.repository.roster.target);
-        await roster.clear();
-        if (input.members.length) {
-          await roster.insert(input.members.map((member) => ({ ...member, updatedBy: actorId })));
-        }
-      });
-      await this.auditService.log({
-        tenantId: null,
-        userId: actorId,
-        action: 'LS_PLACEMENT_ROSTER_SAVED',
-        resourceType: 'ls_sourcing',
-        newData: { members: input.members },
-      });
-      return this.getRoster();
-    } catch (error) {
-      rethrow(error, 'Failed to save the Placement roster');
-    }
-  }
-
-  /** A Placement member takes a load nobody owns ("self-claim"). An owned load stays with its owner
-   *  until Super Admin moves it. */
+  /** "Claim is the only way a member takes a load." Sets the owner and writes the event. If two
+   *  members claim at once the first wins; the second is told who has it ("Claimed by <name>"). An
+   *  owned load stays with its owner until Super Admin moves it. */
   async claim(actorId: string, sourcingId: string) {
     try {
       const sourcing = await this.assertSourcing(sourcingId);
@@ -381,13 +334,15 @@ export class LsPlacementService extends LsServiceBase {
         { placementOwnerId: actorId, placementAssignedAt: now },
       );
       if (!result.affected) {
+        const current = await this.repository.findSourcing(sourcing.id);
+        const ownerId = current?.placementOwnerId ?? null;
+        if (ownerId === actorId) throw new ConflictError('This load is already yours');
+        const names = await this.repository.staffNames(ownerId ? [ownerId] : []);
         throw new ConflictError(
-          sourcing.placementOwnerId === actorId
-            ? 'This load is already yours'
-            : 'Another Placement member already owns this load',
+          `Claimed by ${(ownerId && names.get(ownerId)) || 'another member'}`,
         );
       }
-      await this.step(sourcing, actorId, 'placement_owner_claimed', 'LS_PLACEMENT_ASSIGNED', {
+      await this.step(sourcing, actorId, 'load.claimed', 'LS_PLACEMENT_ASSIGNED', {
         from: null,
         to: actorId,
         by: 'self_claim',
@@ -398,20 +353,42 @@ export class LsPlacementService extends LsServiceBase {
     }
   }
 
-  /** "Super Admin can move a load by hand." */
-  async moveOwner(actorId: string, sourcingId: string, ownerId: string) {
+  /** "Move load" (ADM-PLC-030, Super Admin only): to another Placement member, or back to
+   *  unclaimed so anyone can claim it (`ownerId` null). A reason from the list is required; Other
+   *  needs a note. The new owner gets an alert; the event keeps old owner, new owner, reason and
+   *  who moved it. */
+  async moveOwner(actorId: string, sourcingId: string, input: MoveLoadInput) {
     try {
+      if (input.reason === 'other' && !input.note?.trim()) {
+        throw new ValidationError('Say why the load is moving');
+      }
       const sourcing = await this.assertSourcing(sourcingId);
-      await this.assertPlacementUsers([ownerId]);
+      if (input.ownerId === sourcing.placementOwnerId) {
+        throw new ConflictError(
+          input.ownerId ? 'The load is already with this member' : 'The load is already unclaimed',
+        );
+      }
+      if (input.ownerId) await this.assertPlacementUsers([input.ownerId]);
       const updated = await this.repository.updateSourcing(sourcing.id, {
-        placementOwnerId: ownerId,
-        placementAssignedAt: this.now(),
+        placementOwnerId: input.ownerId,
+        placementAssignedAt: input.ownerId ? this.now() : null,
       });
-      await this.step(sourcing, actorId, 'placement_owner_moved', 'LS_PLACEMENT_ASSIGNED', {
+      await this.step(sourcing, actorId, 'load.moved', 'LS_PLACEMENT_ASSIGNED', {
         from: sourcing.placementOwnerId,
-        to: ownerId,
+        to: input.ownerId,
         by: 'super_admin',
+        reason: input.reason,
+        note: input.note?.trim() || null,
       });
+      if (input.ownerId) {
+        await this.staffNotifier?.notifyUsers([input.ownerId], {
+          type: 'placement.load_moved',
+          title: `${sourcing.load.code} moved to you`,
+          body: 'Super Admin moved this load to you. Open it to see where it stands.',
+          loadId: sourcing.loadId,
+          metadata: { sourcingId: sourcing.id, reason: input.reason },
+        });
+      }
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to move the load');
@@ -500,30 +477,64 @@ export class LsPlacementService extends LsServiceBase {
       if (!['pending_approval', 'posted', 'bid_sent'].includes(sourcing.status)) {
         throw new ConflictError(`This load is already ${sourcing.status}`);
       }
-      const { values } = await this.settings.forLoad(sourcing.load);
-      const reason = values.reasonCodes.find(
-        (code) => code.code === input.reasonCode && code.active,
-      );
-      if (!reason) throw new ValidationError(`"${input.reasonCode}" is not an active reason code`);
+      // Placement console v2 (ADM-PLC-027): the spec's fixed list, Other with a note. A code from
+      // Super Admin → Settings is still taken (the console built before v2 sends those).
+      const fixed = reasonLabel(LOST_REASONS, input.reasonCode);
+      const reason = fixed
+        ? { code: input.reasonCode, label: fixed }
+        : (await this.settings.forLoad(sourcing.load)).values.reasonCodes.find(
+            (code) => code.code === input.reasonCode && code.active,
+          );
+      if (!reason)
+        throw new ValidationError(`"${input.reasonCode}" is not a reason for a lost load`);
+      if (reason.code === 'other' && !input.note?.trim()) {
+        throw new ValidationError('Say why the load was lost');
+      }
+      // "The shipper price, best broker rate and the winning rate (if known) are filled in
+      // automatically" — trip totals; what Placement typed wins.
+      const filled = await this.lostRatesOf(sourcing);
+      const shipperRate = input.shipperRate ?? filled.shipperRate;
+      const brokerRate = input.brokerRate ?? filled.brokerRate;
       const updated = await this.repository.updateSourcing(sourcing.id, {
         status: 'lost',
+        placementStatus: 'lost',
         lostReasonCode: reason.code,
         lostNote: input.note?.trim() || null,
-        lostShipperRate: input.shipperRate === undefined ? null : String(input.shipperRate),
-        lostBrokerRate: input.brokerRate === undefined ? null : String(input.brokerRate),
+        lostShipperRate: shipperRate === null ? null : String(shipperRate),
+        lostBrokerRate: brokerRate === null ? null : String(brokerRate),
         lostBy: actorId,
         lostAt: this.now(),
       });
-      await this.step(sourcing, actorId, 'marked_lost', 'LS_SOURCING_LOST', {
+      // "No message goes to the shipper or to brokers."
+      await this.step(sourcing, actorId, 'load.lost', 'LS_SOURCING_LOST', {
         reasonCode: reason.code,
         reason: reason.label,
-        shipperRate: input.shipperRate ?? null,
-        brokerRate: input.brokerRate ?? null,
+        note: input.note?.trim() || null,
+        shipperRate,
+        brokerRate,
+        winningRate: input.winningRate ?? null,
       });
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to mark the load lost');
     }
+  }
+
+  /** The shipper's price and the best broker bid, as trip totals, for Mark lost. */
+  private async lostRatesOf(sourcing: LsSourcingEntity) {
+    const load = sourcing.load;
+    const expected = load.expectedRate ?? load.freightValue;
+    const bids = await this.repository.partnerBids.findBy({
+      sourcingId: sourcing.id,
+      status: In(['received', 'sent']),
+    });
+    const brokerRates = bids
+      .map((bid) => this.tripRateOf(bid.rate, load))
+      .filter((rate): rate is number => rate !== null);
+    return {
+      shipperRate: expected ? this.tripRateOf(String(expected), load) : null,
+      brokerRate: brokerRates.length ? Math.min(...brokerRates) : null,
+    };
   }
 
   /** "Withdraw memo" — the open memo can no longer be accepted; a new version can go out. */
