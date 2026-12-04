@@ -639,6 +639,7 @@ export function buildContainer(dataSource: DataSource): Container {
     loadingPointService: masters.loadingPointService,
     productService: masters.productService,
     assignmentComplianceService,
+    trackingClient,
     // LS_N_0054 — a driver-reported breakdown alerts maintenance holders and org admins.
     onIssueReported: createIssueReportedNotifier(notifications.triggers),
     // Stage handoffs, e-way bill expiry, E-POD uploaded, advance due, truck assigned / blocked

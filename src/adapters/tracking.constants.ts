@@ -1,6 +1,8 @@
 /** Settings of the loadsmart-tracking client (tracking.client.ts). */
 
 export const REQUEST_TIMEOUT_MS = 5000;
+/** Asking for consent waits on Intugine's own answer (its slow timeout in tracking is 120s). */
+export const SIM_CONSENT_REQUEST_TIMEOUT_MS = 130_000;
 /** Tracking's own cap on GET /v1/trips. */
 export const MAX_TRIPS_PER_LIST = 500;
 export const SERVICE_TOKEN_TTL_SECONDS = 60;

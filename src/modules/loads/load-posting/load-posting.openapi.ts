@@ -70,7 +70,8 @@ export function registerLoadPostingOpenApi(registry: OpenAPIRegistry): void {
     ...permissionGated(
       [LOADS_POST],
       'After bids, change only the truck reporting time (until a truck reaches the loading ' +
-        'point) and the pickup / drop area — address line, locality, PIN, map pin — never the ' +
+        'point), the deliver-by (`deliverByAt`, only when the posted one has passed or the reporting ' +
+        'time now comes after it) and the pickup / drop area — address line, locality, PIN, map pin — never the ' +
         'city or state (pickup until Loaded, drop until delivered). Or move the pickup / drop, as on ' +
         'Post a load: `pickup` (`loadingPointId` or `newAddress`) and `drop` ' +
         "(`customerDeliveryPointId` of the posting's customer, `loadingPointId` when it has none, " +

@@ -224,6 +224,8 @@ export const postLoadBody = z
 export const editDetailsBody = z
   .object({
     pickupAt: dateTime.optional(),
+    /** Only when the posted deliver-by no longer fits the reporting time (or has passed). */
+    deliverByAt: dateTime.optional(),
     pickupArea: addressArea.optional(),
     dropArea: addressArea.optional(),
     /** Another pickup: a saved loading point or a new address (Post a load's shape). */
@@ -233,8 +235,8 @@ export const editDetailsBody = z
     drop: drop.optional(),
   })
   .strict()
-  .refine((body) => body.pickupAt || body.pickupArea || body.dropArea || body.pickup || body.drop, {
-    message: 'Send the reporting time, the pickup or the drop',
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    message: 'Send the reporting time, the deliver-by, the pickup or the drop',
   })
   .refine((body) => !(body.pickupArea && body.pickup), {
     message: 'Change the pickup area or pick another pickup, not both',

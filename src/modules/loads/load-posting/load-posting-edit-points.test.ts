@@ -245,14 +245,49 @@ describe('LoadPostingService.editDetails — pickup / drop points', () => {
   });
 });
 
+describe('LoadPostingService.editDetails — reporting and deliver-by times', () => {
+  const day = 86_400_000;
+  const at = (days: number) => new Date(Date.now() + days * day);
+  const timed = (pickup: number, deliver: number) =>
+    fixture(awarded.slice(), { ...posting, pickupAt: at(pickup), deliverByAt: at(deliver) });
+  const edit = (f: ReturnType<typeof fixture>, input: object) =>
+    f.service.editDetails('t-1', 'u-1', 'p-1', input);
+
+  it('takes both again when both have passed', async () => {
+    const f = timed(-2, -1);
+    const pickupAt = at(1).toISOString();
+    const deliverByAt = at(2).toISOString();
+    await edit(f, { pickupAt, deliverByAt });
+    expect(f.updatePosting.mock.calls[0][2]).toMatchObject({
+      pickupAt: new Date(pickupAt),
+      deliverByAt: new Date(deliverByAt),
+    });
+  });
+
+  it('keeps the deliver-by after the reporting time', async () => {
+    await expect(edit(timed(-2, -1), { pickupAt: at(1).toISOString() })).rejects.toThrow(
+      /Deliver by must be after/,
+    );
+    await expect(
+      edit(timed(-2, -1), { pickupAt: at(3).toISOString(), deliverByAt: at(2).toISOString() }),
+    ).rejects.toThrow(/Deliver by must be after/);
+  });
+
+  it('refuses a past reporting time, and a deliver-by that still fits', async () => {
+    await expect(edit(timed(1, 2), { pickupAt: at(-1).toISOString() })).rejects.toThrow(/passed/);
+    await expect(edit(timed(1, 2), { deliverByAt: at(4).toISOString() })).rejects.toThrow(
+      /changes only when/,
+    );
+  });
+});
+
 describe('LoadPostingService.editPosting — before bids', () => {
-  const full = (bids: number, pickupId: string) => {
+  const full = (bids: number, pickupId: string, pickupInMs = 5 * 60_000) => {
     const own = { ...posting, mode: 'own_fleet', truckCount: 1, vehicleId: 'v-1' };
     const f = fixture([{ id: 'l-1', code: 'LOAD-1', status: 'truck_assigned' }], own);
     const repository = (f.service as unknown as { repository: object }).repository;
     Object.assign(repository, { countBids: async () => bids });
     Object.assign(f.service, {
-      settings: { forLoad: async () => ({ values: { minReportingLeadMinutes: 0 } }) },
       assertCustomerUsable: async () => ({ id: 'c-1', name: 'ACME' }),
       resolveCommodity: async () => ({ id: null, name: 'Steel' }),
       hooks: {},
@@ -262,7 +297,8 @@ describe('LoadPostingService.editPosting — before bids', () => {
         mode: 'own_fleet',
         truckCount: 1,
         customerId: 'c-1',
-        pickupAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        // Soon: the minimum lead is only for posting, never for an edit.
+        pickupAt: new Date(Date.now() + pickupInMs).toISOString(),
         pickup: { loadingPointId: pickupId },
         drop: { customerDeliveryPointId: DROP_JAIPUR.id },
       } as never);
@@ -283,6 +319,12 @@ describe('LoadPostingService.editPosting — before bids', () => {
       loadingContactName: null,
       loadingContactPhone: null,
     });
+  });
+
+  it('refuses a reporting time that has passed', async () => {
+    const { run, updatePosting } = full(0, PUNE.id, -60_000);
+    await expect(run()).rejects.toThrow(/reporting date and time has passed/);
+    expect(updatePosting).not.toHaveBeenCalled();
   });
 
   it('keeps the override when the pickup stays', async () => {

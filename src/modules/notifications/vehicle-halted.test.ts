@@ -73,6 +73,7 @@ function setup(
     listRunningLateTripIds: vi.fn(),
     getSimConsent: vi.fn(),
     resendSimConsent: vi.fn(),
+    requestSimConsent: vi.fn(),
     getTrip: vi.fn(async () => ({
       eta: overrides.eta === undefined ? lateEta : overrides.eta,
       position: overrides.position === undefined ? freshPosition : overrides.position,
