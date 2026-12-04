@@ -59,6 +59,28 @@ export interface InvoiceDraft {
   balanceDue: number;
 }
 
+/** The GST amount split by place of supply: CGST + SGST (half each) when the shipper is in
+ *  Loadsmart's state, IGST when it is not. */
+export function splitFor(input: {
+  gst: number;
+  reverseCharge: boolean;
+  loadsmartStateCode: string;
+  shipperStateCode: string;
+}): GstSplit {
+  const gst = round2(input.gst);
+  const interState = input.shipperStateCode !== input.loadsmartStateCode;
+  const half = round2(gst / 2);
+  return {
+    reverseCharge: input.reverseCharge,
+    placeOfSupply: input.shipperStateCode,
+    placeOfSupplyName: GST_STATE_CODES[input.shipperStateCode] ?? null,
+    interState,
+    cgst: interState ? 0 : half,
+    sgst: interState ? 0 : round2(gst - half),
+    igst: interState ? gst : 0,
+  };
+}
+
 /** "Drafted by the system from the load, nothing typed by hand". */
 export function buildInvoiceDraft(input: InvoiceDraftInput): InvoiceDraft {
   const lines: InvoiceLine[] = [
@@ -80,17 +102,12 @@ export function buildInvoiceDraft(input: InvoiceDraftInput): InvoiceDraft {
     billed.filter((line) => line.kind === 'charge').reduce((sum, line) => sum + line.amount, 0),
   );
   const gst = round2((taxable * input.gstPercent) / 100);
-  const interState = input.shipperStateCode !== input.loadsmartStateCode;
-  const half = round2(gst / 2);
-  const split: GstSplit = {
+  const split = splitFor({
+    gst,
     reverseCharge: input.reverseCharge,
-    placeOfSupply: input.shipperStateCode,
-    placeOfSupplyName: GST_STATE_CODES[input.shipperStateCode] ?? null,
-    interState,
-    cgst: interState ? 0 : half,
-    sgst: interState ? 0 : round2(gst - half),
-    igst: interState ? gst : 0,
-  };
+    loadsmartStateCode: input.loadsmartStateCode,
+    shipperStateCode: input.shipperStateCode,
+  });
   const total = input.reverseCharge ? taxable : round2(taxable + gst);
   return {
     lines,
@@ -134,6 +151,40 @@ export function gstRows(
 export function placeOfSupplyLabel(split: GstSplit): string {
   const name = split.placeOfSupplyName ?? GST_STATE_CODES[split.placeOfSupply] ?? null;
   return name ? `${split.placeOfSupply} – ${name}` : split.placeOfSupply;
+}
+
+/** The invoice's GST as the screen shows it — the split rows, never a single "GST" line. */
+export interface InvoiceGstView {
+  percent: number;
+  taxable: number;
+  /** CGST + SGST, or IGST. */
+  amount: number;
+  /** The invoice total (GST left out under reverse charge). */
+  invoiceTotal: number;
+  interState: boolean;
+  reverseCharge: boolean;
+  placeOfSupply: { code: string; name: string | null; label: string };
+  rows: { label: string; percent: number; amount: number }[];
+}
+
+export function gstView(
+  split: GstSplit,
+  amounts: { percent: number; taxable: number; gst: number; total: number },
+): InvoiceGstView {
+  return {
+    percent: amounts.percent,
+    taxable: amounts.taxable,
+    amount: amounts.gst,
+    invoiceTotal: amounts.total,
+    interState: split.interState,
+    reverseCharge: split.reverseCharge,
+    placeOfSupply: {
+      code: split.placeOfSupply,
+      name: split.placeOfSupplyName ?? GST_STATE_CODES[split.placeOfSupply] ?? null,
+      label: placeOfSupplyLabel(split),
+    },
+    rows: gstRows(split, amounts.percent),
+  };
 }
 
 /** "Receipt date sets the due date (receipt + credit days)". Dates are IST calendar dates. */

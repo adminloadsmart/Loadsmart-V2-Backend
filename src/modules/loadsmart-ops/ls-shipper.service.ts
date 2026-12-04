@@ -14,7 +14,9 @@ import { LoadMemoRepository } from '../loads/memo/load-memo.repository';
 import { LoadChargeEntity } from '../loads/money/load-charge.entity';
 import { assertConfirmedUpload } from '../loads/documents/upload-check';
 import { LoadClaimEntity } from './entities/load-claim.entity';
+import { LsInvoiceEntity } from './entities/ls-invoice.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
+import { gstView, splitFor, type InvoiceGstView } from './billing-rules';
 import { ChargeType } from './loadsmart.types';
 import { shipperPaidWith, shownToShipper } from '../loads/money/charge-paid-with';
 import { LsServiceBase } from './ls-base';
@@ -440,15 +442,43 @@ export class LsShipperService extends LsServiceBase {
       ? (await this.storageService.getByKey({ tenantId, role }, invoice.fileKey)).downloadUrl
       : null;
     const { values } = await this.settings.current();
+    const gst = await this.invoiceGst(tenantId, invoice, values.loadsmartGstStateCode);
     // Pay invoice: where to pay, what is still open, and when it falls due.
     return {
       invoice,
       downloadUrl,
+      // CGST + SGST or IGST with the place of supply — never one lumped "GST" line.
+      gst,
+      gstTreatment: gst ? (gst.reverseCharge ? 'reverse_charge' : 'forward_charge') : null,
       payTo: values.loadsmartPayee,
       openAmount: invoice.openAmount ?? invoice.balanceDue,
       dueDate: invoice.dueDate,
       creditDays: invoice.creditDays,
     };
+  }
+
+  /** The invoice's GST split as the screen shows it. Invoices issued before the split was stored
+   *  get it rebuilt from Loadsmart's and the shipper's GST states (null if the shipper's GSTIN is
+   *  gone); under reverse charge their total was left without the GST. */
+  private async invoiceGst(
+    tenantId: string,
+    invoice: LsInvoiceEntity,
+    loadsmartStateCode: string,
+  ): Promise<InvoiceGstView | null> {
+    const amounts = {
+      percent: Number(invoice.gstPercent),
+      taxable: Number(invoice.taxableAmount),
+      gst: Number(invoice.gstAmount),
+      total: Number(invoice.totalAmount),
+    };
+    if (invoice.gstSplit) return gstView(invoice.gstSplit, amounts);
+    const shipperStateCode = await this.repository.shipperGstStateCode(tenantId);
+    if (!shipperStateCode) return null;
+    const reverseCharge = amounts.gst > 0 && amounts.total === amounts.taxable;
+    return gstView(
+      splitFor({ gst: amounts.gst, reverseCharge, loadsmartStateCode, shipperStateCode }),
+      amounts,
+    );
   }
 
   /** A file's signed link — null when it is gone from storage or the caller can't read it, so

@@ -12,8 +12,8 @@ const mobile = z
   .regex(/^\d{10}$/, 'Must be a 10-digit mobile number');
 
 /** Bids, indent acceptance, driver and load memo — see bids/ and memo/. */
-/** An admin's manual truck check while VAHAN is down: the RC checkbox, and any paper expiry dates
- *  read off the papers (an expired one still fails the check). */
+/** An admin's manual truck check while VAHAN is down: the RC checkbox, and every paper's expiry
+ *  date read off the papers — a tick alone does not verify a truck. Any date, past or future. */
 export const manualTruckCheckBody = z
   .object({
     rcChecked: z.literal(true),
@@ -25,19 +25,17 @@ export const manualTruckCheckBody = z
         pucValidTo: isoDateSchema,
         permitValidTo: isoDateSchema,
       })
-      .partial()
-      .strict()
-      .optional(),
+      .strict(),
     note: z.string().trim().max(500).optional(),
   })
   .strict();
 
-/** An admin's manual licence check while Sarathi can't confirm it: the licence checkbox, and its
- *  validity date if read off the card (an expired one still fails the check). */
+/** An admin's manual licence check while Sarathi can't confirm it: the licence checkbox and its
+ *  validity date read off the card — required; any date, past or future. */
 export const manualDriverCheckBody = z
   .object({
     licenceChecked: z.literal(true),
-    validUntil: isoDateSchema.optional(),
+    validUntil: isoDateSchema,
     note: z.string().trim().max(500).optional(),
   })
   .strict();

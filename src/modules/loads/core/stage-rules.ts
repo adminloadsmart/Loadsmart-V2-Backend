@@ -134,6 +134,28 @@ export function missingLoadingPapers(load: StageRuleLoad): string[] {
   );
 }
 
+/** A Loadsmart load's loading papers: invoice and e-way bill, and the LR — the signed LR
+ *  uploaded, or the e-LR Tracking issued from inside the load (either is enough, as at close). */
+export function missingLoadsmartLoadingPapers(
+  load: Pick<
+    StageRuleLoad,
+    | 'invoiceNumber'
+    | 'invoiceFileKey'
+    | 'ewayBillNumber'
+    | 'ewayBillFileKey'
+    | 'elrFileKey'
+    | 'elrDocumentFileKey'
+  >,
+): string[] {
+  return need(
+    [!!load.invoiceNumber, 'invoice number'],
+    [!!load.invoiceFileKey, 'invoice'],
+    [!!load.ewayBillNumber, 'e-way bill number'],
+    [!!load.ewayBillFileKey, 'e-way bill'],
+    [!!load.elrFileKey || !!load.elrDocumentFileKey, 'e-LR or signed LR'],
+  );
+}
+
 const podDecided = (load: StageRuleLoad) =>
   need([!!load.podFileKey, 'POD'], [load.podStatus === 'accepted', 'POD accepted']);
 
@@ -334,14 +356,15 @@ export const STAGE_RULES: readonly StageRule[] = [
   },
   {
     // "Truck waits for approval": on a Loadsmart load Loadsmart's Tracking team approves the
-    // invoice, e-way bill and signed LR in the documents register; the last approval moves it.
+    // invoice, e-way bill and signed LR in the documents register (or issues the e-LR itself);
+    // the last of these moves it.
     trigger: 'papers_complete',
     from: ['reached_loading'],
     to: 'loaded',
     routes: ['loadsmart'],
     actors: ['ls_team'],
     requires: (load) => [
-      ...missingLoadingPapers(load),
+      ...missingLoadsmartLoadingPapers(load),
       ...need([!!load.lsPapersApprovedAt, 'papers approved']),
     ],
   },

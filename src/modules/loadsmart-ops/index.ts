@@ -95,6 +95,10 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadPostingService,
   );
   tracking.setNotificationTriggers(deps.notificationTriggers);
+  // Issuing the e-LR can be the last paper in — the load then moves to Loaded.
+  tracking.setElrIssuedHook((tenantId, actor, loadId) =>
+    settlement.moveIfPapersApproved(tenantId, actor, loadId),
+  );
   // The shipper's approval is final: an approved loading-side charge joins a waiting carrier advance.
   shipper.setLoadingChargeApprovedHook((loadId, chargeId) =>
     tracking.attachChargeToWaitingAdvance(loadId, chargeId),
