@@ -3,7 +3,10 @@ import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import { MessageLogEntity } from '../entities/message-log.entity';
 import {
   ASKS_FOR_VARIABLE,
+  FLOW_FORM_TEMPLATE_KEYS,
+  FLOW_TOKEN_FIELD,
   LAST_ASK_WINDOW_MS,
+  MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
   MEMO_ID_VARIABLE,
   RATE_REQUEST_TEMPLATE_KEY,
@@ -326,7 +329,16 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     inbound: WhatsappInboundEntity,
     senderIdentity: SenderIdentity,
   ): Promise<InboundResolutionPatch | InboundRetry> {
-    const answeredMessage = await this.findAnsweredMessage(inbound);
+    const answeredByContext = await this.findAnsweredMessage(inbound);
+    const answeredByToken = answeredByContext ? null : await this.findFormMessageByToken(inbound);
+    const answeredMessage =
+      answeredByContext ??
+      answeredByToken ??
+      (await this.findFormMessageAsked(inbound, senderIdentity));
+    // How the form was matched: by the message it answers (replyMsgId or our flow_token), or
+    // (neither) by the last ask.
+    const routingMethod =
+      answeredByContext || answeredByToken || inbound.contextMessageId ? 'context_id' : 'last_ask';
     if (!answeredMessage && inbound.contextMessageId) {
       // Its message's WAMID may not be in yet, as with a tap.
       const retry = this.waitForTappedMessage(inbound);
@@ -351,7 +363,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       const outcome: ActionOutcome = this.actions.applyReceiverForm
         ? await this.actions.applyReceiverForm(context, parseReceiverForm(inbound.flowResponse))
         : { resolution: 'needs_review', note: 'receiver forms are not taken on WhatsApp' };
-      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isNewTruckForm && context) {
       // LS_N_0108 Send new truck: the truck on the load is replaced and VAHAN runs again.
@@ -364,7 +376,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
               note: 'new truck form without a truck number we can read',
               confirmationText: REPLY_TEXTS.truckFormNotReadable,
             };
-      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isTruckForm && context) {
       // LS_N_0120: submitting the truck number is the acceptance (VAHAN checks the truck).
@@ -379,11 +391,11 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
           context,
           senderIdentity,
           inbound.id,
-          'context_id',
+          routingMethod,
         );
       }
       const outcome = await this.actions.applyTruck(context, truckNumber, inbound);
-      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (!context || !this.actions.applyRateForm) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
@@ -394,7 +406,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       parseRateForm(inbound.flowResponse),
       inbound,
     );
-    return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+    return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
   }
 
   // ---------------------------------------------------------------- typed values, attachments
@@ -766,6 +778,32 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     return inbound.contextMessageId
       ? this.store.findMessageLogByProviderMessageId(inbound.contextMessageId)
       : null;
+  }
+
+  /** The form message named by the `flow_token` we put in its button: our message_log id, which
+   *  the form returns in its answer. Null when the token is Meta's default ("unused") or no id. */
+  private async findFormMessageByToken(
+    inbound: WhatsappInboundEntity,
+  ): Promise<MessageLogEntity | null> {
+    const token = inbound.flowResponse?.[FLOW_TOKEN_FIELD];
+    if (typeof token !== 'string' || !MESSAGE_LOG_ID_PATTERN.test(token)) return null;
+    return this.store.findMessageLogById(token);
+  }
+
+  /** MSG91 sends no `replyMsgId` on a Flow submission (seen live 4 Dec) and `flow_token` is
+   *  "unused", so the form answers the newest form message we sent this sender within
+   *  LAST_ASK_WINDOW_MS (C13: otherwise the last load messaged to that number). */
+  private async findFormMessageAsked(
+    inbound: WhatsappInboundEntity,
+    senderIdentity: SenderIdentity,
+  ): Promise<MessageLogEntity | null> {
+    if (inbound.contextMessageId) return null;
+    const since = new Date(this.now().getTime() - LAST_ASK_WINDOW_MS);
+    const recent = await this.store.findRecentLoadMessagesTo(senderIdentity.phone, since);
+    return (
+      recent.find((log) => log.templateKey && FLOW_FORM_TEMPLATE_KEYS.includes(log.templateKey)) ??
+      null
+    );
   }
 
   /** Wait again while the tap is younger than TAPPED_MESSAGE_WAIT.windowMs (from when we stored
