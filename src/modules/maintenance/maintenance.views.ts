@@ -5,6 +5,7 @@ import { elapsedDaysHours } from './calculations/dates';
 import { ServiceDueResult } from './calculations/service-due';
 import { JobCostInput } from './maintenance.interface';
 import { ServiceType, TyreWorkAction } from './maintenance.types';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 
 const toNumber = (value: string | null): number | null => (value === null ? null : Number(value));
 
@@ -14,7 +15,7 @@ export function toVehicleSummary(vehicle: VehicleEntity) {
     id: vehicle.id,
     registrationNumber: vehicle.registrationNumber,
     makeModel: vehicle.makeModel ?? null,
-    truckTypeName: vehicle.truckType?.name ?? null,
+    truckTypeName: truckTypeDisplayLabel(vehicle.truckType?.name),
     status: vehicle.status,
   };
 }

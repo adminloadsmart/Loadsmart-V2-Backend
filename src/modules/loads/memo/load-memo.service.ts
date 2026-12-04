@@ -46,6 +46,7 @@ import type {
   DriverLicenceLookup,
   DriverOnRecord,
 } from '../core/tracking-source.hook';
+import { truckTypeDisplayLabel } from '../../masters/transporter/transporter-truck.constants';
 
 /** A sent memo past its hour is expired, whatever the row still says. */
 export function effectiveMemoStatus(memo: LoadMemoEntity, now: Date): MemoStatus {
@@ -537,8 +538,8 @@ export class LoadMemoService {
         loadCode: load.code,
         shipperName,
         ...memoRoute(detail ?? load),
-        truckType: detail?.truckType?.name ?? load.feetWheels ?? null,
-        transporterName: detail?.transporter?.name ?? null,
+        truckType: truckTypeDisplayLabel(detail?.truckType?.name) ?? load.feetWheels ?? null,
+        transporterName: memoTransporterName(load, detail?.transporter?.name),
         vehicleNumber,
         driverName,
         driverMobile: driverNumber,
@@ -1318,18 +1319,45 @@ type AddressParts = {
   pinCode?: string | null;
 };
 
-/** "Plot 66, Focal Point, Rajpura, Punjab – 140401" — a point's address on one line. */
-function addressLine(point: AddressParts | null | undefined): {
+/** Who carries the load, as the shipper knows them: the awarded transporter; Loadsmart on a
+ *  Loadsmart load (the shipper never sees Loadsmart's broker); "Own fleet" for the shipper's own
+ *  truck. */
+export function memoTransporterName(load: LoadEntity, transporterName: string | null | undefined) {
+  if (transporterName) return transporterName;
+  if (isLoadsmartLoad(load)) return 'Loadsmart';
+  if (load.route === 'own_fleet') return 'Own fleet';
+  return null;
+}
+
+/** Spacing, punctuation and case don't make a place different: "A.J.Exports" = "AJ Exports". */
+const placeKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** "Plot 66, Focal Point, Rajpura, Punjab – 140401" — a point's address on one line. A point
+ *  saved from a master often repeats its name as line 1 and locality ("A.J.Exports, A.J.Exports,
+ *  A.J.Exports"): line 1 or the locality is left out when an earlier part already says it, a
+ *  city, state or PIN when it repeats one exactly. */
+export function addressLine(point: AddressParts | null | undefined): {
   city: string | null;
   full: string | null;
 } {
   if (!point) return { city: null, full: null };
-  const join = (parts: (string | null | undefined)[], sep: string) =>
-    parts.filter((part) => part && part.trim()).join(sep);
-  const name = point.label ?? point.title ?? null;
-  const street = join([point.addressLine1, point.areaLocality, point.city], ', ');
-  const region = join([point.state, point.pinCode], ' – ');
-  const full = join([name, street, region], ', ');
+  const said: string[] = [];
+  const fresh = (part: string | null | undefined, contained = false): string | null => {
+    const text = part?.trim();
+    const key = text ? placeKey(text) : '';
+    const repeats = (earlier: string) => earlier === key || (contained && earlier.includes(key));
+    if (!text || !key || said.some(repeats)) return null;
+    said.push(key);
+    return text;
+  };
+  const join = (parts: (string | null)[], sep: string) => parts.filter(Boolean).join(sep);
+  const name = fresh(point.label ?? point.title);
+  const street = join(
+    [fresh(point.addressLine1, true), fresh(point.areaLocality, true), fresh(point.city)],
+    ', ',
+  );
+  const region = join([fresh(point.state), fresh(point.pinCode)], ' – ');
+  const full = join([name, street || null, region || null], ', ');
   return { city: point.city ?? null, full: full || null };
 }
 

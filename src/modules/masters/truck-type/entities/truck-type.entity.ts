@@ -1,4 +1,5 @@
 import {
+  AfterLoad,
   Entity,
   Column,
   PrimaryGeneratedColumn,
@@ -8,6 +9,7 @@ import {
   OneToMany,
 } from 'typeorm';
 import { VehicleEntity } from '../../vehicle/entities/vehicle.entity';
+import { truckTypeDisplayLabel } from '../../transporter/transporter-truck.constants';
 import { TRUCK_BODY_TYPES, TruckBodyType } from '../truck-type.types';
 
 /**
@@ -57,6 +59,15 @@ export class TruckTypeEntity {
     nullable: true,
   })
   deckVolumeCubicMeters!: string | null;
+
+  /** Not stored: how the type is shown everywhere, "Open · 12 T · 20 ft" (truckTypeDisplayLabel).
+   *  Screens show this; `name` stays the key and still spells out the tyres. */
+  label!: string;
+
+  @AfterLoad()
+  setLabel(): void {
+    this.label = truckTypeDisplayLabel(this.name);
+  }
 
   /** Backs the "IN FLEET" column — see truck-type.repository.ts's use of loadRelationCountAndMap. */
   @OneToMany(() => VehicleEntity, (vehicle) => vehicle.truckType)

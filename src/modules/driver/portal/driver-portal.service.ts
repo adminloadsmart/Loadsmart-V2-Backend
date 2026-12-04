@@ -44,6 +44,7 @@ import { NotificationEntity } from '../../notifications/notifications.entity';
 import { renderStoredDriverMessage } from '../../notifications/driver-notification-content';
 import { podCardLoadOf, podCardLoadRefOf, podCardStateOf } from './pod-card';
 import { tripCardRefOf, tripCardStateOf } from './trip-card';
+import { truckTypeDisplayLabel } from '../../masters/transporter/transporter-truck.constants';
 
 /** The invitationId an invite card carries; null on any other notification. */
 function invitationIdOf(notification: NotificationEntity): string | null {
@@ -217,7 +218,7 @@ export class DriverPortalService {
         };
         vehicle = {
           registrationNumber: activeLink.vehicle.registrationNumber,
-          type: activeLink.vehicle.truckType?.name ?? null,
+          type: truckTypeDisplayLabel(activeLink.vehicle.truckType?.name),
           insuranceValidTill: latestByExpiry('insurance'),
           fitnessValidTill: latestByExpiry('fitness'),
         };

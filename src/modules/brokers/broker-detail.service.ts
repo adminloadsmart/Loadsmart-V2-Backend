@@ -19,6 +19,7 @@ import type {
   BrokerDocumentInput,
   UpdateBrokerInput,
 } from './broker.validators';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 
 const RECENT_LOADS = 5;
 const CANCELLED_WINDOW_DAYS = 90;
@@ -521,7 +522,7 @@ function toRecentLoad(row: RecentLoadRow): BrokerRecentLoad {
     fromCity: row.fromCity,
     toCity: row.toCity,
     vehicleNumber: row.vehicleNumber,
-    truckType: row.truckTypeName,
+    truckType: truckTypeDisplayLabel(row.truckTypeName),
     carrierTrip: row.carrierTrip === null ? null : Number(row.carrierTrip),
     originalPod: row.podStatus
       ? {

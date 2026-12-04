@@ -22,7 +22,7 @@ export interface CreateTruckTypeData {
 }
 
 /** The list view — each row plus how many vehicles currently reference it (truck-type.service.ts's delete guard). The `vehicles` relation itself is dropped; only the count is exposed. */
-export type TruckTypeWithVehicleCount = Omit<TruckTypeEntity, 'vehicles'> & {
+export type TruckTypeWithVehicleCount = Omit<TruckTypeEntity, 'vehicles' | 'setLabel'> & {
   vehicleCount: number;
 };
 

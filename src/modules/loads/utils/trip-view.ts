@@ -26,6 +26,7 @@ export interface AmountDue {
   amount: string;
 }
 import { stagePathFor } from './load-stages';
+import { truckTypeDisplayLabel } from '../../masters/transporter/transporter-truck.constants';
 
 /**
  * Pure, stateless projections of a LoadEntity onto the Trips Home-page row, the trip-detail
@@ -56,7 +57,7 @@ function buildVehicleDetails(load: LoadEntity): TripVehicleDetails | null {
   if (!load.vehicleNumber && !load.vehicle && !load.truckType) return null;
   return {
     registrationNumber: load.vehicleNumber,
-    type: load.vehicle?.truckType?.name ?? load.truckType?.name ?? null,
+    type: truckTypeDisplayLabel(load.vehicle?.truckType?.name ?? load.truckType?.name),
     bodyType: load.vehicle?.bodyType ?? null,
     fuelType: load.vehicle?.fuelType ?? null,
     capacityTons: load.vehicle?.capacityTons ?? null,
