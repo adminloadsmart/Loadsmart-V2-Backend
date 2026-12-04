@@ -51,10 +51,7 @@ import { buildPostMessage } from './utils/post-message';
 import { driverUnavailableReason } from './utils/driver-availability';
 import { LoadEventNotifier } from '../../notifications/notifications.interface';
 import { describeMatch, routeOf } from '../../lane-matching/lane-match-rules';
-import type {
-  LaneMatchService,
-  TransporterLaneMatch,
-} from '../../lane-matching/lane-match.service';
+import type { LaneMatchService } from '../../lane-matching/lane-match.service';
 import {
   AssignmentComplianceService,
   assignmentBlockedError,
@@ -109,8 +106,8 @@ export interface PostLoadResult {
   complianceWarnings: string[];
   /** True when an earlier request with the same idempotency key already posted this load. */
   duplicate: boolean;
-  /** Market fleet: the transporters the load went to, and why ("Runs Pune → Delhi"). Empty when
-   *  none of the shipper's transporters runs the lane — the shipper is told. */
+  /** Market fleet: the transporters the load went to (only those the shipper picked), and why
+   *  ("Runs Pune → Delhi", or "Picked by you" off the lane). Empty when it went to Loadsmart only. */
   laneMatches?: { transporterId: string; name: string; reason: string }[];
 }
 
@@ -243,22 +240,32 @@ export class LoadPostingService {
       let assignedDriverName: string | null = null;
       let complianceWarnings: string[] = [];
 
-      let laneMatches: TransporterLaneMatch[] = [];
+      let laneMatches: { transporterId: string; name: string; reason: string }[] = [];
       if (input.mode === 'market_fleet') {
-        // The transporters the shipper ticked get the load. With none ticked, it goes to the
-        // shipper's transporters whose lane covers it (runs the lane, or the load lies on its way).
-        laneMatches = this.transporterMatcher
-          ? await this.transporterMatcher.matchTransporters(
-              tenantId,
-              routeOf(pickup.address, drop.address),
-            )
+        // Only the transporters the shipper ticked get the load. With none ticked it goes to
+        // Loadsmart alone — we never add transporters on our own.
+        transporters = input.transporterIds?.length
+          ? await this.repository.findActiveTransporters(tenantId, [
+              ...new Set(input.transporterIds),
+            ])
           : [];
-        transporters = await this.repository.findActiveTransporters(
-          tenantId,
-          input.transporterIds?.length
-            ? [...new Set(input.transporterIds)]
-            : laneMatches.map((match) => match.transporterId),
-        );
+        // `laneMatches` in the response lists who actually got it (the post toast counts them);
+        // a ticked transporter on the lane keeps its lane reason.
+        const onLane =
+          transporters.length && this.transporterMatcher
+            ? await this.transporterMatcher.matchTransporters(
+                tenantId,
+                routeOf(pickup.address, drop.address),
+              )
+            : [];
+        laneMatches = transporters.map((transporter) => {
+          const match = onLane.find((item) => item.transporterId === transporter.id);
+          return {
+            transporterId: transporter.id,
+            name: transporter.name,
+            reason: match ? describeMatch(match.match) : 'Picked by you',
+          };
+        });
       } else if (input.mode === 'indent') {
         const contract = await this.assertIndentContract(tenantId, pickup, drop, input);
         transporters = [contract.transporter];
@@ -567,11 +574,7 @@ export class LoadPostingService {
         duplicate: false,
         ...(input.mode === 'market_fleet'
           ? {
-              laneMatches: laneMatches.map((match) => ({
-                transporterId: match.transporterId,
-                name: match.name,
-                reason: describeMatch(match.match),
-              })),
+              laneMatches,
             }
           : {}),
       };

@@ -89,8 +89,8 @@ export interface PostLoadInput {
   vehicleId?: string;
   /** Own fleet: a driver other than the truck's linked one — must be idle. */
   driverId?: string;
-  /** Ignored: a market load goes to the transporters on its lane (lane-matching). Still accepted
-   *  so older clients keep working. */
+  /** Market fleet: the shipper's transporters who get the load. None means Loadsmart only — the
+   *  load is never sent to transporters the shipper did not pick. */
   transporterIds?: string[];
   /** Indent: the one contracted transporter. */
   transporterId?: string;
