@@ -606,6 +606,38 @@ describe('KYC reviewers are Approval/Admin team members acting in their assigned
     );
   });
 
+  it('will not approve a shipper without a KYC verifier and a salesperson', async () => {
+    const ready = { ...org, physicalKycApprovedAt: new Date(), referralCodeId: null };
+    await expect(
+      adminServiceWith({
+        ...ready,
+        onlineKycVerifierId: null,
+        salesUserId: null,
+      }).approveOrganization(owner, 'org-1'),
+    ).rejects.toThrow('Cannot approve: assign a KYC verifier and a salesperson first');
+    await expect(
+      adminServiceWith({ ...ready, salesUserId: null }).approveOrganization(owner, 'org-1'),
+    ).rejects.toThrow('Cannot approve: assign a salesperson first');
+    // A referral code's owner counts as the salesperson.
+    await expect(
+      adminServiceWith({
+        ...ready,
+        salesUserId: null,
+        referralCode: { ownerUserId: 'sales-1' },
+      }).approveOrganization(owner, 'org-1'),
+    ).rejects.not.toThrow(/salesperson/);
+  });
+
+  it('only lets a Sales team member be the salesperson', async () => {
+    for (const team of ['ls_approval', 'ls_admin', 'ls_tracking']) {
+      await expect(
+        adminServiceWith(org, member('cand', team)).assignSalesperson(owner, 'org-1', {
+          userId: 'cand',
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
+  });
+
   it('lets the Admin team see the whole queue and act on any org (kyc.oversee)', async () => {
     const adminMember = actor('ls_admin', bundleOf('ls_admin'), 'admin-1');
     const unassigned = { ...org, onlineKycVerifierId: 'someone', physicalKycAgentId: null };

@@ -112,6 +112,18 @@ export class DriverImportService {
 
       const input = result.data.body as OnboardDriverInput;
       const errors: DriverImportRowError[] = [];
+      // The Add Driver form makes the emergency contact mandatory (a name and a number to call);
+      // a row without it is not added either.
+      for (const [key, label] of [
+        ['emergencyContactName', 'Emergency contact name'],
+        ['emergencyContactPhone', 'Emergency contact phone'],
+      ] as const) {
+        if (!String(input[key] ?? '').trim()) {
+          errors.push(
+            rowError(key, 'missing_required', `${label} is required, as on the Add Driver form`),
+          );
+        }
+      }
       const firstPhoneRow = phones.get(input.phoneNumber);
       if (firstPhoneRow !== undefined)
         errors.push(

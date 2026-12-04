@@ -94,6 +94,15 @@ export class AdminController {
     respond(res, organization);
   };
 
+  assignSalesperson = async (req: Request<OrganizationParams>, res: Response) => {
+    const organization = await this.adminService.assignSalesperson(
+      req.user!,
+      req.params.organizationId,
+      req.body as AssignReviewerInput,
+    );
+    respond(res, organization);
+  };
+
   assignPhysicalAgent = async (req: Request<OrganizationParams>, res: Response) => {
     const organization = await this.adminService.assignPhysicalAgent(
       req.user!,

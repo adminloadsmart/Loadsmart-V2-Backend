@@ -11,6 +11,7 @@ import { OrganizationDocumentVerificationService } from '../organization/organiz
 import { OrganizationJourneyStageService } from '../organization/organization-journey-stage.service';
 import {
   OrganizationEntity,
+  salesUserIdOf,
   OrganizationJourneyStage,
 } from '../organization/entities/organization.entity';
 import { OrganizationDocumentEntity } from '../organization/entities/organization-document.entity';
@@ -608,6 +609,39 @@ export class AdminService {
     }
   }
 
+  /** The shipper's salesperson — a Sales team member (salesperson or ASM). Admin assigns it any
+   *  time (also after approval, from the Shippers master); it overrides the referral code's owner.
+   *  Approval needs one (approveOrganization). */
+  async assignSalesperson(
+    actingUser: AuthenticatedUser,
+    organizationId: string,
+    input: AssignReviewerInput,
+  ) {
+    try {
+      const existing = await this.organizationService.getOrganizationStatus(organizationId);
+      const target = await this.authService.getUserById(input.userId);
+      if (target.tenantId !== null || target.role.name !== SALES_ROLE) {
+        throw new ValidationError(
+          `User ${input.userId} must be on the Sales team (salesperson or ASM)`,
+        );
+      }
+      await this.organizationService.updateOrganization(organizationId, {
+        salesUserId: input.userId,
+      });
+      await this.auditService.log({
+        tenantId: organizationId,
+        userId: actingUser.id,
+        action: 'ORGANIZATION_SALESPERSON_ASSIGNED',
+        resourceType: 'organization',
+        oldData: { salesUserId: existing.salesUserId },
+        newData: { salesUserId: input.userId },
+      });
+      return await this.organizationService.getOrganizationStatus(organizationId);
+    } catch (error) {
+      rethrow(error, 'Failed to assign the salesperson');
+    }
+  }
+
   private async assignReviewer(
     actingUser: AuthenticatedUser,
     organizationId: string,
@@ -714,6 +748,15 @@ export class AdminService {
     try {
       const organization = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, organization, 'online');
+      // Nobody gets platform access without a KYC verifier who owns the review and a salesperson
+      // who owns the account.
+      const missing = [
+        organization.onlineKycVerifierId ? null : 'a KYC verifier',
+        salesUserIdOf(organization) ? null : 'a salesperson',
+      ].filter(Boolean);
+      if (missing.length) {
+        throw new ValidationError(`Cannot approve: assign ${missing.join(' and ')} first`);
+      }
       await this.assertDocumentsVerified(organizationId);
       // A shipper who signed up with a referral code skips physical KYC (no field agent, no visit).
       if (!skipsPhysicalKyc(organization) && !organization.physicalKycApprovedAt) {

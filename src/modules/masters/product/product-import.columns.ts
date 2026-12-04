@@ -1,7 +1,6 @@
 import { enumOptions, ImportColumn, topColumn } from '../../../shared/import/columns';
 import {
   PRODUCT_CLASSIFICATIONS,
-  PRODUCT_CONVERSION_MODELS,
   PRODUCT_DIMENSION_UNITS,
   PRODUCT_PACKAGINGS,
   PRODUCT_UNITS,
@@ -94,21 +93,33 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
   column('weightUnit', 'Weight Unit', 'text', 'Up to 30 characters, e.g. kg, MT', 'kg', {
     aliases: ['weightmeasurementunit'],
   }),
-  column('length', 'Length', 'number', 'Positive number, in the Dimension Unit', 6),
-  column('width', 'Width', 'number', 'Positive number, in the Dimension Unit', 0.5),
-  column('height', 'Height', 'number', 'Positive number, in the Dimension Unit', 0.5),
+  // U39: all three sides or none (a row with only some is refused, naming the missing ones).
+  column(
+    'length',
+    'Length',
+    'number',
+    'Positive number in the Dimension Unit — with Width and Height, or all blank',
+    6,
+  ),
+  column(
+    'width',
+    'Width',
+    'number',
+    'Positive number in the Dimension Unit — with Length and Height, or all blank',
+    0.5,
+  ),
+  column(
+    'height',
+    'Height',
+    'number',
+    'Positive number in the Dimension Unit — with Length and Width, or all blank',
+    0.5,
+  ),
   column('dimensionUnit', 'Dimension Unit', 'enum', 'm, cm, ft or in (default m)', 'm', {
     options: enumOptions(PRODUCT_DIMENSION_UNITS, { m: 'm', cm: 'cm', ft: 'ft', in: 'in' }),
     aliases: ['scaleunit'],
   }),
-  column(
-    'conversionModel',
-    'Conversion Model',
-    'enum',
-    'Surface road (1:4000) or Express air (1:6000); default Surface road',
-    'Surface road',
-    { options: enumOptions(PRODUCT_CONVERSION_MODELS) },
-  ),
+  // No Conversion Model column: road freight only (1:4000), set automatically with the sides.
   column('dimensions', 'Dimensions', 'text', 'Free text, up to 100 characters', '6 × 0.5 × 0.5 m', {
     aliases: ['dimension', 'size'],
   }),
