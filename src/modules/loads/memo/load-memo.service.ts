@@ -527,13 +527,18 @@ export class LoadMemoService {
       throw new ConflictError('Name the truck and driver before the load memo');
     }
     const attachments = await this.driverAttachments(load);
+    const [detail, shipperName] = await Promise.all([
+      this.loadRepository.findDetailById(load.tenantId, load.id),
+      this.loadRepository.findShipperName(load.tenantId),
+    ]);
     const pdf = await renderMemoPdf({
       ...buildMemoPdfContent({
         ...memo,
         loadCode: load.code,
-        transporterName:
-          (await this.loadRepository.findDetailById(load.tenantId, load.id))?.transporter?.name ??
-          null,
+        shipperName,
+        ...memoRoute(detail ?? load),
+        truckType: detail?.truckType?.name ?? load.feetWheels ?? null,
+        transporterName: detail?.transporter?.name ?? null,
         vehicleNumber,
         driverName,
         driverMobile: driverNumber,
@@ -1301,4 +1306,48 @@ export class LoadMemoService {
       rethrow(error, 'Failed to accept the load memo');
     }
   }
+}
+
+type AddressParts = {
+  label?: string | null;
+  title?: string | null;
+  addressLine1?: string | null;
+  areaLocality?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pinCode?: string | null;
+};
+
+/** "Plot 66, Focal Point, Rajpura, Punjab – 140401" — a point's address on one line. */
+function addressLine(point: AddressParts | null | undefined): {
+  city: string | null;
+  full: string | null;
+} {
+  if (!point) return { city: null, full: null };
+  const join = (parts: (string | null | undefined)[], sep: string) =>
+    parts.filter((part) => part && part.trim()).join(sep);
+  const name = point.label ?? point.title ?? null;
+  const street = join([point.addressLine1, point.areaLocality, point.city], ', ');
+  const region = join([point.state, point.pinCode], ' – ');
+  const full = join([name, street, region], ', ');
+  return { city: point.city ?? null, full: full || null };
+}
+
+/** The memo's From, To and reporting time: the posting's (Post a Load), else the requisition's
+ *  loading and delivery points (a dispatch-planned load). */
+function memoRoute(load: LoadEntity): {
+  from: { city: string | null; full: string | null };
+  to: { city: string | null; full: string | null };
+  reportingAt: Date | null;
+} {
+  const posting = load.posting;
+  const requisition = load.requisition;
+  const reportingDay = requisition?.pickupDate
+    ? new Date(`${requisition.pickupDate}T00:00:00+05:30`)
+    : null;
+  return {
+    from: addressLine(posting?.pickupAddress ?? requisition?.loadingPoint),
+    to: addressLine(posting?.dropAddress ?? requisition?.customerDeliveryPoint),
+    reportingAt: posting?.pickupAt ? new Date(posting.pickupAt) : reportingDay,
+  };
 }
