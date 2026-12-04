@@ -1041,6 +1041,7 @@ export class LoadMemoService {
       });
       // MEMO-02 first: it is addressed from the award that is about to come off.
       await this.notifyParties?.({ kind: 'memo_rejected', tenantId, loadId, memoId: memo.id });
+      await this.onLoadEvent?.({ kind: 'memo_rejected', tenantId, loadId, memoId: memo.id });
       await this.releaseAward?.(tenantId, actorId, loadId, actorType);
       return this.toView({ ...memo, ...rejection, status: 'rejected' }, now);
     } catch (error) {
