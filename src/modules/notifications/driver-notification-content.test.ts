@@ -100,29 +100,19 @@ describe('renderDriverMessage', () => {
     );
   });
 
-  it('renders the POD reminder with and without a vehicle number', () => {
-    expect(
-      renderDriverMessage(
-        {
-          type: 'driver.trip.pod_reminder',
-          params: { loadId: 'load-id-1', loadCode: 'LOAD-1', vehicleNumber: null },
-        },
-        'en',
-      ).body,
-    ).toBe(
-      'Load LOAD-1 is at the unloading point. Upload the POD front and back once unloading is done.',
-    );
-    expect(
-      renderDriverMessage(
-        {
-          type: 'driver.trip.pod_reminder',
-          params: { loadId: 'load-id-1', loadCode: 'LOAD-1', vehicleNumber: 'RJ14' },
-        },
-        'hi',
-      ).body,
-    ).toBe(
-      'लोड LOAD-1 (RJ14) अनलोडिंग पॉइंट पर है। अनलोडिंग पूरी होने के बाद POD के आगे और पीछे की फोटो अपलोड करें।',
-    );
+  it('renders LS_N_0132 Send the POD in English and Hindi', () => {
+    const message = {
+      type: 'driver.trip.pod_reminder' as const,
+      params: { loadId: 'load-id-1', loadCode: 'LOAD-1', vehicleNumber: 'RJ14' },
+    };
+    expect(renderDriverMessage(message, 'en')).toEqual({
+      title: 'Send the POD',
+      body: 'After unloading, take photos of the POD, front and back.',
+    });
+    expect(renderDriverMessage(message, 'hi')).toEqual({
+      title: 'POD भेजें',
+      body: 'अनलोडिंग के बाद POD के आगे और पीछे की फोटो लें।',
+    });
   });
 });
 

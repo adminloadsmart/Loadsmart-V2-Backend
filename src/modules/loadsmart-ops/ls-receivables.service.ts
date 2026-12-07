@@ -41,9 +41,9 @@ import {
   gstRows,
   placeOfSupplyLabel,
   reconcile,
+  gstView,
+  type InvoiceGstView,
 } from './billing-rules';
-import type { GstSplit } from './billing-rules';
-import { GST_STATE_CODES } from '../../shared/constants/gst-state-codes';
 import { tripAmount } from './loadsmart-rules';
 import { shipperAdvanceCharges, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { attachPaymentProof } from './ls-payment-proof';
@@ -89,7 +89,8 @@ export interface LoadReceiptInput {
   paymentType: 'advance' | 'balance';
   amount: number;
   receivedOn: string;
-  utrReference: string;
+  /** Optional only with loadPaymentId — the shipper's reported UTR is used then. */
+  utrReference?: string;
   paidThrough?: ReceiptChannel;
   proofFileKey?: string;
   tdsCut?: number;
@@ -142,6 +143,11 @@ interface ReceivableFacts {
 }
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/** A payment the shipper sent from the app — anything Receivables did not record and verify in
+ *  one go (its own advance has recordedBy === verifiedBy). */
+const reportedByShipper = (payment: LoadPaymentEntity) =>
+  payment.verificationStatus !== 'verified' || payment.recordedBy !== payment.verifiedBy;
 const BOARD_CAP = 1000;
 
 export interface UnclaimedInput {
@@ -164,40 +170,6 @@ export interface InvoicePreview {
   gstTreatmentSource: GstTreatmentSource;
   /** CGST + SGST or IGST with the place of supply, ready to show (null without a draft). */
   gst: InvoiceGstView | null;
-}
-
-/** The invoice's GST as the screen shows it — the split rows, never a single "GST" line. */
-export interface InvoiceGstView {
-  percent: number;
-  taxable: number;
-  /** CGST + SGST, or IGST. */
-  amount: number;
-  /** The invoice total (GST left out under reverse charge). */
-  invoiceTotal: number;
-  interState: boolean;
-  reverseCharge: boolean;
-  placeOfSupply: { code: string; name: string | null; label: string };
-  rows: { label: string; percent: number; amount: number }[];
-}
-
-function gstView(
-  split: GstSplit,
-  amounts: { percent: number; taxable: number; gst: number; total: number },
-): InvoiceGstView {
-  return {
-    percent: amounts.percent,
-    taxable: amounts.taxable,
-    amount: amounts.gst,
-    invoiceTotal: amounts.total,
-    interState: split.interState,
-    reverseCharge: split.reverseCharge,
-    placeOfSupply: {
-      code: split.placeOfSupply,
-      name: split.placeOfSupplyName ?? GST_STATE_CODES[split.placeOfSupply] ?? null,
-      label: placeOfSupplyLabel(split),
-    },
-    rows: gstRows(split, amounts.percent),
-  };
 }
 
 /**
@@ -496,12 +468,28 @@ export class LsReceivablesService extends LsServiceBase {
     }
   }
 
-  /** How the invoice went and when the shipper received it — "receipt date sets the due date". */
+  /** How the invoice went and when the shipper received it — "receipt date sets the due date".
+   *  Generating it already sends it in the app; this records, once, that it went another way
+   *  (email, WhatsApp, courier) and when the shipper got it. Not once the invoice is settled. */
   async recordDelivery(actorId: string, invoiceId: string, input: InvoiceDeliveryInput) {
     try {
       const invoice = await this.assertInvoice(invoiceId);
       if (input.via === undefined && input.receivedOn === undefined) {
         throw new ValidationError('Say how it was sent or when the shipper received it');
+      }
+      if (INVOICE_SETTLED_STATUSES.includes(invoice.status)) {
+        throw new ConflictError(`This invoice is already ${invoice.status.replace('_', ' ')}`);
+      }
+      if (invoice.sentVia && invoice.sentVia !== 'app') {
+        throw new ConflictError(
+          `This invoice is already recorded as sent by ${invoice.sentVia}` +
+            (invoice.receivedOn ? `, received ${invoice.receivedOn}` : ''),
+        );
+      }
+      if (invoice.sentVia === 'app' && (input.via ?? 'app') === 'app') {
+        throw new ConflictError(
+          'This invoice already went to the shipper in the app when it was generated',
+        );
       }
       const now = this.now();
       const receivedOn =
@@ -558,6 +546,8 @@ export class LsReceivablesService extends LsServiceBase {
       if (input.shortfallReason === 'other' && !input.shortfallNote?.trim()) {
         throw new ValidationError('Add a note for a shortfall under "other"');
       }
+      // Receivables' own payment advice is filed on the load; the shipper's already is.
+      const ownProof = input.proofFileKey;
       if (input.loadPaymentId) {
         const payment = await this.loadPaymentRepository.findById(
           invoice.tenantId,
@@ -568,9 +558,15 @@ export class LsReceivablesService extends LsServiceBase {
         if (payment.verificationStatus !== 'pending') {
           throw new ConflictError('That reported payment is already matched');
         }
+        // Verifying what the shipper sent: its UTR and payment advice carry over to the receipt
+        // unless Receivables typed or uploaded their own.
+        input = {
+          ...input,
+          utrReference: input.utrReference?.trim() || payment.utrReference || undefined,
+          proofFileKey: input.proofFileKey ?? payment.proofFileKey ?? undefined,
+        };
       }
-      if (input.proofFileKey)
-        await this.fileProof(actorId, invoice.tenantId, invoice.loadId, input.proofFileKey);
+      if (ownProof) await this.fileProof(actorId, invoice.tenantId, invoice.loadId, ownProof);
       return await this.saveReceipt(actorId, invoice, input, null);
     } catch (error) {
       rethrow(error, 'Failed to record the receipt');
@@ -809,33 +805,51 @@ export class LsReceivablesService extends LsServiceBase {
         paidWith: shipperPaidWith(charge, load),
         includedInInvoice: charge.status === 'approved',
       })),
+      // Advances, the shipper's reported balance still waiting to be matched (or sent back), and
+      // the balance receipts — each with its UTR and payment advice, and who it came from.
       receipts: [
         ...payments
-          .filter((payment) => payment.paymentType === 'advance')
+          .filter(
+            (payment) =>
+              payment.paymentType === 'advance' ||
+              (payment.paymentType === 'balance' && payment.verificationStatus !== 'verified'),
+          )
           .map((payment) => ({
             id: payment.id,
-            paymentType: 'advance' as const,
+            paymentType: payment.paymentType as 'advance' | 'balance',
             amount: Number(payment.amount),
             receivedOn: payment.paymentDate,
             utrReference: payment.utrReference,
             paidThrough: null,
             proofFileKey: payment.proofFileKey,
             verificationStatus: payment.verificationStatus,
+            rejectionReason: payment.rejectionReason,
+            // Receivables' own advance is recorded and verified by the same person at once.
+            source: reportedByShipper(payment) ? ('shipper' as const) : ('receivables' as const),
+            loadPaymentId: reportedByShipper(payment) ? payment.id : null,
             recordedAt: payment.createdAt,
           })),
-        ...receipts.map((receipt) => ({
-          id: receipt.id,
-          paymentType: 'balance' as const,
-          amount: Number(receipt.amount),
-          receivedOn: receipt.receivedOn,
-          utrReference: receipt.utrReference,
-          paidThrough: receipt.paidThrough,
-          proofFileKey: receipt.proofFileKey,
-          verificationStatus: 'verified' as const,
-          tdsCut: Number(receipt.tdsCut),
-          shortfallReason: receipt.shortfallReason,
-          recordedAt: receipt.createdAt,
-        })),
+        ...receipts.map((receipt) => {
+          const reported = receipt.loadPaymentId
+            ? payments.find((payment) => payment.id === receipt.loadPaymentId)
+            : undefined;
+          return {
+            id: receipt.id,
+            paymentType: 'balance' as const,
+            amount: Number(receipt.amount),
+            receivedOn: receipt.receivedOn,
+            utrReference: receipt.utrReference ?? reported?.utrReference ?? null,
+            paidThrough: receipt.paidThrough,
+            proofFileKey: receipt.proofFileKey ?? reported?.proofFileKey ?? null,
+            verificationStatus: 'verified' as const,
+            rejectionReason: null,
+            source: receipt.loadPaymentId ? ('shipper' as const) : ('receivables' as const),
+            loadPaymentId: receipt.loadPaymentId,
+            tdsCut: Number(receipt.tdsCut),
+            shortfallReason: receipt.shortfallReason,
+            recordedAt: receipt.createdAt,
+          };
+        }),
       ].sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime()),
       // What the shipper reported paying in the app, waiting for Receivables to confirm.
       reportedPayments: payments.filter(
@@ -860,6 +874,9 @@ export class LsReceivablesService extends LsServiceBase {
         },
         issue:
           load.shortageOrDamage && load.shortageOrDamage !== 'none' ? load.shortageOrDamage : null,
+        // The invoice can go out while the claim is open (billing never waits for an issue) —
+        // Receivables is told so before it generates.
+        issueSettled: Boolean(load.deliveryIssueSettledAt),
       },
     };
   }
@@ -934,6 +951,9 @@ export class LsReceivablesService extends LsServiceBase {
         if (!verified) throw new ConflictError('That reported advance is already checked');
         paymentId = reported.id;
       } else {
+        if (!input.utrReference?.trim()) {
+          throw new ValidationError('Add the UTR / transaction ID');
+        }
         const payment = await this.loadPaymentRepository.create({
           tenantId: sourcing.tenantId,
           loadId,

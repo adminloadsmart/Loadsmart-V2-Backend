@@ -111,6 +111,7 @@ import {
   VerifyDriverDlResult,
   DriverInviteSendOptions,
 } from './drivers.interface';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MS_PER_YEAR = 365.25 * MS_PER_DAY;
@@ -668,7 +669,11 @@ function toDriverDetailSections(
             id: primaryLink.vehicle.id,
             registrationNumber: primaryLink.vehicle.registrationNumber,
             truckType: primaryLink.vehicle.truckType
-              ? { id: primaryLink.vehicle.truckType.id, name: primaryLink.vehicle.truckType.name }
+              ? {
+                  id: primaryLink.vehicle.truckType.id,
+                  name: primaryLink.vehicle.truckType.name,
+                  label: truckTypeDisplayLabel(primaryLink.vehicle.truckType.name),
+                }
               : null,
           }
         : null,

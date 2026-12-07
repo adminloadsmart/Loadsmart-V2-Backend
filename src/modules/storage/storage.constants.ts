@@ -34,6 +34,7 @@ export const UPLOAD_PURPOSES = [
   'loads/charge-proof',
   'loads/posting-request',
   'loads/claim-evidence',
+  'loads/debit-note',
 ] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
@@ -61,6 +62,12 @@ export const UPLOAD_POLICIES: Record<UploadPurpose, UploadPolicy> = {
     maxSizeBytes: 25 * 1024 * 1024,
     allowedMimeTypes: ['image/jpeg', 'image/png', 'application/pdf', 'video/mp4'],
     keyPrefix: 'loads/claim-evidence',
+  },
+  // The shipper's debit note for a deduction on a load delivered with issues.
+  'loads/debit-note': {
+    maxSizeBytes: 10 * 1024 * 1024,
+    allowedMimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
+    keyPrefix: 'loads/debit-note',
   },
   'loads/posting-request': {
     maxSizeBytes: 10 * 1024 * 1024,

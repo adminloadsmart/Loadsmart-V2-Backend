@@ -98,6 +98,19 @@ export const hi = {
       title: 'अनुरोध अस्वीकार हुआ',
       body: '{tenantName} से जुड़ने का आपका अनुरोध अस्वीकार कर दिया गया।',
     },
+    // LS_N_0131 — the unloading point, receiver and slot.
+    deliveryPoint: {
+      title: '{unloadingPoint} पर डिलीवर करें',
+      receiver: 'रिसीवर {receiver}।',
+      slot: 'स्लॉट {slot}।',
+      theUnloadingPoint: 'अनलोडिंग पॉइंट',
+    },
+    // LS_N_0133 — the load or its truck was cancelled.
+    tripCancelled: {
+      title: 'ट्रिप रद्द हुई',
+      body: '{loadingPoint} न जाएं। ट्रक {vehicleNumber} की अब ज़रूरत नहीं है।',
+      theLoadingPoint: 'लोडिंग पॉइंट',
+    },
     documentRejected: {
       title: '{docType} फिर से भेजें',
       body: 'फोटो स्वीकार नहीं हुई: {rejectReason}।',
@@ -114,11 +127,10 @@ export const hi = {
       stamped_invoice: 'मुहर लगा इनवॉइस',
       damage_photo: 'नुकसान की फोटो',
     },
+    // LS_N_0132 "Send the POD".
     podReminder: {
-      title: 'E-POD अपलोड करें',
-      body: 'लोड {loadCode} अनलोडिंग पॉइंट पर है। अनलोडिंग पूरी होने के बाद POD के आगे और पीछे की फोटो अपलोड करें।',
-      bodyWithVehicle:
-        'लोड {loadCode} ({vehicleNumber}) अनलोडिंग पॉइंट पर है। अनलोडिंग पूरी होने के बाद POD के आगे और पीछे की फोटो अपलोड करें।',
+      title: 'POD भेजें',
+      body: 'अनलोडिंग के बाद POD के आगे और पीछे की फोटो लें।',
     },
     loadAssigned: {
       title: 'नया लोड असाइन हुआ',

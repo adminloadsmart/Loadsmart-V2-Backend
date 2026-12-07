@@ -103,6 +103,7 @@ describe('Accepting a bid (LS_N_0016)', () => {
       at: NOW,
       vehicleChecked: false,
       driverChecked: false,
+      vehicleVerifiedOnVahan: true,
     });
   });
 

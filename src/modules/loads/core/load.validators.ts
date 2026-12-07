@@ -381,6 +381,7 @@ export const loadValidators = {
         note: z.string().trim().min(1).max(1000),
         hasDeduction: z.boolean().optional(),
         deductionAmount: z.number().positive().max(100_000_000).optional(),
+        debitNoteFileKey: z.string().trim().min(1).max(500).optional(),
       })
       .strict(),
   }),

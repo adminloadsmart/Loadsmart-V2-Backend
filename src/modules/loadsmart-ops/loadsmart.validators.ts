@@ -961,7 +961,8 @@ export const loadsmartValidators = {
         paymentType: z.enum(['advance', 'balance']),
         amount: z.number().positive().max(1_000_000_000),
         receivedOn: isoDateSchema,
-        utrReference: z.string().trim().min(1).max(100),
+        // Left out when confirming a payment the shipper reported: its UTR is used.
+        utrReference: z.string().trim().min(1).max(100).optional(),
         paidThrough: z.enum(RECEIPT_CHANNELS).optional(),
         proofFileKey: z.string().trim().min(1).optional(),
         tdsCut: money.optional(),
@@ -969,7 +970,11 @@ export const loadsmartValidators = {
         shortfallNote: z.string().trim().max(500).optional(),
         loadPaymentId: uuid.optional(),
       })
-      .strict(),
+      .strict()
+      .refine((body) => body.utrReference || body.loadPaymentId, {
+        message: 'Add the UTR / transaction ID',
+        path: ['utrReference'],
+      }),
   }),
   // The original POD sent on from Loadsmart to whoever pays the balance.
   payerPod: z.object({
@@ -1294,6 +1299,12 @@ export const loadsmartValidators = {
   updateLoadStatus: z.object({ params: loadParams, body: updateStatusBody }),
   claimValue: z.object({
     params: loadParams,
-    body: z.object({ claimValue: money, note: z.string().trim().max(500).optional() }).strict(),
+    body: z
+      .object({
+        claimValue: money,
+        note: z.string().trim().max(500).optional(),
+        debitNoteFileKey: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict(),
   }),
 };

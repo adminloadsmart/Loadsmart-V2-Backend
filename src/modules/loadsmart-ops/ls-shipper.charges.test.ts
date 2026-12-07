@@ -24,6 +24,7 @@ function setup(charge: Record<string, unknown>) {
     { getByKey: vi.fn().mockResolvedValue({ downloadUrl: 'url' }) } as never,
     {} as never,
     notifier as never,
+    {} as never,
   );
   const hook = vi.fn().mockResolvedValue(undefined);
   service.setLoadingChargeApprovedHook(hook);

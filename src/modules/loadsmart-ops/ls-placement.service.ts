@@ -24,6 +24,7 @@ import { LoadMemoService } from '../loads/memo/load-memo.service';
 import { SettingsReader } from '../settings/settings.types';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LsServiceBase } from './ls-base';
+import { truckTypeListLabels } from '../masters/transporter/transporter-truck.constants';
 import { LoadsmartRepository } from './loadsmart.repository';
 import type {
   BrokerMatcher,
@@ -272,7 +273,7 @@ export class LsPlacementService extends LsServiceBase {
           const master = masters.find((row) => row.id === broker.brokerId);
           return {
             ...broker,
-            truckTypes: master?.truckSources ?? [],
+            truckTypes: truckTypeListLabels(master?.truckTypes),
             region: master?.base ?? null,
             contactName: master?.truckerName ?? null,
             whatsapp: whatsapp.get(broker.partnerId) ?? null,

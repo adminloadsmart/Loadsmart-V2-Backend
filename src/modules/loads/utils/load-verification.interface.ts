@@ -61,19 +61,19 @@ export interface LoadChecksView {
   driverManualAllowed: boolean;
 }
 
-/** An admin's manual licence check: they saw the licence (the checkbox), plus its validity date if
- *  they read it off the card (an expired date still fails the check). */
+/** An admin's manual licence check: they saw the licence (the checkbox) and read its validity date
+ *  off the card (any date — it is recorded, not judged). */
 export interface ManualDriverCheckInput {
   licenceChecked: true;
-  validUntil?: string;
+  validUntil: string;
   note?: string;
 }
 
-/** An admin's manual truck check while VAHAN is down: the RC checkbox, plus any paper expiry
- *  dates they read off the papers (an expired one still fails the check). */
+/** An admin's manual truck check while VAHAN is down: the RC checkbox, plus every paper's expiry
+ *  date read off the papers (any date — recorded, not judged). */
 export interface ManualTruckCheckInput {
   rcChecked: true;
-  papers?: TruckPapers;
+  papers: Required<TruckPapers>;
   note?: string;
 }
 

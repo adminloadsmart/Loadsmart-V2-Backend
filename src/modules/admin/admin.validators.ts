@@ -8,6 +8,7 @@ import { ALL_TEAM_ROLES, SALES_TYPES, STAFF_TEAMS } from '../../shared/constants
 import { REFERRAL_CODE_REGEX } from '../organization/organization.constants';
 import { REFERRAL_CODE_SETTABLE_STATUSES } from '../organization/referral-code.service';
 import { DATE_FILTERS } from '../../shared/utils/date-filter';
+import { EMPLOYEE_ID_FORMAT_MESSAGE, EMPLOYEE_ID_REGEX } from '../auth/auth.constants';
 import { paginationQuery as pagination } from '../../shared/validators/pagination';
 import { booleanString } from '../../shared/validators/boolean-string';
 
@@ -18,6 +19,17 @@ const organizationDocumentParams = organizationParams.extend({ documentId: uuid 
 const decisionReasonBody = z.object({ reason: z.string().min(1) });
 const referralCodeParams = z.object({ referralCodeId: uuid });
 const trimmed = z.string().trim().min(1);
+// LS5678 — uppercased first so "ls5678" is accepted and stored as LS5678.
+const employeeId = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(EMPLOYEE_ID_REGEX, EMPLOYEE_ID_FORMAT_MESSAGE);
+// The password the admin sets for a team member — they sign in with it (or an OTP).
+const staffPassword = z
+  .string()
+  .min(8, 'Password must be at least 8 characters long')
+  .max(72, 'Password must be at most 72 characters long');
 const staffSalesBody = z
   .object({
     salesType: z.enum(SALES_TYPES),
@@ -138,6 +150,11 @@ export const adminValidators = {
     params: organizationParams,
     body: z.object({ userId: uuid }),
   }),
+  // The shipper's salesperson — a Sales team member (checked in the service).
+  assignSalesperson: z.object({
+    params: organizationParams,
+    body: z.object({ userId: uuid }),
+  }),
 
   // Param-only, same shape as approveOrganization below — the physical agent's approval. See
   // admin.service.ts's approvePhysicalKyc for the gate it enforces.
@@ -159,6 +176,8 @@ export const adminValidators = {
     body: z
       .object({
         fullName: trimmed,
+        employeeId,
+        password: staffPassword,
         phoneNumber: z.string().min(10),
         email: z.string().email(),
         roleId: uuid,
@@ -175,6 +194,8 @@ export const adminValidators = {
     body: z
       .object({
         fullName: trimmed.optional(),
+        employeeId: employeeId.optional(),
+        password: staffPassword.optional(),
         phoneNumber: z.string().min(10).optional(),
         email: z.string().email().optional(),
         roleId: uuid.optional(),

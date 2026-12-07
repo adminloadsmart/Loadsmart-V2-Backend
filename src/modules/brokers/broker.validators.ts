@@ -3,6 +3,10 @@ import { paginationQuery } from '../../shared/validators/pagination';
 import { BROKER_DOCUMENT_TYPES } from './broker-document.entity';
 import { BROKER_DOCUMENT_RULES, normaliseDocumentNumber } from './broker-document.rules';
 import { BROKER_STATUSES } from './broker.types';
+import {
+  truckOptionsQuery,
+  truckTypePickList,
+} from '../masters/transporter/transporter-truck.validators';
 
 const filters = {
   status: z.enum(BROKER_STATUSES).optional(),
@@ -99,6 +103,7 @@ const documentParams = brokerParams.extend({ documentId: z.string().uuid() });
 export const brokerValidators = {
   listBrokers: z.object({ query: paginationQuery.extend(filters) }),
   exportBrokers: z.object({ query: z.object(filters) }),
+  truckOptions: z.object({ query: truckOptionsQuery }),
   getBroker: z.object({ params: brokerParams }),
   /** The broker page's edits: the contact and claimed lane (brokers.brokers) and what Loadsmart
    *  adds (the broker's ls_partners row). Only the fields sent change. */
@@ -126,6 +131,8 @@ export const brokerValidators = {
           .max(100)
           .optional(),
         bank: bank.optional(),
+        /** The truck types they source — the whole list, replaced. */
+        truckTypes: truckTypePickList.optional(),
       })
       .strict()
       .refine((body) => Object.keys(body).length > 0, 'Nothing to update'),

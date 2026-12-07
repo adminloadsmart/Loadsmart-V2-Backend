@@ -19,6 +19,7 @@ import type {
   BrokerDocumentInput,
   UpdateBrokerInput,
 } from './broker.validators';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 
 const RECENT_LOADS = 5;
 const CANCELLED_WINDOW_DAYS = 90;
@@ -278,6 +279,15 @@ export class BrokerDetailService {
                 laneDestinations: input.claimedLane.destinations,
               }
             : {}),
+          ...(input.truckTypes !== undefined
+            ? {
+                truckTypes: input.truckTypes.map(({ bodyType, capacityTons, lengthFt }) => ({
+                  bodyType,
+                  capacityTons,
+                  lengthFt,
+                })),
+              }
+            : {}),
         };
         const partnerData: Partial<LsPartnerEntity> = {
           // The partner's phone is where bids and WhatsApp offers go — keep it the broker's.
@@ -521,7 +531,7 @@ function toRecentLoad(row: RecentLoadRow): BrokerRecentLoad {
     fromCity: row.fromCity,
     toCity: row.toCity,
     vehicleNumber: row.vehicleNumber,
-    truckType: row.truckTypeName,
+    truckType: truckTypeDisplayLabel(row.truckTypeName),
     carrierTrip: row.carrierTrip === null ? null : Number(row.carrierTrip),
     originalPod: row.podStatus
       ? {

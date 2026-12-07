@@ -97,6 +97,19 @@ export const en = {
       title: 'Request declined',
       body: 'Your request to join {tenantName} was declined.',
     },
+    // LS_N_0131 — the unloading point, receiver and slot.
+    deliveryPoint: {
+      title: 'Deliver at {unloadingPoint}',
+      receiver: 'Receiver {receiver}.',
+      slot: 'Slot {slot}.',
+      theUnloadingPoint: 'the unloading point',
+    },
+    // LS_N_0133 — the load or its truck was cancelled.
+    tripCancelled: {
+      title: 'Trip cancelled',
+      body: "Don't go to {loadingPoint}. Truck {vehicleNumber} is no longer needed.",
+      theLoadingPoint: 'the loading point',
+    },
     documentRejected: {
       title: 'Send the {docType} again',
       body: "The photo wasn't accepted: {rejectReason}.",
@@ -113,11 +126,10 @@ export const en = {
       stamped_invoice: 'stamped invoice',
       damage_photo: 'damage photo',
     },
+    // LS_N_0132 "Send the POD" (artifact copy).
     podReminder: {
-      title: 'Upload the E-POD',
-      body: 'Load {loadCode} is at the unloading point. Upload the POD front and back once unloading is done.',
-      bodyWithVehicle:
-        'Load {loadCode} ({vehicleNumber}) is at the unloading point. Upload the POD front and back once unloading is done.',
+      title: 'Send the POD',
+      body: 'After unloading, take photos of the POD, front and back.',
     },
     loadAssigned: {
       title: 'New load assigned',

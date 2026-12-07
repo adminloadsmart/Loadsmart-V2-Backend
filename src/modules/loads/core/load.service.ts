@@ -76,6 +76,7 @@ import {
   IssueReportedNotifier,
 } from '../../notifications/notifications.interface';
 import { DriverMessage } from '../../notifications/notifications.types';
+import { cityLockedMessage, sameCity } from '../utils/same-city';
 import {
   AssignmentComplianceService,
   assignmentBlockedError,
@@ -85,6 +86,7 @@ import {
 import {
   buildNextAction,
   buildStepper,
+  type StepActor,
   LoadPapers,
   toLoadPapers,
   toTripDoneDetail,
@@ -100,7 +102,7 @@ import {
 } from '../utils/trip-view';
 import { shipperAdvanceCharges } from '../money/charge-paid-with';
 import { DEFAULT_LOCALE, Locale } from '../../../shared/i18n/locales';
-import { DriverTripNotifier } from '../utils/load-alert.interface';
+import { DeliveryPointHook, DriverTripNotifier } from '../utils/load-alert.interface';
 import {
   DRIVER_LOADING_CONTACT_CHANGED_NOTIFICATION_TYPE,
   DRIVER_LOADING_POINT_CHANGED_NOTIFICATION_TYPE,
@@ -233,6 +235,39 @@ export class LoadService {
   /** For the driver app's load cards (DriverPortalService.getMyNotifications). */
   findTripCardLoads(refs: TripCardRef[]): Promise<TripCardLoad[]> {
     return this.repository.findTripCardLoads(refs);
+  }
+
+  /** Who moved the load into each stage, from load_stage_history (the latest entry when a stage
+   *  was entered twice): a user's name, the driver's, the transporter's — none for system moves.
+   *  Never fails the load detail: an error just leaves the names out. */
+  private async stepActors(load: LoadEntity): Promise<Partial<Record<string, StepActor>>> {
+    try {
+      const history = await this.stageService.historyFor(load.tenantId, load.id);
+      const names = await this.loadActivityService.namesOf(
+        history
+          .filter((row) => row.actorType === 'shipper' || row.actorType === 'ls_team')
+          .map((row) => row.actorId),
+      );
+      const nameOf = (row: (typeof history)[number]): string | null => {
+        switch (row.actorType) {
+          case 'shipper':
+          case 'ls_team':
+            return row.actorId ? (names.get(row.actorId) ?? null) : null;
+          case 'driver':
+            return load.driverName ?? null;
+          case 'transporter':
+            return load.transporter?.name ?? null;
+          default:
+            return null;
+        }
+      };
+      const actors: Partial<Record<string, StepActor>> = {};
+      for (const row of history) actors[row.stage] = { party: row.actorType, name: nameOf(row) };
+      return actors;
+    } catch (error) {
+      console.warn(`[loads] step actors unavailable for load ${load.id}`, error);
+      return {};
+    }
   }
 
   /** The stages the load has been through, with time in each (load_stage_history). */
@@ -1325,7 +1360,13 @@ export class LoadService {
         },
       });
 
-      await this.onLoadEvent?.({ kind: 'pod_uploaded', tenantId, loadId, at: new Date() });
+      await this.onLoadEvent?.({
+        kind: 'pod_uploaded',
+        tenantId,
+        loadId,
+        at: new Date(),
+        byDriver: Boolean(driverOwnerId),
+      });
 
       // A POD the shipper records themselves is their own word — there is nobody to review it, so
       // it is accepted straight away (a clean one delivers the load; own fleet then closes, and a
@@ -1496,6 +1537,7 @@ export class LoadService {
         },
         newData: { id: loadId, ...details },
       });
+      await this.deliveryPointHook?.(tenantId, loadId);
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to save the unloading details');
@@ -1503,7 +1545,8 @@ export class LoadService {
   }
 
   /** "Change loading point" on the load page — another saved, active loading point, this load
-   *  only (the requisition/posting keep theirs). Clears a changed contact so the new point's own
+   *  only (the requisition/posting keep theirs). In the posted city only once bids are in, a truck
+   *  is awarded or (own fleet) the trip has started. Clears a changed contact so the new point's own
    *  contact person applies. */
   async setLoadingPoint(
     tenantId: string,
@@ -1518,6 +1561,13 @@ export class LoadService {
       if (!point) throw new NotFoundError('Loading point not found');
       if (point.status !== 'active') {
         throw new ConflictError('Only an active loading point can be used');
+      }
+      // Bids were given for the posted city, so after them the point moves only inside it.
+      if (await this.repository.isCityLocked(load)) {
+        const posted = await this.repository.postedPickupCity(load);
+        if (posted && !sameCity(point, posted)) {
+          throw new ValidationError(cityLockedMessage(posted, 'a loading point'));
+        }
       }
       const updated = await this.repository.update(tenantId, loadId, {
         loadingPointId: point.id,
@@ -1796,6 +1846,8 @@ export class LoadService {
     note: string,
     viaClaim = false,
     deduction?: IssueDeductionInput,
+    /** The debit note for the deduction (purpose loads/debit-note), filed on the load. */
+    debitNote?: { fileKey: string; actorRole: string },
   ): Promise<LoadEntity> {
     try {
       const load = await this.assertExists(tenantId, loadId);
@@ -1821,6 +1873,20 @@ export class LoadService {
         throw new ValidationError(
           'A deduction is recorded only on own-transporter and indent loads',
         );
+      }
+      if (debitNote) {
+        if (!deductionAmount) {
+          throw new ValidationError('A debit note goes with a deduction');
+        }
+        await this.assertLoadDocumentUpload(
+          tenantId,
+          debitNote.actorRole,
+          debitNote.fileKey,
+          'loads/debit-note',
+        );
+        await this.documents.save(tenantId, load, { updatedBy: actorId }, documentActor(actorId), [
+          { docType: 'debit_note', fileKey: debitNote.fileKey },
+        ]);
       }
       const settled = await this.stageService.transition({
         tenantId,
@@ -2071,7 +2137,7 @@ export class LoadService {
         timeline,
         payments,
         ewayBillExpiry: this.getEwayBillExpiry(load),
-        stepper: buildStepper(load, locale, incident),
+        stepper: buildStepper(load, locale, incident, await this.stepActors(load)),
         nextAction: buildNextAction(load, locale, advanceCharges),
         incident,
       };
@@ -2179,6 +2245,13 @@ export class LoadService {
   /** Set by the loads module: the driver account behind a market load's driver mobile number
    *  (tracking-source.hook.ts createDriverAccountMatcher). */
   private matchDriverAccount?: DriverAccountMatcher;
+
+  private deliveryPointHook?: DeliveryPointHook;
+
+  /** LS_N_0131 — the driver hears of saved unloading details (loads/alerts/delivery-point.ts). */
+  setDeliveryPointHook(hook: DeliveryPointHook): void {
+    this.deliveryPointHook = hook;
+  }
 
   setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
     this.matchDriverAccount = matcher;

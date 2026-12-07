@@ -286,9 +286,10 @@ export class LsConsoleService {
       shipper?.salesUserId ?? null,
     ]);
     const contactOf = (id: string | null) => (id ? (staff.get(id) ?? null) : null);
-    // Who asked about a charge (a shipper user) and who answered (a Tracking member).
+    // Who asked about a charge (a shipper user), who answered (a Tracking member) and the
+    // Super Admin who decided it.
     const threadPeople = await this.consoleRepository.staffContacts(
-      charges.flatMap((charge) => [charge.queriedBy, charge.repliedBy]),
+      charges.flatMap((charge) => [charge.queriedBy, charge.repliedBy, charge.adminDecidedBy]),
     );
     const nameOf = (id: string | null) => (id ? (threadPeople.get(id)?.name ?? null) : null);
     const chargeRows = await Promise.all(
@@ -332,6 +333,17 @@ export class LsConsoleService {
                     url: await this.fileUrl(charge.replyFileKey),
                   }
                 : null,
+            }
+          : null,
+        // Super Admin's decision on a charge Tracking raised, once made. Rejected by Super Admin
+        // (no shipper decision), the reason is theirs.
+        adminDecision: charge.adminDecidedAt
+          ? {
+              decision: charge.status === 'rejected' && !charge.decidedBy ? 'rejected' : 'approved',
+              by: nameOf(charge.adminDecidedBy),
+              at: charge.adminDecidedAt,
+              reason:
+                charge.status === 'rejected' && !charge.decidedBy ? charge.rejectionReason : null,
             }
           : null,
       })),

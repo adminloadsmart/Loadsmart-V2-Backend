@@ -44,6 +44,7 @@ import { GoogleRoutesClient, LatLng } from '../../adapters/google-routes.client'
 import { GooglePlacesClient } from '../../adapters/google-places.client';
 import { AddressPinLookup, pinForAddress } from '../places/address-pin';
 import { TruckBodyType } from '../masters/truck-type/truck-type.types';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -377,10 +378,16 @@ export class LsPlacementBoardService extends LsServiceBase {
           drop: posting?.dropAddress?.label ?? posting?.dropAddress?.city ?? null,
           pickupAddress: fullAddress(posting?.pickupAddress),
           dropAddress: fullAddress(posting?.dropAddress),
-          truckType: load.truckType?.name ?? load.feetWheels ?? null,
+          truckType: truckTypeDisplayLabel(load.truckType?.name) ?? load.feetWheels ?? null,
           truckLengthFt: posting?.truckLengthFt ? Number(posting.truckLengthFt) : null,
           goods: posting?.commodityName ?? null,
-          weightTonnes: Number.isFinite(tonnes) ? tonnes : null,
+          // The goods' own weight as posted, else the truck's planned tonnes.
+          weightTonnes: posting?.weightTonnes
+            ? Number(posting.weightTonnes)
+            : Number.isFinite(tonnes)
+              ? tonnes
+              : null,
+          packaging: posting?.packaging || null,
           reportBy: posting?.pickupAt ?? null,
           shipperBalanceTermsDays: terms.creditDays,
         },
@@ -1010,7 +1017,7 @@ export class LsPlacementBoardService extends LsServiceBase {
           distanceKm: posting?.distanceKm ?? null,
         },
         reportingAt: posting?.pickupAt?.toISOString() ?? null,
-        truckType: load.truckType?.name ?? load.feetWheels ?? null,
+        truckType: truckTypeDisplayLabel(load.truckType?.name) ?? load.feetWheels ?? null,
         truckBody: truckBodyOf(load),
         expectedPrice: rate ? tripAmount(Number(rate), load.freightType, tonnes) : null,
         brokersMatched: matchedIds.size,

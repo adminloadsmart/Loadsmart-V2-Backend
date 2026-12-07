@@ -19,8 +19,10 @@ import { LoadChargeEntity } from '../money/load-charge.entity';
 import { LoadCargoItemEntity } from '../entities/load-cargo-item.entity';
 import { LoadingPointEntity } from '../../masters/loading-point/entities/loading-point.entity';
 import { DriverDocumentEntity } from '../../driver/entities/driver-document.entity';
+import { LoadBidEntity } from '../bids/load-bid.entity';
 import { LoadPostingEntity } from '../load-posting/entities/load-posting.entity';
 import { RequisitionEntity } from '../entities/requisition.entity';
+import { OrganizationEntity } from '../../organization/entities/organization.entity';
 import { ListLoadsInput } from '../utils/load.interface';
 import {
   ARRIVED_AT_DELIVERY_STATUSES,
@@ -222,6 +224,29 @@ export class LoadRepository {
     return row?.pointId ?? null;
   }
 
+  /** The load's city is fixed: bids are in or a truck is awarded; own fleet, once the trip starts. */
+  async isCityLocked(load: LoadEntity): Promise<boolean> {
+    if (load.postingType === 'own_fleet') {
+      return load.status !== 'created' && load.status !== 'truck_assigned';
+    }
+    if (load.status !== 'created' || load.awardedBidId) return true;
+    return this.loads.manager
+      .getRepository(LoadBidEntity)
+      .existsBy({ tenantId: load.tenantId, loadId: load.id });
+  }
+
+  /** The city and state the load was posted to load in — its posting's, else its requisition's. */
+  async postedPickupCity(
+    load: LoadEntity,
+  ): Promise<{ city: string | null; state: string | null } | null> {
+    const row = await this.loads.findOne({
+      where: { id: load.id, tenantId: load.tenantId },
+      relations: { posting: true, requisition: { loadingPoint: true } },
+    });
+    const place = row?.posting?.pickupAddress ?? row?.requisition?.loadingPoint;
+    return place ? { city: place.city, state: place.state } : null;
+  }
+
   async setLoadingPointContact(
     tenantId: string,
     pointId: string,
@@ -278,6 +303,14 @@ export class LoadRepository {
         loadingPoint: { id: true, title: true },
       },
     });
+  }
+
+  /** The shipper's (tenant's) name, for papers like the load memo. */
+  async findShipperName(tenantId: string): Promise<string | null> {
+    const org = await this.loads.manager
+      .getRepository(OrganizationEntity)
+      .findOne({ where: { id: tenantId }, select: { id: true, name: true } });
+    return org?.name ?? null;
   }
 
   findById(tenantId: string, id: string, manager?: EntityManager): Promise<LoadEntity | null> {

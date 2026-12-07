@@ -6,7 +6,7 @@ import type { DriverMessage } from '../../notifications/notifications.types';
 export interface PodReminderJobPayload {
   tenantId: string;
   loadId: string;
-  /** 1-based — the n-th 30-minute reminder. */
+  /** 0 = on arrival, 1 = the 3-hour reminder (LS_N_0132). */
   sequence: number;
 }
 
@@ -44,3 +44,9 @@ export interface DriverTripNotifier {
     metadata: Record<string, unknown>,
   ): Promise<void>;
 }
+
+/** LS_N_0131 — the unloading details were saved on a load (LoadService.setUnloadingDetails). */
+export type DeliveryPointHook = (tenantId: string, loadId: string) => Promise<void>;
+
+/** LS_N_0133 — told the load as it was before a load or truck cancel (the driver still on it). */
+export type TripCancelledHook = (load: LoadEntity) => Promise<void>;

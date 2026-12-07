@@ -8,7 +8,7 @@ import {
 } from './transporter.types';
 import { TRANSPORTER_SORT_FIELDS } from './transporter.interface';
 import { gstinSchema } from '../gst/gst.validators';
-import { rowsForTruckPick, TRANSPORTER_TRUCK_BODIES } from './transporter-truck.constants';
+import { truckOptionsQuery, truckTypePickList as truckTypes } from './transporter-truck.validators';
 import { archivedQuery } from '../../../shared/archive/archive-filter';
 
 const uuid = z.string().uuid();
@@ -43,33 +43,6 @@ const lane = z
     distanceKm: z.number().int().positive().max(10000).nullable().optional(),
   })
   .strict();
-/** One truck type row; must be a combination the truck type list offers. The length is the
- *  list's own text ("22", "8-10"); a number from a sheet cell is read as that text. */
-const truckType = z
-  .object({
-    bodyType: z.enum(TRANSPORTER_TRUCK_BODIES),
-    capacityTons: z.number().positive().max(100),
-    lengthFt: z.coerce.string().trim().min(1).max(20),
-  })
-  .strict()
-  .refine(
-    (row) =>
-      rowsForTruckPick({
-        body: row.bodyType,
-        capacityTons: row.capacityTons,
-        bodyLengthFt: row.lengthFt,
-      }).length > 0,
-    'Not a truck type we offer',
-  );
-const truckTypes = z
-  .array(truckType)
-  .max(20)
-  .refine(
-    (rows) =>
-      new Set(rows.map((row) => `${row.bodyType}|${row.capacityTons}|${row.lengthFt}`)).size ===
-      rows.length,
-    'The same truck type is listed twice',
-  );
 const upiVpa = z
   .string()
   .trim()
@@ -132,12 +105,7 @@ export const transporterValidators = {
     body: z.object({ status: z.enum(TRANSPORTER_STATUSES) }).strict(),
   }),
   getTransporter: z.object({ params: transporterParams }),
-  truckOptions: z.object({
-    query: z.object({
-      body: z.enum(TRANSPORTER_TRUCK_BODIES).optional(),
-      capacityTons: z.coerce.number().positive().optional(),
-    }),
-  }),
+  truckOptions: z.object({ query: truckOptionsQuery }),
   updateTransporter: z.object({
     params: transporterParams,
     body: z

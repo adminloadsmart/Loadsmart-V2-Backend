@@ -50,6 +50,7 @@ import {
   TRUCK_CLEARED,
 } from '../memo/load-memo.constants';
 import { LoadPartyNotifier } from '../utils/load-party-notifier.interface';
+import { LoadVerificationEntity } from '../verification/load-verification.entity';
 
 const normalizePlate = (value: string) => value.replace(/\s+/g, '').toUpperCase();
 
@@ -282,9 +283,12 @@ export class LoadBidService {
   }
 
   /** Checks the bid's truck on VAHAN when it has a number not checked yet, and records the
-   *  verdict on the bid — a failed truck keeps Accept off. */
-  private async checkBidTruck(bid: LoadBidEntity): Promise<LoadBidEntity> {
-    if (!bid.vehicleNumber || bid.truckVerified !== null) return bid;
+   *  verdict on the bid — a failed truck keeps Accept off. `check` is the check just run (null
+   *  when the truck was already checked or the bid has none). */
+  private async checkBidTruck(
+    bid: LoadBidEntity,
+  ): Promise<{ bid: LoadBidEntity; check: LoadVerificationEntity | null }> {
+    if (!bid.vehicleNumber || bid.truckVerified !== null) return { bid, check: null };
     const check = await this.verification.verifyTruck(
       bid.tenantId,
       bid.loadId,
@@ -292,7 +296,10 @@ export class LoadBidService {
       bid.id,
     );
     const truckVerified = truckVerifiedOf(check);
-    return truckVerified === null ? bid : this.bidRepository.update(bid, { truckVerified });
+    return {
+      bid: truckVerified === null ? bid : await this.bidRepository.update(bid, { truckVerified }),
+      check,
+    };
   }
 
   /**
@@ -1054,8 +1061,9 @@ export class LoadBidService {
             : 'Indent accepted by the transporter'),
       });
       let bid: LoadBidEntity;
+      let truckCheck: LoadVerificationEntity | null;
       try {
-        bid = await this.checkBidTruck(created);
+        ({ bid, check: truckCheck } = await this.checkBidTruck(created));
         await this.stageService.transition({
           tenantId,
           loadId,
@@ -1094,6 +1102,24 @@ export class LoadBidService {
         transporterId: bid.transporterId,
         at: this.now(),
       });
+      // LS_N_0108: a truck VAHAN failed is told to the transporter now, not only on the memo path
+      // (the acceptance still goes through; the memo waits for a truck that passes).
+      if (truckCheck?.status === 'failed') {
+        await this.notifyParties?.({
+          kind: 'check_failed',
+          tenantId,
+          loadId,
+          failures: [
+            {
+              kind: 'truck',
+              item: `truck ${vehicleNumber}`,
+              issue: truckCheck.failures.join('; ') || 'the truck failed its check',
+              vehicleNumber,
+              driverName: null,
+            },
+          ],
+        });
+      }
       return this.toView({ ...bid, status: 'accepted' }, this.now(), 1);
     } catch (error) {
       rethrow(error, 'Failed to record indent acceptance');
@@ -1425,8 +1451,8 @@ export class LoadBidService {
         { transporterId: bid.transporterId, rate: bid.rate, vehicleNumber: bid.vehicleNumber },
       );
       // LS_N_0016 — truck assigned through the accepted bid. The bid's truck is typed in by the
-      // transporter and its driver is named later (load memo), so neither was checked against
-      // the masters.
+      // transporter and its driver is named later (load memo), so neither is in the masters —
+      // but the truck passed VAHAN (the bid card's "Verified"), and the message says so.
       await this.onLoadEvent?.({
         kind: 'assigned',
         tenantId,
@@ -1434,6 +1460,7 @@ export class LoadBidService {
         at: now,
         vehicleChecked: false,
         driverChecked: false,
+        vehicleVerifiedOnVahan: bid.truckVerified === true,
       });
       // LS_N_0068 — accepting Loadsmart's bid is not the confirmation: the shipper is told the
       // truck and driver details come next, then the load memo.

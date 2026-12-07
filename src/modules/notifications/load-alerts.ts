@@ -49,6 +49,7 @@ import {
   RecordPaymentContext,
   UploadInvoiceContext,
   UploadPodContext,
+  AddReceiverContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
   VehicleReachedDropContext,
@@ -62,7 +63,7 @@ import { licenceMismatchOf } from './licence-check';
 import {
   ASSIGNMENT_BLOCK_ALERT_WINDOW_MS,
   BANK_NAME_BY_IFSC_PREFIX,
-  EWAY_BILL_ALERT_LEAD_MS,
+  EWAY_BILL_ALERT_STEPS,
   MS_PER_DAY,
   MS_PER_HOUR,
   TRIP_COMPLETED_FALLBACK_MS,
@@ -102,16 +103,25 @@ import {
  * no longer applies. LS_N_0026 is also queued by tracking's geofence exit (see
  * tracking-events.consumer.ts); its resolver sends it once per load, whichever comes first.
  */
-export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEventNotifier {
+export function createLoadEventNotifier(
+  triggers: NotificationTriggers,
+  cards?: Pick<LoadAlertRepository, 'closeMemoCards' | 'clearLoadTodos'>,
+): LoadEventNotifier {
   return async (event) => {
     const { tenantId } = event;
     const loadId = event.loadId ?? '';
     try {
       switch (event.kind) {
         case 'in_transit':
-          // LS_N_0026 — "left the loading point" on any move to In transit: tracking's geofence
-          // exit, or marked by hand / from the driver app for a load with no GPS. Once per load.
+          // LS_N_0080 (was LS_N_0026's card) — "Truck left for destination" on any move to In
+          // transit: tracking's geofence exit, or marked by hand / from the driver app for a load
+          // with no GPS. Once per load.
           await triggers.enqueue('load.vehicle_in_transit', tenantId, {
+            loadId,
+            departedAt: event.at.toISOString(),
+          });
+          // LS_N_0081 — the resolver drops it when a receiver or appointment is on the load.
+          await triggers.enqueue('load.add_receiver', tenantId, {
             loadId,
             departedAt: event.at.toISOString(),
           });
@@ -182,9 +192,25 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           }
           // LS_N_0098 — Closed has its own notification (once per load), not the generic card.
           if (event.to === 'closed') {
+            // Its to-dos (Upload the POD, Add the receiver, ...) are done with the load.
+            await cards?.clearLoadTodos(tenantId, loadId);
             await triggers.enqueue('load.closed', tenantId, {
               loadId,
               closedAt: event.at.toISOString(),
+            });
+            return;
+          }
+          if (event.to === 'cancelled') {
+            // LS_N_0101 — the shipper cancelled (or Super Admin approved it on a Loadsmart load).
+            await triggers.enqueue('load.load_cancelled', tenantId, {
+              loadId,
+              cancelledAt: event.at.toISOString(),
+              cancelledBy:
+                event.actorType === 'shipper'
+                  ? 'shipper'
+                  : event.actorType === 'ls_team'
+                    ? 'loadsmart'
+                    : undefined,
             });
             return;
           }
@@ -203,6 +229,8 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           });
           return;
         case 'memo_sent': {
+          // A newer version replaces the older ones: their cards stop offering Accept / Reject.
+          await cards?.closeMemoCards(tenantId, { loadId, exceptMemoId: event.memoId }, 'replaced');
           const context = {
             loadId,
             memoId: event.memoId,
@@ -217,6 +245,7 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           return;
         }
         case 'memo_accepted':
+          await cards?.closeMemoCards(tenantId, { memoId: event.memoId }, 'accepted');
           await triggers.enqueue('load.truck_assigned', tenantId, {
             loadId,
             memoId: event.memoId,
@@ -234,7 +263,11 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             transporterId: event.transporterId,
           });
           return;
+        case 'memo_rejected':
+          await cards?.closeMemoCards(tenantId, { memoId: event.memoId }, 'rejected');
+          return;
         case 'memo_expired':
+          await cards?.closeMemoCards(tenantId, { memoId: event.memoId }, 'expired');
           await triggers.enqueue('load.memo_timed_out', tenantId, {
             loadId,
             memoId: event.memoId,
@@ -302,17 +335,29 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
           });
           return;
         case 'eway_bill_generated': {
-          const sendInMs = event.expiresAt.getTime() - EWAY_BILL_ALERT_LEAD_MS - Date.now();
-          await triggers.enqueue(
-            'load.eway_bill_expiry',
-            tenantId,
-            {
-              loadId,
-              generatedAt: event.generatedAt.toISOString(),
-              expiresAt: event.expiresAt.toISOString(),
-            },
-            { delayMs: Math.max(1, sendInMs) },
+          // LS_N_0084 — a check at expiry − 12 h and − 4 h. Steps whose time has passed are
+          // dropped, except the latest of them, which runs now (a bill uploaded 8 h before
+          // expiry gets one check now and the 4 h one).
+          const now = Date.now();
+          const sendInMsOf = (leadMs: number) => event.expiresAt.getTime() - leadMs - now;
+          const lastPast = EWAY_BILL_ALERT_STEPS.filter(({ leadMs }) => sendInMsOf(leadMs) <= 0).at(
+            -1,
           );
+          for (const alertStep of EWAY_BILL_ALERT_STEPS) {
+            const sendInMs = sendInMsOf(alertStep.leadMs);
+            if (sendInMs <= 0 && alertStep !== lastPast) continue;
+            await triggers.enqueue(
+              'load.eway_bill_expiry',
+              tenantId,
+              {
+                loadId,
+                generatedAt: event.generatedAt.toISOString(),
+                expiresAt: event.expiresAt.toISOString(),
+                step: alertStep.step,
+              },
+              { delayMs: Math.max(1, sendInMs) },
+            );
+          }
           return;
         }
         case 'pod_uploaded':
@@ -347,6 +392,7 @@ export function createLoadEventNotifier(triggers: NotificationTriggers): LoadEve
             assignedAt: event.at.toISOString(),
             vehicleChecked: event.vehicleChecked,
             driverChecked: event.driverChecked,
+            vehicleVerifiedOnVahan: event.vehicleVerifiedOnVahan ?? false,
           });
           // LS_N_0050 — sent only if the driver's licence doesn't cover the vehicle or cargo.
           await triggers.enqueue('load.licence_mismatch', tenantId, {
@@ -483,15 +529,16 @@ export function createLoadAlertResolvers(
   tracking: TrackingClient,
   haltGeofences: HaltGeofences,
   describeLocation: DescribeLocation,
-  /** Called when LS_N_0025 is going out (the ETA is past the e-way bill's expiry, or unknown): the
-   *  ops console tells Super Admin and the load's Tracking owner too. Best-effort. */
+  /** Called when LS_N_0084 is going out (the ETA is past the e-way bill's expiry, or unknown): the
+   *  ops console tells Super Admin and the load's Tracking owner too, and the shipper users get
+   *  the WhatsApp template. Best-effort. */
   onEwayBillAtRisk?: (tenantId: string, context: EwayBillExpiryContext) => Promise<void>,
 ) {
   return {
-    /** LS_N_0025 — null once the truck has reached the delivery point (or later), its bill was
-     *  regenerated (a newer alert is queued for that one), or tracking projects it to arrive
-     *  before the expiry. No ETA from tracking, or a stale one, still sends — the risk isn't ruled
-     *  out. */
+    /** LS_N_0084 (was LS_N_0025) — sent only when tracking's live ETA is later than the e-way
+     *  bill's expiry. Null once the truck has reached the delivery point (or later), its bill was
+     *  regenerated (a newer alert is queued for that one), tracking projects it to arrive before
+     *  the expiry, or tracking has no live ETA (none, or stale; user, 3 Dec). */
     ewayBillExpiry: async (
       tenantId: string,
       context: EwayBillExpiryContext,
@@ -501,16 +548,16 @@ export function createLoadAlertResolvers(
         return null;
       if (snapshot.ewayBillGeneratedAt?.toISOString() !== context.generatedAt) return null;
       const eta = await tracking.getTripEta(tenantId, context.loadId);
-      // A stale ETA (no GPS for 60+ min) is the last one computed, not a live projection — a
-      // halted truck arrives later than it says — so it can't rule the risk out either.
-      const liveEta = eta && !eta.stale ? eta : null;
-      if (liveEta && liveEta.etaAt.getTime() <= new Date(context.expiresAt).getTime()) return null;
+      // A stale ETA (no GPS for 60+ min) is not a live projection: no alert without a live one.
+      if (!eta || eta.stale) return null;
+      if (eta.etaAt.getTime() <= new Date(context.expiresAt).getTime()) return null;
       const alert = {
         ...context,
         ...summaryOf(context.loadId, snapshot),
         ewayBillNumber: snapshot.ewayBillNumber,
         destination: snapshot.destinationCity,
-        etaAt: liveEta?.etaAt.toISOString() ?? null,
+        etaAt: eta.etaAt.toISOString(),
+        createdBy: snapshot.createdBy,
       };
       try {
         await onEwayBillAtRisk?.(tenantId, alert);
@@ -671,6 +718,37 @@ export function createLoadAlertResolvers(
       };
     },
 
+    /** LS_N_0081 (first ask and reminder) — null once the load moved on from In-transit for
+     *  unloading or the receiver / an appointment is on it. */
+    addReceiver: async (
+      tenantId: string,
+      context: AddReceiverContext,
+    ): Promise<AddReceiverContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'in_transit_unloading') return null;
+      if (snapshot.hasUnloadingDetails) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        destination: snapshot.destinationCity,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0101 — null unless the load is still cancelled. */
+    loadCancelled: async (
+      tenantId: string,
+      context: LoadCancelledContext,
+    ): Promise<LoadCancelledContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'cancelled') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
     /** LS_N_0071 — null unless this memo is the accepted one (a later memo version, or a memo
      *  answered differently, is not announced). The truck and driver come from the memo. */
     truckAssigned: async (
@@ -756,16 +834,6 @@ export function createLoadAlertResolvers(
       tenantId: string,
       context: TruckCancelledContext,
     ): Promise<TruckCancelledContext | null> => {
-      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
-      if (!snapshot) return null;
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
-    },
-
-    /** LS_N_0101 (in app) — the load's code and lane (it is cancelled by now). */
-    loadCancelled: async (
-      tenantId: string,
-      context: LoadCancelledContext,
-    ): Promise<LoadCancelledContext | null> => {
       const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
       if (!snapshot) return null;
       return { ...context, ...summaryOf(context.loadId, snapshot) };
@@ -946,6 +1014,7 @@ export function createLoadAlertResolvers(
         ...context,
         ...summaryOf(context.loadId, snapshot),
         destination: snapshot.destinationCity,
+        createdBy: snapshot.createdBy,
       };
     },
 
@@ -1070,6 +1139,7 @@ export function createLoadAlertResolvers(
         destination: snapshot.destinationCity,
         etaAt: eta?.etaAt.toISOString() ?? null,
         remainingKm: eta?.remainingKm ?? null,
+        createdBy: snapshot.createdBy,
       };
     },
 
@@ -1087,6 +1157,8 @@ export function createLoadAlertResolvers(
       if (!snapshot || snapshot.status !== 'in_transit_unloading') {
         return null; // load not in transit
       }
+      // LS_N_0083 — own routes only; a Loadsmart load's halts go to Tracking.
+      if (snapshot.isLoadsmartLoad) return null;
       if (
         await loadAlertRepository.hasSentNotification(tenantId, 'load.vehicle_halted', {
           load_id: context.loadId,
@@ -1098,7 +1170,7 @@ export function createLoadAlertResolvers(
       }
 
       const anchor = { lat: context.anchorLat, lng: context.anchorLng };
-      const { eta, position } = await tracking.getTrip(tenantId, context.loadId);
+      const { position } = await tracking.getTrip(tenantId, context.loadId);
       if (
         !position ||
         position.stale ||
@@ -1140,20 +1212,14 @@ export function createLoadAlertResolvers(
       });
       if (exclusion) return null; // an expected stop (origin, destination, rest stop, toll)
 
-      if (!eta || eta.stale || eta.projectedDelayMin == null || eta.projectedDelayMin <= 0) {
-        return null; // ETA not at risk
-      }
-
       return {
         ...context,
         ...summaryOf(context.loadId, snapshot),
         location: await describeLocation(position, position.placeName),
-        destination: snapshot.destinationCity,
-        revisedEtaAt: eta.etaAt.toISOString(),
-        delayMin: eta.projectedDelayMin,
         haltDurationMin: (Date.now() - new Date(context.haltStartedAt).getTime()) / MS_PER_MINUTE,
         driverName: snapshot.driverName,
         driverPhone: snapshot.driverPhone,
+        createdBy: snapshot.createdBy,
       };
     },
 
@@ -1281,7 +1347,7 @@ export function createLoadAlertResolvers(
       };
     },
 
-    /** LS_N_0030 — null once the load is no longer in transit. A fresher ETA from tracking, when
+    /** LS_N_0082 — null once the load is no longer in transit. A fresher ETA from tracking, when
      *  it has one, replaces the one in the notice; the load's creator is added as a recipient. */
     deliveryLate: async (
       tenantId: string,

@@ -70,8 +70,9 @@ export type OutboundContent =
       headerDocument?: { link: string; filename: string };
       headerImage?: TemplateHeaderImage;
       urlButtons?: { position: number; value: string }[];
-      /** WhatsApp Flow buttons, by 1-based place in the template. */
-      flowButtons?: { position: number }[];
+      /** WhatsApp Flow buttons, by 1-based place in the template; `flowToken` is set at queue
+       *  time to the message's own id. */
+      flowButtons?: { position: number; flowToken?: string }[];
     };
 
 export interface TemplateSendRequest extends OutboundLoadRef {
@@ -426,12 +427,22 @@ export class OutboundMessageService {
     if (!(await this.consent.hasWhatsappOptIn(request.recipient)))
       return this.suppress(row, SUPPRESSED_REASONS.noOptIn);
     const messageLog = await this.store.createMessageLog({ ...row, status: 'queued' });
+    const sentContent: OutboundContent =
+      content.type === 'template' && content.flowButtons?.length
+        ? {
+            ...content,
+            flowButtons: content.flowButtons.map((button) => ({
+              ...button,
+              flowToken: messageLog.id,
+            })),
+          }
+        : content;
     const replyToProviderMessageId = request.replyToInboundId
       ? await this.store.findInboundProviderMessageId(request.replyToInboundId)
       : null;
     const payload: OutboundJobPayload = {
       messageLogId: messageLog.id,
-      content,
+      content: sentContent,
       toPhone: whatsappNumberOf(request.recipient.phone),
       replyToProviderMessageId,
     };

@@ -1,4 +1,8 @@
-import { TRUCK_TYPE_PICKER_ROWS, TruckTypePickerRow } from '../vehicle/truck-type-picker.constants';
+import {
+  pickerTruckTypeName,
+  TRUCK_TYPE_PICKER_ROWS,
+  TruckTypePickerRow,
+} from '../vehicle/truck-type-picker.constants';
 
 /**
  * The truck type bodies Add Transporter and Post a Load offer: the interim truck types sheet's
@@ -61,9 +65,54 @@ export function rowsForTruckPick(pick: BodyTruckPick): TruckTypePickerRow[] {
   );
 }
 
-/** "Multi axle · 18T · 32ft". */
+/** "Multi axle · 18 T · 32 ft": the one way a truck type is shown everywhere (Post a Load, the
+ *  load page, Own fleet, transporters, brokers, admin). Tyres are left out: Post a Load doesn't
+ *  ask for them. */
 export function bodyTruckPickLabel(pick: BodyTruckPick): string {
-  return `${TRANSPORTER_TRUCK_BODY_LABELS[pick.body]} · ${pick.capacityTons}T · ${pick.bodyLengthFt}ft`;
+  return `${TRANSPORTER_TRUCK_BODY_LABELS[pick.body]} · ${Number(pick.capacityTons)} T · ${pick.bodyLengthFt} ft`;
+}
+
+/** A saved truck type list (transporter, broker) as its common labels, in order. */
+export function truckTypeListLabels(list: readonly TransporterTruckType[] | null | undefined) {
+  return (list ?? []).map((row) =>
+    bodyTruckPickLabel({
+      body: row.bodyType,
+      capacityTons: row.capacityTons,
+      bodyLengthFt: row.lengthFt,
+    }),
+  );
+}
+
+/** The body a row of the truck type list is picked under without tyres. */
+function transporterBodyOf(row: TruckTypePickerRow): TransporterTruckBody {
+  return TRANSPORTER_TRUCK_BODIES.find((body) => COVERS[body](row)) ?? 'open';
+}
+
+/** Saved truck type name ("Open Body · 6 tyre · 12T · 20ft") → its common label. */
+const LABEL_BY_TRUCK_TYPE_NAME = new Map(
+  TRUCK_TYPE_PICKER_ROWS.flatMap((row) =>
+    row.bodyLengthsFt.map(
+      (bodyLengthFt) =>
+        [
+          pickerTruckTypeName(row, bodyLengthFt),
+          bodyTruckPickLabel({
+            body: transporterBodyOf(row),
+            capacityTons: row.capacityTons,
+            bodyLengthFt,
+          }),
+        ] as const,
+    ),
+  ),
+);
+
+/** How a saved truck type is shown: "Open · 12 T · 20 ft" for a type from the truck type list
+ *  (its stored name, which spells out tyres, stays as it is: it is the type's key). A name typed
+ *  in Settings → Truck Types is shown as typed. */
+export function truckTypeDisplayLabel(name: string): string;
+export function truckTypeDisplayLabel(name: string | null | undefined): string | null;
+export function truckTypeDisplayLabel(name: string | null | undefined): string | null {
+  if (!name) return name ?? null;
+  return LABEL_BY_TRUCK_TYPE_NAME.get(name) ?? name;
 }
 
 /** The Add Transporter truck type steps: body, then the tonnes that body comes in, then the

@@ -1,18 +1,14 @@
 import { NotFoundError, rethrow } from '../../../shared/errors';
 import { LoadPostingRepository } from './load-posting.repository';
-import { SettingsReader } from '../../settings/settings.types';
 import { reportingLeadError } from './utils/reporting-lead';
 
 /**
  * "Save draft" keeps every field including the picked past load. The payload is stored as-is (a
- * draft may be incomplete); on reopen the minimum reporting lead (Settings) is checked again and a pickup that
+ * draft may be incomplete); on reopen the reporting time is checked again (next half-hour slot or later) and a pickup that
  * is now too soon is flagged, not silently kept.
  */
 export class LoadDraftService {
-  constructor(
-    private readonly repository: LoadPostingRepository,
-    private readonly settings: SettingsReader,
-  ) {}
+  constructor(private readonly repository: LoadPostingRepository) {}
 
   async create(tenantId: string, userId: string, payload: Record<string, unknown>) {
     try {
@@ -36,10 +32,13 @@ export class LoadDraftService {
       if (!draft) throw new NotFoundError(`Draft ${draftId} not found`);
       const pickupAt =
         typeof draft.payload.pickupAt === 'string' ? Date.parse(draft.payload.pickupAt) : NaN;
-      const { values } = await this.settings.current();
       const pickupMessage = Number.isNaN(pickupAt)
         ? null
-        : reportingLeadError(new Date(pickupAt), new Date(), values.minReportingLeadMinutes);
+        : reportingLeadError(
+            new Date(pickupAt),
+            new Date(),
+            typeof draft.payload.mode === 'string' ? draft.payload.mode : undefined,
+          );
       return {
         id: draft.id,
         payload: draft.payload,

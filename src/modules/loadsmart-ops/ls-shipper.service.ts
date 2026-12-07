@@ -13,8 +13,11 @@ import { LoadRepository } from '../loads/core/load.repository';
 import { LoadMemoRepository } from '../loads/memo/load-memo.repository';
 import { LoadChargeEntity } from '../loads/money/load-charge.entity';
 import { assertConfirmedUpload } from '../loads/documents/upload-check';
+import type { LoadDocumentService } from '../loads/documents/load-document.service';
 import { LoadClaimEntity } from './entities/load-claim.entity';
+import { LsInvoiceEntity } from './entities/ls-invoice.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
+import { gstView, splitFor, type InvoiceGstView } from './billing-rules';
 import { ChargeType } from './loadsmart.types';
 import { shipperPaidWith, shownToShipper } from '../loads/money/charge-paid-with';
 import { LsServiceBase } from './ls-base';
@@ -42,6 +45,7 @@ const BUNDLE_DOCUMENT_LABELS: Partial<Record<LoadDocumentType, string>> = {
   driver_licence_back: 'Driving licence back',
   rc_copy: 'RC copy',
   claim_evidence: 'Claim evidence',
+  debit_note: 'Debit note',
   invoice: 'Goods invoice',
   eway_bill: 'E-way bill',
   signed_lr: 'Signed LR',
@@ -159,6 +163,7 @@ export class LsShipperService extends LsServiceBase {
     /** Loadsmart's bank account for Pay invoice (Super Admin → Settings). */
     private readonly settings: SettingsReader,
     private readonly notifier: LsStaffNotifier,
+    private readonly documents: LoadDocumentService,
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
@@ -396,11 +401,28 @@ export class LsShipperService extends LsServiceBase {
     actorId: string,
     loadId: string,
     input: ClaimValueInput,
+    actorRole = 'org_admin',
   ): Promise<LoadClaimEntity> {
     try {
-      await this.assertLoadsmartLoad(tenantId, loadId);
+      const load = await this.assertLoadsmartLoad(tenantId, loadId);
       const claim = await this.repository.findClaim(loadId);
       if (!claim || claim.status !== 'open') throw new ConflictError('This load has no open claim');
+      if (input.debitNoteFileKey) {
+        await assertConfirmedUpload(
+          this.storageService,
+          tenantId,
+          actorRole,
+          input.debitNoteFileKey,
+          'loads/debit-note',
+        );
+        await this.documents.save(
+          tenantId,
+          load,
+          { updatedBy: actorId },
+          { userId: actorId, source: 'web' },
+          [{ docType: 'debit_note', fileKey: input.debitNoteFileKey }],
+        );
+      }
       await this.repository.claims.update(
         { id: claim.id },
         { claimValue: String(input.claimValue), shipperNote: input.note ?? null },
@@ -414,6 +436,7 @@ export class LsShipperService extends LsServiceBase {
         'claim_value_added',
         {
           claimValue: input.claimValue,
+          debitNote: Boolean(input.debitNoteFileKey),
         },
       );
       return (await this.repository.findClaim(loadId))!;
@@ -440,15 +463,43 @@ export class LsShipperService extends LsServiceBase {
       ? (await this.storageService.getByKey({ tenantId, role }, invoice.fileKey)).downloadUrl
       : null;
     const { values } = await this.settings.current();
+    const gst = await this.invoiceGst(tenantId, invoice, values.loadsmartGstStateCode);
     // Pay invoice: where to pay, what is still open, and when it falls due.
     return {
       invoice,
       downloadUrl,
+      // CGST + SGST or IGST with the place of supply — never one lumped "GST" line.
+      gst,
+      gstTreatment: gst ? (gst.reverseCharge ? 'reverse_charge' : 'forward_charge') : null,
       payTo: values.loadsmartPayee,
       openAmount: invoice.openAmount ?? invoice.balanceDue,
       dueDate: invoice.dueDate,
       creditDays: invoice.creditDays,
     };
+  }
+
+  /** The invoice's GST split as the screen shows it. Invoices issued before the split was stored
+   *  get it rebuilt from Loadsmart's and the shipper's GST states (null if the shipper's GSTIN is
+   *  gone); under reverse charge their total was left without the GST. */
+  private async invoiceGst(
+    tenantId: string,
+    invoice: LsInvoiceEntity,
+    loadsmartStateCode: string,
+  ): Promise<InvoiceGstView | null> {
+    const amounts = {
+      percent: Number(invoice.gstPercent),
+      taxable: Number(invoice.taxableAmount),
+      gst: Number(invoice.gstAmount),
+      total: Number(invoice.totalAmount),
+    };
+    if (invoice.gstSplit) return gstView(invoice.gstSplit, amounts);
+    const shipperStateCode = await this.repository.shipperGstStateCode(tenantId);
+    if (!shipperStateCode) return null;
+    const reverseCharge = amounts.gst > 0 && amounts.total === amounts.taxable;
+    return gstView(
+      splitFor({ gst: amounts.gst, reverseCharge, loadsmartStateCode, shipperStateCode }),
+      amounts,
+    );
   }
 
   /** A file's signed link — null when it is gone from storage or the caller can't read it, so

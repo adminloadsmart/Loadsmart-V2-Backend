@@ -176,6 +176,54 @@ describe('transporter import GSTIN checks', () => {
     ]);
   });
 
+  it('does not treat a GSTIN as an in-file duplicate when the earlier row was rejected', async () => {
+    const svc = importService({
+      findByPhone: vi
+        .fn()
+        .mockImplementation((_t: string, phone: string) =>
+          Promise.resolve(phone === '9876543210' ? { id: 'existing' } : null),
+        ),
+      findByGstin: vi.fn().mockResolvedValue(null),
+    });
+    const result = await inspect(svc)(
+      {
+        rows: [
+          row(2, { name: 'A', phone: '9876543210', gstin: GSTIN }),
+          row(3, { name: 'B', phone: '9876543211', gstin: GSTIN }),
+        ],
+      },
+      TENANT,
+    );
+    expect(result.valid).toHaveLength(1);
+    expect(result.errors).toEqual([expect.objectContaining({ row: 2, field: 'Phone' })]);
+  });
+
+  it('reports each missing field as its own row error, with any other problem', async () => {
+    const svc = importService({
+      findByPhone: vi.fn().mockResolvedValue(null),
+      findByGstin: vi.fn().mockResolvedValue(null),
+    });
+    const result = await inspect(svc)(
+      // A bad phone, and no GSTIN, contact or truck type.
+      { rows: [row(4, { name: 'QA-BU-T1', phone: '12' } as CreateTransporterInput, false)] },
+      TENANT,
+    );
+    expect(result.valid).toHaveLength(0);
+    expect(result.errors.map((error) => error.field)).toEqual([
+      'Phone',
+      'GSTIN',
+      'Contact 1 Phone',
+      'Truck 1 Body',
+      'Truck 1 Tonnes',
+      'Truck 1 Length (ft)',
+    ]);
+    expect(result.errors[1]).toEqual({
+      row: 4,
+      field: 'GSTIN',
+      message: 'GSTIN is missing (mandatory on the Add Transporter form) — row not added',
+    });
+  });
+
   it('flags a GSTIN that already belongs to a transporter', async () => {
     const svc = importService({
       findByPhone: vi.fn().mockResolvedValue(null),
@@ -191,14 +239,21 @@ describe('transporter import GSTIN checks', () => {
 });
 
 describe('transporter bulk upload holds rows to the form (U46)', () => {
-  it('lists what the form makes mandatory that a row is missing', () => {
-    expect(missingFormFields({ name: 'A', phone: '9876543210' } as CreateTransporterInput)).toEqual(
-      ['Contact 1 Phone', 'Truck 1 Body', 'Truck 1 Tonnes'],
-    );
+  it('lists every field the Add Transporter form makes mandatory that a row is missing', () => {
+    expect(missingFormFields({} as CreateTransporterInput)).toEqual([
+      'Transporter Name',
+      'Phone',
+      'GSTIN',
+      'Contact 1 Phone',
+      'Truck 1 Body',
+      'Truck 1 Tonnes',
+      'Truck 1 Length (ft)',
+    ]);
     expect(
       missingFormFields({
         name: 'A',
         phone: '9876543210',
+        gstin: '27AAPFU0939F1ZV',
         contacts: [{ phone: '9876500011' }],
         truckTypes: [{ bodyType: 'open', capacityTons: 16, lengthFt: '22' }],
       } as CreateTransporterInput),

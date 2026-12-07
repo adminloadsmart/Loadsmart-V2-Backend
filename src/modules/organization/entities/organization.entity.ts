@@ -173,6 +173,15 @@ export class OrganizationEntity {
   @JoinColumn({ name: 'referral_code_id' })
   referralCode!: ReferralCodeEntity | null;
 
+  // The shipper's salesperson (a Sales team member), assigned by Admin. Null falls back to the
+  // owner of the referral code it signed up with — see salesUserIdOf.
+  @Column({ name: 'sales_user_id', type: 'uuid', nullable: true })
+  salesUserId!: string | null;
+
+  @ManyToOne(() => UserEntity, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'sales_user_id' })
+  salesUser!: UserEntity | null;
+
   // The two staff members responsible for reviewing this org — one per KYC track. These are also
   // the authorization scope for KYC reviewers (Approval/Admin team members): AdminService's
   // assertOrgAccessible only lets a reviewer act on an org where they're the one assigned here,
@@ -231,4 +240,13 @@ export class OrganizationEntity {
 
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
+}
+
+/** The shipper's salesperson: the one Admin assigned, else the owner of its referral code. */
+export function salesUserIdOf(
+  organization: Pick<OrganizationEntity, 'salesUserId'> & {
+    referralCode?: { ownerUserId?: string | null } | null;
+  },
+): string | null {
+  return organization.salesUserId ?? organization.referralCode?.ownerUserId ?? null;
 }

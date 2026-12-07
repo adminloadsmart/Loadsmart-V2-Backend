@@ -300,6 +300,16 @@ export const SHIPPER_VISIBLE_RECIPIENT_KINDS: readonly MessageRecipientKind[] = 
 export const SHIPPER_NAME_FALLBACK = 'your customer';
 /** A template variable can't be empty (MSG91 / Meta reject an empty parameter). */
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
+/** LS_N_0118's {{vehicle_no}} for a bidder whose bid names no truck yet (user, 3 Dec). */
+export const LOAD_CANCELLED_NO_TRUCK = 'Not assigned';
+/** LS_N_0125's {{issue_type}}: the delivery issue noted on the POD. */
+export const ISSUE_TYPE_LABELS: Readonly<Record<string, string>> = {
+  shortage: 'Shortage',
+  damage: 'Damage',
+  wet: 'Wet goods',
+  both: 'Shortage and damage',
+  pilferage: 'Pilferage',
+};
 
 /** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
  *  The tracking team will supply the code; until then a fixed value keeps the button valid. */
@@ -378,6 +388,9 @@ export const MEMO_ID_VARIABLE = 'memo_id';
 /** The Loadsmart bid an LS_N_0067 message was for — not in the template; a tap on an older one is
  *  told the bid was updated. */
 export const BID_ID_VARIABLE = 'bid_id';
+/** The extra variable LS_N_0084 carries (not in the template): the bill's expiry and the check
+ *  ('12h' / '4h') — a retried check isn't sent twice. */
+export const EWB_CHECK_VARIABLE = 'ewb_check';
 
 export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
 /** The delayed memo reminder on the whatsapp-schedules queue, one per memo version. */
@@ -389,6 +402,13 @@ export const MEMO_REMINDER_JOB_ID_PREFIX = 'memo-reminder-';
 export const DETAILS_REMINDER_AFTER_MS = 30 * 60 * 1000;
 export const DETAILS_REMIND_MIN_GAP_MS = 10 * 60 * 1000;
 export const DETAILS_REMINDER_JOB = 'details-reminder';
+/** LS_N_0132 / LS_N_0081 delayed asks (whatsapp-schedules queue); job id = prefix + kind + load. */
+export const LOAD_NOTICE_REMINDER_JOB = 'load-notice-reminder';
+export const LOAD_NOTICE_REMINDER_JOB_ID_PREFIX = 'load-notice-reminder-';
+/** LS_N_0132 — the driver is asked again this long after arrival if there is still no POD. */
+export const SEND_POD_REMINDER_AFTER_MS = 3 * 60 * 60 * 1000;
+/** LS_N_0081 — the shipper is asked again this long before the ETA (else the deliver-by time). */
+export const ADD_RECEIVER_REMINDER_BEFORE_MS = 4 * 60 * 60 * 1000;
 export const DETAILS_REMINDER_JOB_ID_PREFIX = 'details-reminder-';
 /** {{vehicle_no}} before the transporter has named a truck (LS_N_0121, BID-T9). */
 export const VEHICLE_TO_BE_ADDED = 'to be added';
@@ -405,6 +425,28 @@ export const DISPATCH_ITEM_LABELS = {
 export const FAILED_ITEM_VARIABLE = 'failed_item';
 /** LS_N_0108: Send new truck opens ls_truck_form; its submit replaces the truck on the load. */
 export const TRUCK_REPLACEMENT_TEMPLATE_KEY = 'LS_N_0108';
+/** LS_N_0081: Add contact opens ls_receiver_form; its submit saves the receiver on the load. */
+export const RECEIVER_FORM_TEMPLATE_KEY = 'LS_N_0081';
+
+/** Where a Flow form's answer carries the `flow_token` we sent in its button (our message_log
+ *  id; Meta's default is "unused"). */
+export const FLOW_TOKEN_FIELD = 'flow_token';
+
+/** A message_log id as it comes back in `flow_token`: checked before it is looked up. */
+export const MESSAGE_LOG_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The templates whose button opens a WhatsApp Flow form we handle (rate, truck, new truck,
+ *  receiver). A form answer with no `replyMsgId` is matched to the newest of these sent to the
+ *  sender (LAST_ASK_WINDOW_MS). */
+export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
+  RATE_REQUEST_TEMPLATE_KEY,
+  ...TRUCK_FORM_TEMPLATE_KEYS,
+  TRUCK_REPLACEMENT_TEMPLATE_KEY,
+  RECEIVER_FORM_TEMPLATE_KEY,
+];
+/** ls_receiver_form's fields (WhatsApp Flow, screen RECEIVER). */
+export const RECEIVER_FORM_FIELDS = { name: 'receiver_name', phone: 'receiver_phone' } as const;
 
 /** LS_N_0104: the rejecting transporter, stored with the message (not in the template). */
 export const TRANSPORTER_ID_VARIABLE = 'transporter_id';

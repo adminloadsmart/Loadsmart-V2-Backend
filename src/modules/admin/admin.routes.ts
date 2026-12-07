@@ -109,6 +109,12 @@ export function createAdminRoutes(controller: AdminController): Router {
     asyncHandler(controller.assignOnlineVerifier),
   );
   router.patch(
+    '/organizations/:organizationId/salesperson',
+    requirePermission(...kycAssign),
+    validate(adminValidators.assignSalesperson),
+    asyncHandler(controller.assignSalesperson),
+  );
+  router.patch(
     '/organizations/:organizationId/physical-agent',
     requirePermission(...onlineVerify),
     validate(adminValidators.assignPhysicalAgent),

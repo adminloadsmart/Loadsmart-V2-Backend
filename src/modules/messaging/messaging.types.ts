@@ -164,6 +164,14 @@ export interface PartnerDriverChecks {
   driverManualAllowed: boolean;
 }
 
+/** A submitted receiver form (ls_receiver_form, LS_N_0081). */
+export interface ReceiverFormReply {
+  /** Trimmed; null when empty. */
+  name: string | null;
+  /** 10 digits (a valid Indian mobile); null otherwise. */
+  phone: string | null;
+}
+
 /** A submitted Give rate form (ls_rate_form): the rate in whole rupees, and the truck number when
  *  given. `rate` is null when the form held no usable rate. */
 export interface RateFormReply {

@@ -348,6 +348,8 @@ export interface DriverContactSection {
 export interface DriverTruckTypeSummary {
   id: string;
   name: string;
+  /** "Open · 12 T · 20 ft": how the type is shown (truckTypeDisplayLabel). */
+  label: string;
 }
 
 /** The driver's active primary vehicle in this tenant. */

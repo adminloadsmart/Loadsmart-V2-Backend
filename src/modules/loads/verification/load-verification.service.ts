@@ -1,4 +1,4 @@
-import { ConflictError, rethrow, ValidationError } from '../../../shared/errors';
+import { ConflictError, rethrow } from '../../../shared/errors';
 import { UlipError } from '../../../adapters/ulip.client';
 import { DlVerificationClient } from '../../../adapters/sarathi.client';
 import { VerificationStatus } from '../utils/loads.types';
@@ -166,9 +166,9 @@ export class LoadVerificationService {
   /**
    * An admin checks the load's truck by hand: when VAHAN couldn't be reached (`unavailable`), or
    * when VAHAN failed it (e.g. an expired PUC the transporter has since renewed — VAHAN often lags).
-   * A pass can't be re-done. On a VAHAN failure the admin must say why (a note), and VAHAN's paper
-   * dates stand unless the admin enters newer ones read off the papers — so the expired paper has
-   * to be re-dated. Every date is still checked, so an expired one fails again.
+   * A pass can't be re-done. On a VAHAN failure the admin must say why (a note). Every paper's
+   * date is required and recorded as read off the papers — any date, past or future: the admin's
+   * hand check is the verdict, so a date is not judged against today here.
    */
   async recordManualTruckCheck(
     tenantId: string,
@@ -196,12 +196,8 @@ export class LoadVerificationService {
         throw new ConflictError('Add a note on why the truck passes by hand when VAHAN failed it');
       }
       const now = this.now();
-      // Over a failed check, VAHAN's dates (or a previous manual check's) stand unless re-entered.
-      const previousPapers = overridingFailure
-        ? ((latest.details?.papers as TruckPapers | undefined) ?? {})
-        : {};
-      const papers: TruckPapers = { ...previousPapers, ...(input.papers ?? {}) };
-      const failures = expiredPaperFailures(papers, istDateOf(now));
+      const papers: TruckPapers = { ...input.papers };
+      const failures: string[] = [];
       const notes = [
         overridingFailure
           ? `Verified manually: VAHAN failed the truck (${latest.failures.join('; ')}), the papers were checked by hand`
@@ -326,11 +322,9 @@ export class LoadVerificationService {
         );
       }
       const now = this.now();
+      // The validity date is recorded as read off the card — any date, past or future: the
+      // admin's hand check is the verdict.
       const failures: string[] = [];
-      // An expired licence is refused, not saved: a failed manual check would hold the memo and
-      // lock the hand-verify button until the driver is named again.
-      const expiry = licenceExpiryFailure(input.validUntil, istDateOf(now));
-      if (expiry) throw new ValidationError(expiry);
       const notes = [
         latest.status === 'unavailable'
           ? 'Verified manually: Sarathi was unavailable, the licence was checked by hand'

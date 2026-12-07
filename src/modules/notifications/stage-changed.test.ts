@@ -33,12 +33,13 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
         actorType: 'system',
       });
     }
-    expect(enqueued.map((item) => (item.context as { stage: string }).stage)).toEqual([
+    // In transit for loading (LS_N_0072) and Closed (LS_N_0098) have their own notifications.
+    const generic = enqueued.filter((item) => item.type === 'load.stage_changed');
+    expect(generic.map((item) => (item.context as { stage: string }).stage)).toEqual([
       'bids_received',
       'invoice_generated',
       'payment',
     ]);
-    expect(enqueued.every((item) => item.type === 'load.stage_changed')).toBe(true);
   });
 
   it('Closed gets its own LS_N_0098 notification, not the generic card', async () => {
@@ -219,6 +220,33 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
       actorType: 'ls_team',
     });
     expect(enqueued.map((item) => item.type)).toEqual(['load.vehicle_loaded', 'load.advance_due']);
+  });
+
+  it('Cancelled is LS_N_0101 (load.load_cancelled), not the generic card', async () => {
+    const { notify, enqueued } = notifier();
+    await notify({
+      kind: 'stage_changed',
+      tenantId: 'tenant-1',
+      loadId: 'load-1',
+      to: 'cancelled',
+      at,
+      actorType: 'shipper',
+    });
+    expect(enqueued).toEqual([
+      {
+        type: 'load.load_cancelled',
+        context: { loadId: 'load-1', cancelledAt: at.toISOString(), cancelledBy: 'shipper' },
+      },
+    ]);
+    const content = NOTIFICATION_CATALOG['load.load_cancelled']!.buildContent({
+      loadId: 'load-1',
+      loadCode: 'LD-1001',
+      cancelledAt: at.toISOString(),
+    });
+    expect(content).toMatchObject({
+      title: 'Load cancelled',
+      body: "LD-1001 is cancelled. We've told the transporter and stopped tracking.",
+    });
   });
 
   it('In transit for loading is LS_N_0072 (load.trip_started), except when the shipper marked it', async () => {

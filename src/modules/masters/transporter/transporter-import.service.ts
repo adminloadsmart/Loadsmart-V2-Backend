@@ -4,8 +4,10 @@ import {
   finishReport,
   ImportReport,
   ImportRowError,
+  missingFieldErrors,
   rowErrors,
   startReport,
+  withMissingFields,
 } from '../../../shared/import/report';
 import { ImportSource } from '../../../shared/import/upload';
 import { AuditService } from '../../audit/audit.service';
@@ -19,26 +21,28 @@ import { IMPORT_COLUMNS } from './transporter-import.columns';
 import { TransporterGstVerificationService } from './transporter-gst-verification.service';
 
 /**
- * U46: what the Add Transporter form makes mandatory beyond the API's own rules (name and phone):
- * the primary point of contact's mobile and the truck type (body and capacity). GSTIN and the POC's
- * name are optional on the form (U15, U21). A bulk row is held to exactly the same, so the upload
- * never saves a transporter the form would refuse. Returns the template headers that are missing.
+ * U46: exactly what the Add Transporter form makes mandatory when adding — Transporter Name, Phone,
+ * GSTIN, the primary point of contact's phone (Contact 1; the POC's name is optional) and at least
+ * one complete truck type (body, tonnes and length). A bulk row is held to the same, so the upload
+ * never saves a transporter the form would refuse. Checked on the raw row, so every missing field
+ * is reported even when the row has other problems too. Returns the template headers missing.
  */
-export function missingFormFields(input: CreateTransporterInput): string[] {
+export function missingFormFields(input: Partial<CreateTransporterInput>): string[] {
+  const filled = (value: unknown) =>
+    value !== undefined && value !== null && String(value).trim() !== '';
   const missing: string[] = [];
-  if (!input.contacts?.[0]?.phone?.trim()) missing.push('Contact 1 Phone');
-  const truck = input.truckTypes?.[0];
-  if (!truck?.bodyType) missing.push('Truck 1 Body');
-  if (truck?.capacityTons == null) missing.push('Truck 1 Tonnes');
+  if (!filled(input.name)) missing.push('Transporter Name');
+  if (!filled(input.phone)) missing.push('Phone');
+  if (!filled(input.gstin)) missing.push('GSTIN');
+  if (!filled(input.contacts?.[0]?.phone)) missing.push('Contact 1 Phone');
+  // A truck type started but not finished is reported cell by cell by the schema; here, the one
+  // the form always wants.
+  if (!input.truckTypes?.length)
+    missing.push('Truck 1 Body', 'Truck 1 Tonnes', 'Truck 1 Length (ft)');
   return missing;
 }
 
-/** "A", "A and B", "A, B and C". */
-function joinFields(fields: string[]): string {
-  return fields.length > 1
-    ? `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`
-    : fields[0];
-}
+const FORM = 'Add Transporter';
 
 /** Settings → Transporters "Bulk Upload". Rows are validated like POST /masters/transporters
  *  plus the form's own mandatory fields (missingFormFields),
@@ -60,28 +64,21 @@ export class TransporterImportService {
     const gstins = new Set<string>();
 
     for (const item of parsed.rows) {
+      const missing = missingFieldErrors(item.row, missingFormFields(item.input), FORM);
       const result = transporterValidators.createTransporter.safeParse({ body: item.input });
-      if (!result.success) {
-        errors.push(
-          ...rowErrors(
-            IMPORT_COLUMNS,
-            item.row,
-            result.error.issues.map((issue) => ({ ...issue, path: issue.path.slice(1) })),
-            item.slots,
-          ),
-        );
+      if (!result.success || missing.length) {
+        const schemaErrors = result.success
+          ? []
+          : rowErrors(
+              IMPORT_COLUMNS,
+              item.row,
+              result.error.issues.map((issue) => ({ ...issue, path: issue.path.slice(1) })),
+              item.slots,
+            );
+        errors.push(...withMissingFields(schemaErrors, missing));
         continue;
       }
       const input = result.data.body as CreateTransporterInput;
-      const missing = missingFormFields(input);
-      if (missing.length) {
-        errors.push({
-          row: item.row,
-          field: missing[0],
-          message: `Not added: ${joinFields(missing)} ${missing.length > 1 ? 'are' : 'is'} missing (mandatory on the Add Transporter form)`,
-        });
-        continue;
-      }
       if (phones.has(input.phone)) {
         errors.push({
           row: item.row,
@@ -98,8 +95,6 @@ export class TransporterImportService {
         });
         continue;
       }
-      phones.add(input.phone);
-      if (input.gstin) gstins.add(input.gstin);
       if (await this.repository.findByPhone(tenantId, input.phone)) {
         errors.push({
           row: item.row,
@@ -127,6 +122,10 @@ export class TransporterImportService {
         });
         continue;
       }
+      // Only a row that will be saved reserves its phone and GSTIN: a rejected row must not
+      // make a later row with the same GSTIN look like an in-file duplicate.
+      phones.add(input.phone);
+      if (input.gstin) gstins.add(input.gstin);
       valid.push({ row: item.row, input });
     }
     return { valid, errors };

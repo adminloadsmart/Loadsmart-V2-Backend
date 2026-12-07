@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import { respond } from '../../shared/responses/respond';
 import { BrokerDetailService } from './broker-detail.service';
 import { BrokerService } from './broker.service';
+import {
+  transporterTruckOptions,
+  type TransporterTruckBody,
+} from '../masters/transporter/transporter-truck.constants';
 import type {
   AddBrokerNoteInput,
   BrokerDocumentInput,
@@ -30,6 +34,16 @@ export class BrokerController {
       .type('text/csv')
       .attachment(`brokers-${new Date().toISOString().slice(0, 10)}.csv`)
       .send(csv);
+  };
+
+  /** Edit added details' truck type steps: body, tonnes, length (the transporters' list). */
+  truckOptions = async (req: Request, res: Response) => {
+    respond(
+      res,
+      transporterTruckOptions(
+        req.validatedQuery as { body?: TransporterTruckBody; capacityTons?: number },
+      ),
+    );
   };
 
   /** One broker's page. */

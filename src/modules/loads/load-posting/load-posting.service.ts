@@ -51,10 +51,7 @@ import { buildPostMessage } from './utils/post-message';
 import { driverUnavailableReason } from './utils/driver-availability';
 import { LoadEventNotifier } from '../../notifications/notifications.interface';
 import { describeMatch, routeOf } from '../../lane-matching/lane-match-rules';
-import type {
-  LaneMatchService,
-  TransporterLaneMatch,
-} from '../../lane-matching/lane-match.service';
+import type { LaneMatchService } from '../../lane-matching/lane-match.service';
 import {
   AssignmentComplianceService,
   assignmentBlockedError,
@@ -69,6 +66,7 @@ import {
   licenceClassVerdict,
   licenceExpiryFailure,
 } from '../verification/verification-rules';
+import { cityLockedMessage, sameCity } from '../utils/same-city';
 
 interface ResolvedPlace {
   address: PostAddress;
@@ -79,17 +77,16 @@ interface ResolvedPlace {
 /** Loadsmart's desk edits with no shipper permissions (a new pickup address is saved pending). */
 const NO_PERMISSIONS = { role: 'viewer', permissions: [] } as unknown as PermissionHolder;
 
-/** "The city can't change" — a load's pickup / drop stays in the city and state it was posted
- *  with (its bids, rates and contracts were given for that lane); only the address moves. */
+/** Once bids are in, a load's pickup / drop stays in the city and state it was posted with (its
+ *  bids, rates and contracts were given for that lane); only the address moves. */
 function assertSameCity(place: ResolvedPlace, posted: PostAddress, side: string): void {
-  const norm = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
-  if (
-    norm(place.address.city) !== norm(posted.city) ||
-    norm(place.address.state) !== norm(posted.state)
-  ) {
-    throw new ValidationError(
-      `The city can't change — pick ${side} in ${[posted.city, posted.state].filter(Boolean).join(', ')}`,
-    );
+  if (!sameCity(place.address, posted)) throw new ValidationError(cityLockedMessage(posted, side));
+}
+
+/** An edited load's reporting time must still be ahead. */
+function assertReportingAhead(pickupAt: Date): void {
+  if (pickupAt <= new Date()) {
+    throw new ValidationError('The reporting date and time has passed — pick a new one');
   }
 }
 
@@ -109,8 +106,8 @@ export interface PostLoadResult {
   complianceWarnings: string[];
   /** True when an earlier request with the same idempotency key already posted this load. */
   duplicate: boolean;
-  /** Market fleet: the transporters the load went to, and why ("Runs Pune → Delhi"). Empty when
-   *  none of the shipper's transporters runs the lane — the shipper is told. */
+  /** Market fleet: the transporters the load went to (only those the shipper picked), and why
+   *  ("Runs Pune → Delhi", or "Picked by you" off the lane). Empty when it went to Loadsmart only. */
   laneMatches?: { transporterId: string; name: string; reason: string }[];
 }
 
@@ -191,7 +188,8 @@ export class LoadPostingService {
       return {
         settingsVersion: version,
         minReportingLeadMinutes: values.minReportingLeadMinutes,
-        earliestReportingAt: earliestReporting(now, values.minReportingLeadMinutes).toISOString(),
+        earliestReportingAt: earliestReporting(now).toISOString(),
+        marketEarliestReportingAt: earliestReporting(now, 'market_fleet').toISOString(),
         memoExpiryMinutes: values.memoExpiryMinutes,
       };
     } catch (error) {
@@ -219,11 +217,7 @@ export class LoadPostingService {
       // PL-13 — checked again here, not just in the picker. pickupAt is the truck reporting time.
       const settings = await this.settings.current();
       const pickupAt = new Date(input.pickupAt);
-      const leadError = reportingLeadError(
-        pickupAt,
-        new Date(),
-        settings.values.minReportingLeadMinutes,
-      );
+      const leadError = reportingLeadError(pickupAt, new Date(), input.mode);
       if (leadError) throw new ValidationError(leadError);
 
       const customer = input.customerId
@@ -243,22 +237,32 @@ export class LoadPostingService {
       let assignedDriverName: string | null = null;
       let complianceWarnings: string[] = [];
 
-      let laneMatches: TransporterLaneMatch[] = [];
+      let laneMatches: { transporterId: string; name: string; reason: string }[] = [];
       if (input.mode === 'market_fleet') {
-        // The transporters the shipper ticked get the load. With none ticked, it goes to the
-        // shipper's transporters whose lane covers it (runs the lane, or the load lies on its way).
-        laneMatches = this.transporterMatcher
-          ? await this.transporterMatcher.matchTransporters(
-              tenantId,
-              routeOf(pickup.address, drop.address),
-            )
+        // Only the transporters the shipper ticked get the load. With none ticked it goes to
+        // Loadsmart alone — we never add transporters on our own.
+        transporters = input.transporterIds?.length
+          ? await this.repository.findActiveTransporters(tenantId, [
+              ...new Set(input.transporterIds),
+            ])
           : [];
-        transporters = await this.repository.findActiveTransporters(
-          tenantId,
-          input.transporterIds?.length
-            ? [...new Set(input.transporterIds)]
-            : laneMatches.map((match) => match.transporterId),
-        );
+        // `laneMatches` in the response lists who actually got it (the post toast counts them);
+        // a ticked transporter on the lane keeps its lane reason.
+        const onLane =
+          transporters.length && this.transporterMatcher
+            ? await this.transporterMatcher.matchTransporters(
+                tenantId,
+                routeOf(pickup.address, drop.address),
+              )
+            : [];
+        laneMatches = transporters.map((transporter) => {
+          const match = onLane.find((item) => item.transporterId === transporter.id);
+          return {
+            transporterId: transporter.id,
+            name: transporter.name,
+            reason: match ? describeMatch(match.match) : 'Picked by you',
+          };
+        });
       } else if (input.mode === 'indent') {
         const contract = await this.assertIndentContract(tenantId, pickup, drop, input);
         transporters = [contract.transporter];
@@ -567,11 +571,7 @@ export class LoadPostingService {
         duplicate: false,
         ...(input.mode === 'market_fleet'
           ? {
-              laneMatches: laneMatches.map((match) => ({
-                transporterId: match.transporterId,
-                name: match.name,
-                reason: describeMatch(match.match),
-              })),
+              laneMatches,
             }
           : {}),
       };
@@ -1182,22 +1182,15 @@ export class LoadPostingService {
         }
       }
 
-      const settings = await this.settings.forLoad(loads[0] ?? { settingsVersionId: null });
+      // No minimum lead here: that is for posting. An edit needs a reporting time still to come and
+      // a deliver-by after it (postLoadBody).
       const pickupAt = new Date(input.pickupAt);
-      const leadError = reportingLeadError(
-        pickupAt,
-        new Date(),
-        settings.values.minReportingLeadMinutes,
-      );
-      if (leadError) throw new ValidationError(leadError);
+      assertReportingAhead(pickupAt);
       const customer = input.customerId
         ? await this.assertCustomerUsable(tenantId, input.customerId)
         : null;
       const pickup = await this.resolvePickup(tenantId, input.pickup);
       const drop = await this.resolveDrop(tenantId, customer, input.drop);
-      // Edit keeps the lane: the pickup and drop may move, but never to another city.
-      assertSameCity(pickup, posting.pickupAddress, 'a loading point');
-      assertSameCity(drop, posting.dropAddress, 'an unloading point');
       this.assertPlacesDiffer(pickup, drop);
       let contractRate: string | null = null;
       if (posting.mode === 'indent') {
@@ -1292,6 +1285,8 @@ export class LoadPostingService {
           cargoPerTruck ??
             Number(trucks.main?.capacityTons ?? loads[0]?.plannedCapacityTonnes ?? 0),
         );
+        // A new pickup replaces any loading point (and its contact) changed on a load by itself.
+        const pickupMoved = pickupMasterId !== posting.pickupLoadingPointId;
         const result: LoadEntity[] = [];
         for (const load of loads) {
           const updated = await this.loadRepository.update(
@@ -1300,6 +1295,9 @@ export class LoadPostingService {
             {
               title: input.title || null,
               plannedCapacityTonnes: plannedCapacity,
+              ...(pickupMoved
+                ? { loadingPointId: null, loadingContactName: null, loadingContactPhone: null }
+                : {}),
               // A newly given appointment replaces the load's; without one, what's there stays.
               ...appointmentFields(input.unloadingAppointment, actorId),
               ...(posting.mode === 'own_fleet'
@@ -1386,7 +1384,7 @@ export class LoadPostingService {
     try {
       const posting = await this.repository.findPostingById(tenantId, postingId);
       if (!posting) throw new NotFoundError(`Posting ${postingId} not found`);
-      if (!input.pickupAt && !input.pickupArea && !input.dropArea && !input.pickup && !input.drop) {
+      if (Object.values(input).every((value) => value === undefined)) {
         throw new ValidationError('Nothing to change');
       }
       const loads = (await this.repository.listLoadsByPosting(tenantId, postingId)).filter(
@@ -1407,13 +1405,34 @@ export class LoadPostingService {
           'The reporting time',
         );
         const pickupAt = new Date(input.pickupAt);
-        const { values } = await this.settings.forLoad(loads[0]);
-        const leadError = reportingLeadError(pickupAt, new Date(), values.minReportingLeadMinutes);
-        if (leadError) throw new ValidationError(leadError);
-        if (posting.deliverByAt && posting.deliverByAt <= pickupAt) {
-          throw new ValidationError('The reporting time must be before the deliver-by time');
-        }
+        assertReportingAhead(pickupAt);
         data.pickupAt = pickupAt;
+      }
+      if (input.deliverByAt) {
+        before(
+          ['created', 'bids_received', 'truck_assigned', 'in_transit_loading'],
+          'The deliver-by time',
+        );
+        // Bids were given for the posted deliver-by: it changes only when it can't hold any more.
+        const reportingAt = data.pickupAt ?? posting.pickupAt;
+        const posted = posting.deliverByAt;
+        if (!posted || (posted > new Date() && posted > reportingAt)) {
+          throw new ValidationError(
+            'The deliver-by time changes only when it has passed or the reporting time is after it',
+          );
+        }
+        data.deliverByAt = new Date(input.deliverByAt);
+        if (data.deliverByAt <= new Date()) {
+          throw new ValidationError('The deliver-by date and time has passed — pick a new one');
+        }
+      }
+      const deliverByAt = data.deliverByAt ?? posting.deliverByAt;
+      if (
+        (data.pickupAt || data.deliverByAt) &&
+        deliverByAt &&
+        deliverByAt <= (data.pickupAt ?? posting.pickupAt)
+      ) {
+        throw new ValidationError('Deliver by must be after the reporting date and time');
       }
       if (input.pickupArea) {
         before([...LOAD_CANCELLABLE_STAGES], 'The pickup address');
@@ -1491,6 +1510,7 @@ export class LoadPostingService {
         oldData: {
           postingId,
           pickupAt: posting.pickupAt,
+          deliverByAt: posting.deliverByAt,
           pickupLoadingPointId: posting.pickupLoadingPointId,
           pickupAddress: posting.pickupAddress,
           dropCustomerDeliveryPointId: posting.dropCustomerDeliveryPointId,

@@ -46,6 +46,7 @@ import type {
   DriverLicenceLookup,
   DriverOnRecord,
 } from '../core/tracking-source.hook';
+import { truckTypeDisplayLabel } from '../../masters/transporter/transporter-truck.constants';
 
 /** A sent memo past its hour is expired, whatever the row still says. */
 export function effectiveMemoStatus(memo: LoadMemoEntity, now: Date): MemoStatus {
@@ -548,13 +549,18 @@ export class LoadMemoService {
       throw new ConflictError('Name the truck and driver before the load memo');
     }
     const attachments = await this.driverAttachments(load);
+    const [detail, shipperName] = await Promise.all([
+      this.loadRepository.findDetailById(load.tenantId, load.id),
+      this.loadRepository.findShipperName(load.tenantId),
+    ]);
     const pdf = await renderMemoPdf({
       ...buildMemoPdfContent({
         ...memo,
         loadCode: load.code,
-        transporterName:
-          (await this.loadRepository.findDetailById(load.tenantId, load.id))?.transporter?.name ??
-          null,
+        shipperName,
+        ...memoRoute(detail ?? load),
+        truckType: truckTypeDisplayLabel(detail?.truckType?.name) ?? load.feetWheels ?? null,
+        transporterName: memoTransporterName(load, detail?.transporter?.name),
         vehicleNumber,
         driverName,
         driverMobile: driverNumber,
@@ -1167,6 +1173,7 @@ export class LoadMemoService {
       });
       // MEMO-02 first: it is addressed from the award that is about to come off.
       await this.notifyParties?.({ kind: 'memo_rejected', tenantId, loadId, memoId: memo.id });
+      await this.onLoadEvent?.({ kind: 'memo_rejected', tenantId, loadId, memoId: memo.id });
       await this.releaseAward?.(tenantId, actorId, loadId, actorType);
       return this.toView({ ...memo, ...rejection, status: 'rejected' }, now);
     } catch (error) {
@@ -1426,4 +1433,75 @@ export class LoadMemoService {
       rethrow(error, 'Failed to accept the load memo');
     }
   }
+}
+
+type AddressParts = {
+  label?: string | null;
+  title?: string | null;
+  addressLine1?: string | null;
+  areaLocality?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pinCode?: string | null;
+};
+
+/** Who carries the load, as the shipper knows them: the awarded transporter; Loadsmart on a
+ *  Loadsmart load (the shipper never sees Loadsmart's broker); "Own fleet" for the shipper's own
+ *  truck. */
+export function memoTransporterName(load: LoadEntity, transporterName: string | null | undefined) {
+  if (transporterName) return transporterName;
+  if (isLoadsmartLoad(load)) return 'Loadsmart';
+  if (load.route === 'own_fleet') return 'Own fleet';
+  return null;
+}
+
+/** Spacing, punctuation and case don't make a place different: "A.J.Exports" = "AJ Exports". */
+const placeKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** "Plot 66, Focal Point, Rajpura, Punjab – 140401" — a point's address on one line. A point
+ *  saved from a master often repeats its name as line 1 and locality ("A.J.Exports, A.J.Exports,
+ *  A.J.Exports"): line 1 or the locality is left out when an earlier part already says it, a
+ *  city, state or PIN when it repeats one exactly. */
+export function addressLine(point: AddressParts | null | undefined): {
+  city: string | null;
+  full: string | null;
+} {
+  if (!point) return { city: null, full: null };
+  const said: string[] = [];
+  const fresh = (part: string | null | undefined, contained = false): string | null => {
+    const text = part?.trim();
+    const key = text ? placeKey(text) : '';
+    const repeats = (earlier: string) => earlier === key || (contained && earlier.includes(key));
+    if (!text || !key || said.some(repeats)) return null;
+    said.push(key);
+    return text;
+  };
+  const join = (parts: (string | null)[], sep: string) => parts.filter(Boolean).join(sep);
+  const name = fresh(point.label ?? point.title);
+  const street = join(
+    [fresh(point.addressLine1, true), fresh(point.areaLocality, true), fresh(point.city)],
+    ', ',
+  );
+  const region = join([fresh(point.state), fresh(point.pinCode)], ' – ');
+  const full = join([name, street || null, region || null], ', ');
+  return { city: point.city ?? null, full: full || null };
+}
+
+/** The memo's From, To and reporting time: the posting's (Post a Load), else the requisition's
+ *  loading and delivery points (a dispatch-planned load). */
+function memoRoute(load: LoadEntity): {
+  from: { city: string | null; full: string | null };
+  to: { city: string | null; full: string | null };
+  reportingAt: Date | null;
+} {
+  const posting = load.posting;
+  const requisition = load.requisition;
+  const reportingDay = requisition?.pickupDate
+    ? new Date(`${requisition.pickupDate}T00:00:00+05:30`)
+    : null;
+  return {
+    from: addressLine(posting?.pickupAddress ?? requisition?.loadingPoint),
+    to: addressLine(posting?.dropAddress ?? requisition?.customerDeliveryPoint),
+    reportingAt: posting?.pickupAt ? new Date(posting.pickupAt) : reportingDay,
+  };
 }

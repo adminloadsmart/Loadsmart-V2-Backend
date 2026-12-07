@@ -1,5 +1,7 @@
 import { createNewTripPushHook } from './alerts/new-trip-push';
 import { PhotoRejectionNotifier } from './alerts/photo-not-accepted';
+import { TripCancelledNotifier } from './alerts/trip-cancelled';
+import { DeliveryPointNotifier } from './alerts/delivery-point';
 import { WhatsappResubmissionService } from './documents/whatsapp-resubmission.service';
 import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
@@ -81,6 +83,8 @@ import { createLoadRemindersWorker } from './workers/load-reminders.worker';
 import { MEMO_EXPIRY_JOB, MEMO_EXPIRY_JOB_ID_PREFIX } from './memo/load-memo.constants';
 import { LoadVerificationRepository } from './verification/load-verification.repository';
 import { LoadVerificationService } from './verification/load-verification.service';
+import type { TrackingClient } from '../../adapters/tracking.client';
+import { createSimConsentHook } from './core/sim-consent.hook';
 import { DlVerificationClient } from '../../adapters/sarathi.client';
 import { DriverTripNotifier } from './utils/load-alert.interface';
 import { LoadStageHook } from './utils/load.interface';
@@ -110,6 +114,8 @@ export function createLoadsModule(
     /** No-tracking alerts: shipper reminders through the catalog, E-POD reminders to the driver app. */
     notificationTriggers: NotificationTriggers;
     driverTripNotifier: DriverTripNotifier;
+    /** Asks for the driver's SIM consent when the memo is accepted. */
+    trackingClient: Pick<TrackingClient, 'requestSimConsent'>;
     /** Super Admin → Settings: every timer and threshold, per the version a load was posted under. */
     settings: SettingsReader;
     /** How a posted load reaches transporters (WhatsApp, from the messaging module); logs only when unset. */
@@ -153,12 +159,18 @@ export function createLoadsModule(
 
   // Everything that reacts to a stage move — the alert scheduler here, and the Loadsmart ops
   // module (built later, it pushes its own hook in composition-root.ts).
+  // LS_N_0131 — the driver hears where to unload (push, else WhatsApp once messaging sets the
+  // party notifier): on entering In-transit for unloading, and on every save of the details.
+  const deliveryPointNotifier = new DeliveryPointNotifier(loadRepository, deps.driverTripNotifier);
   const stageHooks: LoadStageHook[] = [
     loadAlertScheduler.onStageEntered,
     // Saves loads.tracking_source when a truck is assigned.
     createTrackingSourceHook(dataSource, loadRepository),
+    // Memo accepted: the driver's SIM consent is asked at once (needs the source saved above).
+    createSimConsentHook(deps.trackingClient),
     // LS_N_0128 — "New trip" push to the driver app once the memo is accepted.
     createNewTripPushHook(loadRepository, deps.driverTripNotifier),
+    deliveryPointNotifier.onStageEntered,
   ];
   const runStageHooks = async (load: LoadEntity, to: LoadStatus) => {
     for (const hook of stageHooks) {
@@ -340,6 +352,7 @@ export function createLoadsModule(
   loadService.setExpectedTotalResolver(loadPaymentService.expectedTotal);
   const matchDriverAccount = createDriverAccountMatcher(dataSource);
   loadService.setDriverAccountMatcher(matchDriverAccount);
+  loadService.setDeliveryPointHook(deliveryPointNotifier.onDetailsSaved);
   loadMemoService.setDriverAccountMatcher(matchDriverAccount);
   elrService.setDriverAccountMatcher(matchDriverAccount);
   loadMemoService.setDriverLicenceLookup(createDriverLicenceLookup(dataSource));
@@ -359,7 +372,12 @@ export function createLoadsModule(
     loadActivityService,
     deps.auditService,
     deps.settings,
-  );
+  ); // LS_N_0133 — the driver hears of a load or truck cancel (push, else WhatsApp once messaging
+  // sets the party notifier).
+  const tripCancelledNotifier = new TripCancelledNotifier(loadRepository, deps.driverTripNotifier);
+  loadCancelService.setTripCancelledHook(tripCancelledNotifier.onTripCancelled);
+  truckCancellationService.setTripCancelledHook(tripCancelledNotifier.onTripCancelled);
+
   protectedRouter.use(
     createLoadSourcingRoutes(
       new LoadSourcingController(
@@ -451,6 +469,8 @@ export function createLoadsModule(
     // LS_N_0129 — WhatsApp for the rejection (composition-root sets its party notifier) and the
     // driver's photo reply (the WhatsApp router).
     photoRejectionNotifier,
+    tripCancelledNotifier,
+    deliveryPointNotifier,
     whatsappResubmissionService,
     protectedRouter,
     loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier, (job) =>

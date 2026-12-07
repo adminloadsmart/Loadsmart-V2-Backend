@@ -254,7 +254,8 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
       [TRUCK_VERIFY_MANUAL],
       "VAHAN couldn't be reached for the load's truck (its latest check is `unavailable`, see " +
         '`truckManualAllowed` on GET /verifications), so an org admin checks the RC by hand. ' +
-        'Any paper expiry dates entered are still checked — an expired one fails it. Saved with ' +
+        'The RC, fitness, insurance, PUC and permit expiry dates (`papers`) are all required — any ' +
+        'date, recorded as read off the papers. Saved with ' +
         "`source: 'manual'` and `verifiedBy`; a later rerun keeps it. If every check then passes, " +
         'the memo goes out (201). A VAHAN pass or failure cannot be overridden. Not on Loadsmart ' +
         'loads (the Admin team does it from the console).',
@@ -282,7 +283,7 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
       [DRIVER_VERIFY_MANUAL],
       "Sarathi couldn't confirm the driver's licence — it wasn't reachable, or found no match " +
         '(`driverManualAllowed` on GET /verifications) — so an org admin checks the licence by ' +
-        'hand. A validity date entered is still checked (expired fails it); the licence class is ' +
+        'hand. The validity date is required (any date, recorded as read); the licence class is ' +
         "not. Saved with `source: 'manual'` and `verifiedBy`; a later rerun keeps it. If every " +
         'check then passes, the memo goes out (201). An expired licence or the wrong class on ' +
         'Sarathi cannot be overridden. Not on Loadsmart loads.',

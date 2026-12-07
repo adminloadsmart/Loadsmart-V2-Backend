@@ -13,6 +13,7 @@ import {
 } from './driver.constants';
 import { toDateString } from '../../shared/utils/date';
 import { DriverExportCell } from './drivers.types';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 
 /** numeric/decimal columns come back from pg as strings. */
 function num(value: string | number | null | undefined): DriverExportCell | undefined {
@@ -91,7 +92,7 @@ export function driverToExportRow(
     advanceOutstanding: num(contact.advanceOutstanding),
 
     assignedVehicle: assignment.vehicle?.registrationNumber,
-    truckType: assignment.vehicle?.truckType?.name,
+    truckType: truckTypeDisplayLabel(assignment.vehicle?.truckType?.name) ?? undefined,
     homeBase: assignment.homeBase ?? undefined,
 
     availability: availabilityLabel(row),

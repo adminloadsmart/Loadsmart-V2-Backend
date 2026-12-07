@@ -106,7 +106,15 @@ export class WhatsappResubmissionService {
       replaces: rejected.id,
       ...(pod ? { pod: true } : {}),
     });
-    if (pod) await this.onLoadEvent?.({ kind: 'pod_uploaded', tenantId, loadId, at: new Date() });
+    if (pod) {
+      await this.onLoadEvent?.({
+        kind: 'pod_uploaded',
+        tenantId,
+        loadId,
+        at: new Date(),
+        byDriver: true,
+      });
+    }
     return { status: 'saved', docType };
   }
 

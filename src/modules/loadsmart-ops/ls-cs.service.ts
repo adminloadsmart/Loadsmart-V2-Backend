@@ -98,9 +98,14 @@ export class LsCsService extends LsServiceBase {
       creditNotes,
       // Driver photos and video, the POD back, the damage photos, and what CS added.
       evidence: evidence.filter((doc) =>
-        ['pod_front', 'pod_back', 'damage_photo', 'stamped_invoice', 'claim_evidence'].includes(
-          doc.docType,
-        ),
+        [
+          'pod_front',
+          'pod_back',
+          'damage_photo',
+          'stamped_invoice',
+          'claim_evidence',
+          'debit_note',
+        ].includes(doc.docType),
       ),
       load: sourcing.load,
     };

@@ -35,11 +35,11 @@ const snapshot = {
 const context: VehicleHaltedContext = {
   loadId: 'load-1',
   haltAlertId: 'alert-1',
-  haltStartedAt: new Date(Date.now() - 2 * HOUR - 5 * 60_000).toISOString(),
+  haltStartedAt: new Date(Date.now() - 35 * 60_000).toISOString(),
   anchorLat: ANCHOR.lat,
   anchorLng: ANCHOR.lng,
   stopPlaceKind: null,
-  step: '2h',
+  step: '30m',
 };
 
 const freshPosition: TripPosition = {
@@ -73,6 +73,7 @@ function setup(
     listRunningLateTripIds: vi.fn(),
     getSimConsent: vi.fn(),
     resendSimConsent: vi.fn(),
+    requestSimConsent: vi.fn(),
     getTrip: vi.fn(async () => ({
       eta: overrides.eta === undefined ? lateEta : overrides.eta,
       position: overrides.position === undefined ? freshPosition : overrides.position,
@@ -91,25 +92,22 @@ function setup(
   return (ctx = context) => resolvers.vehicleHalted('tenant-1', ctx);
 }
 
-describe('vehicleHalted resolver (LS_N_0027)', () => {
-  it('sends when the truck is still there, outside expected stops, and the ETA is late', async () => {
+describe('vehicleHalted resolver (LS_N_0083)', () => {
+  it('sends when the truck is still there and outside expected stops, whatever the ETA', async () => {
     const resolved = await setup()();
     expect(resolved).toMatchObject({
       vehicleNo: 'MH12AB1234',
       location: 'Dewas bypass',
-      destination: 'Bhiwandi',
-      delayMin: 95,
       driverName: 'Ramesh Yadav',
       driverPhone: '9876500000',
     });
-    expect(resolved!.haltDurationMin).toBeGreaterThanOrEqual(125);
+    expect(resolved!.haltDurationMin).toBeGreaterThanOrEqual(35);
+    expect(await setup({ eta: { ...lateEta, projectedDelayMin: 0 } })()).not.toBeNull();
+    expect(await setup({ eta: null })()).not.toBeNull();
   });
 
-  it('skips when the ETA is on time, unknown or stale', async () => {
-    expect(await setup({ eta: { ...lateEta, projectedDelayMin: 0 } })()).toBeNull();
-    expect(await setup({ eta: { ...lateEta, projectedDelayMin: null } })()).toBeNull();
-    expect(await setup({ eta: { ...lateEta, stale: true } })()).toBeNull();
-    expect(await setup({ eta: null })()).toBeNull();
+  it('never on a Loadsmart load (its halts go to Tracking)', async () => {
+    expect(await setup({ snapshot: { isLoadsmartLoad: true } })()).toBeNull();
   });
 
   it('a SIM-tracked halt tolerates the coarser SIM positions (same spot within 1.5 km, not 500 m)', async () => {
@@ -162,26 +160,19 @@ describe('load.vehicle_halted content', () => {
       ...context,
       vehicleNo: 'MH12AB1234',
       location: 'Dewas bypass',
-      destination: 'Bhiwandi',
-      revisedEtaAt: lateEta.etaAt.toISOString(),
-      delayMin: 95,
-      haltDurationMin: 130,
+      haltDurationMin: 40,
       driverName: 'Ramesh Yadav',
       driverPhone: '9876500000',
     });
-    expect(content.title).toBe('MH12AB1234 halted for 2 h 10 min');
-    expect(content.body).toMatch(
-      /^Stopped near Dewas bypass since .+\. ETA at Bhiwandi has moved to .+, which is 1 h 35 min behind plan\. Driver Ramesh Yadav on 9876500000\.$/,
-    );
+    expect(content.title).toBe('MH12AB1234 stopped for 40 min');
+    expect(content.body).toBe('Near Dewas bypass. The ETA may change.');
     expect(content.metadata).toMatchObject({
       vehicle_no: 'MH12AB1234',
-      halt_duration: '2 h 10 min',
+      halt_duration: '40 min',
       location: 'Dewas bypass',
-      destination: 'Bhiwandi',
-      delay: '1 h 35 min',
       driver_name: 'Ramesh Yadav',
       driver_phone: '9876500000',
-      halt_step: '2h',
+      halt_step: '30m',
       cta_label: 'Call driver',
       cta_phone: '+919876500000',
     });
@@ -197,7 +188,7 @@ describe("tracking's HALT-GPS / HALT-SIM alert.opened", () => {
     payload,
   });
 
-  it('queues the 2 h and 6 h checks from the halt start', async () => {
+  it('queues the one check, 30 minutes from the halt start', async () => {
     const enqueue = vi.fn(async () => undefined);
     const handlers = createTrackingEventHandlers({ enqueue } as unknown as NotificationTriggers, {
       markArrivedAtPickup: vi.fn(),
@@ -218,7 +209,7 @@ describe("tracking's HALT-GPS / HALT-SIM alert.opened", () => {
         payload: { haltStartedAt: haltStartedAt.toISOString(), anchor: ANCHOR },
       }),
     );
-    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue).toHaveBeenCalledTimes(1);
     const calls = enqueue.mock.calls as unknown as [
       string,
       string,
@@ -226,19 +217,18 @@ describe("tracking's HALT-GPS / HALT-SIM alert.opened", () => {
       { delayMs: number },
     ][];
     expect(calls.map(([type, , ctx]) => [type, ctx.step])).toEqual([
-      ['load.vehicle_halted', '2h'],
-      ['load.vehicle_halted', '6h'],
+      ['load.vehicle_halted', '30m'],
     ]);
     expect(calls[0][2]).toMatchObject({
       loadId: 'load-1',
       haltAlertId: 'alert-1',
       stopPlaceKind: null,
     });
-    const expected2h = haltStartedAt.getTime() + 2 * HOUR - Date.now();
-    expect(Math.abs(calls[0][3].delayMs - expected2h)).toBeLessThan(5000);
+    const expected30m = haltStartedAt.getTime() + 30 * 60_000 - Date.now();
+    expect(Math.abs(calls[0][3].delayMs - expected30m)).toBeLessThan(5000);
   });
 
-  it("queues the same checks for tracking's HALT-SIM alert, flagged as SIM", async () => {
+  it("queues the same check for tracking's HALT-SIM alert, flagged as SIM", async () => {
     const enqueue = vi.fn(async () => undefined);
     const handlers = createTrackingEventHandlers({ enqueue } as unknown as NotificationTriggers, {
       markArrivedAtPickup: vi.fn(),
@@ -262,12 +252,9 @@ describe("tracking's HALT-GPS / HALT-SIM alert.opened", () => {
         },
       }),
     );
-    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue).toHaveBeenCalledTimes(1);
     const calls = enqueue.mock.calls as unknown as [string, string, VehicleHaltedContext][];
-    expect(calls.map(([, , ctx]) => [ctx.step, ctx.sim])).toEqual([
-      ['2h', true],
-      ['6h', true],
-    ]);
+    expect(calls.map(([, , ctx]) => [ctx.step, ctx.sim])).toEqual([['30m', true]]);
   });
 
   it("ignores other rules' alerts", async () => {

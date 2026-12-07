@@ -11,6 +11,7 @@ import { LoadPostingService } from './load-posting.service';
 import {
   bodyTruckPickLabel,
   transporterTruckOptions,
+  truckTypeDisplayLabel,
 } from '../../masters/transporter/transporter-truck.constants';
 import { currentTruckPick, PostAddress } from './utils/load-posting.types';
 import { driverUnavailableReason } from './utils/driver-availability';
@@ -288,7 +289,7 @@ export class LoadPostingLookupService {
           return {
             id: vehicle.id,
             registrationNumber: vehicle.registrationNumber,
-            truckType: vehicle.truckType?.name ?? null,
+            truckType: truckTypeDisplayLabel(vehicle.truckType?.name),
             capacityTons: vehicle.capacityTons,
             bodyLengthFt: vehicle.bodyLengthFt,
             driverName: primary?.driver?.fullName ?? null,

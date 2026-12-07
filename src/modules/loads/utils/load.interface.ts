@@ -79,6 +79,8 @@ export interface SettleDeliveryIssueInput {
   /** Own transporter / indent: whether a deduction was taken from the transporter, and how much. */
   hasDeduction?: boolean;
   deductionAmount?: number;
+  /** The debit note for the deduction, uploaded for purpose loads/debit-note. */
+  debitNoteFileKey?: string;
 }
 
 /** Who meets the truck at the loading point, for this load only. */

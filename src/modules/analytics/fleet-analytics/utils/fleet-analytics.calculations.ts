@@ -1,4 +1,5 @@
 import { VehicleEntity } from '../../../masters/vehicle/entities/vehicle.entity';
+import { truckTypeDisplayLabel } from '../../../masters/transporter/transporter-truck.constants';
 import { VehicleDocumentEntity } from '../../../masters/vehicle/entities/vehicle-document.entity';
 import { MaintenanceJobEntity } from '../../../maintenance/entities/maintenance-job.entity';
 import { TyreEntity } from '../../../maintenance/entities/tyre.entity';
@@ -111,10 +112,18 @@ export function sizeOf(vehicle: VehicleEntity): TruckTypeKey | null {
   return { key: label, label };
 }
 
-/** "Multi Axle · 18T, 32 ft" — the guide's truck label after the truck number. */
+/** The truck's label after its number, in the common format used everywhere ("Open · 12 T ·
+ *  20 ft"): its truck type's label, else body · tonnes · length from the truck's own fields. */
 export function truckTypeLabel(vehicle: VehicleEntity): string {
-  const size = sizeOf(vehicle);
-  return [bodyTypeOf(vehicle).label, size?.label].filter(Boolean).join(' · ');
+  if (vehicle.truckType?.name) return truckTypeDisplayLabel(vehicle.truckType.name);
+  const tons = vehicle.capacityTons ?? vehicle.truckType?.capacityTons ?? null;
+  return [
+    bodyTypeOf(vehicle).label,
+    tons !== null && Number(tons) > 0 ? `${Number(tons)} T` : null,
+    vehicle.bodyLengthFt ? `${vehicle.bodyLengthFt} ft` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export function toFleetVehicleSummary(vehicle: VehicleEntity): FleetVehicleSummary {

@@ -15,3 +15,17 @@ export interface NewTripDetails {
   /** The full Google Maps directions link to it (the driver app's Get directions). */
   directionsUrl: string | null;
 }
+
+/** LS_N_0131 "Delivery point": where the driver unloads and who receives (push and WhatsApp). */
+export interface DeliveryPointDetails {
+  /** "Asian Paints DC, Bhiwandi": the delivery point's name and city, else the posted drop. */
+  unloadingPoint: string | null;
+  receiverName: string | null;
+  receiverPhone: string | null;
+  /** "5 Dec, 10:00–12:00": the warehouse appointment's date and slot; null without one. */
+  slot: string | null;
+  /** The drop for Google Maps, URL-encoded ("lat,lng", else its address) — Get directions' {{1}}. */
+  directionsDestination: string | null;
+  /** The full Google Maps directions link (the driver app's Get directions). */
+  directionsUrl: string | null;
+}

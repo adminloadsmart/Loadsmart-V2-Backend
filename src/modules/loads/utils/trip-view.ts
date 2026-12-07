@@ -26,6 +26,7 @@ export interface AmountDue {
   amount: string;
 }
 import { stagePathFor } from './load-stages';
+import { truckTypeDisplayLabel } from '../../masters/transporter/transporter-truck.constants';
 
 /**
  * Pure, stateless projections of a LoadEntity onto the Trips Home-page row, the trip-detail
@@ -56,7 +57,7 @@ function buildVehicleDetails(load: LoadEntity): TripVehicleDetails | null {
   if (!load.vehicleNumber && !load.vehicle && !load.truckType) return null;
   return {
     registrationNumber: load.vehicleNumber,
-    type: load.vehicle?.truckType?.name ?? load.truckType?.name ?? null,
+    type: truckTypeDisplayLabel(load.vehicle?.truckType?.name ?? load.truckType?.name),
     bodyType: load.vehicle?.bodyType ?? null,
     fuelType: load.vehicle?.fuelType ?? null,
     capacityTons: load.vehicle?.capacityTons ?? null,
@@ -145,6 +146,17 @@ export interface TripStepperStep {
   /** True for the steps still ahead of the current one while the load is halted by an unresolved
    *  accident/breakdown — the driver app renders them as "ON HOLD". */
   onHold: boolean;
+  /** Who moved the load into this step (load_stage_history): their side and, when known, the
+   *  person — "created by Sunaina", "closed automatically". Null until the step is reached. */
+  by?: StepActor | null;
+}
+
+/** Who did a step: `party` is the side (shipper, ls_team = Loadsmart, driver, transporter,
+ *  system, tracking); `name` the person (a user, the driver, the transporter), null for system
+ *  and tracking moves. */
+export interface StepActor {
+  party: string;
+  name: string | null;
 }
 
 /** The load's newest unresolved driver-reported issue, shown on the trip-detail screen as the
@@ -491,6 +503,8 @@ export function buildStepper(
   load: LoadEntity,
   locale: Locale = DEFAULT_LOCALE,
   incident: TripIncident | null = null,
+  /** Who moved the load into each stage, when the caller has the stage history. */
+  actors?: Partial<Record<string, StepActor>>,
 ): TripStepperStep[] {
   const path = stagePathFor(load);
   const currentIndex = path.indexOf(load.status);
@@ -502,6 +516,7 @@ export function buildStepper(
     current: index === currentIndex,
     at: index <= currentIndex ? (timestamps[status]?.toISOString() ?? null) : null,
     onHold: Boolean(incident?.halted) && index > currentIndex,
+    ...(actors ? { by: index <= currentIndex ? (actors[status] ?? null) : null } : {}),
   }));
 }
 

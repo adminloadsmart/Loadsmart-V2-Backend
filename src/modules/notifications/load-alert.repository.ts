@@ -35,6 +35,7 @@ import {
   CLAIMABLE_SHORTAGE_OR_DAMAGE_STATUSES,
   DEFAULT_CLAIM_WINDOW_DAYS,
   DEFAULT_REPORTING_TIME_IST,
+  LATE_DELIVERY_NOTICE_LOOKBACK,
   INDIA_TIME_ZONE,
   TRIP_FINISHED_LOAD_STATUSES,
 } from './notifications.constants';
@@ -46,6 +47,7 @@ import {
   LicenceCheckRow,
   LoadAlertSnapshot,
   LoadPersonRef,
+  LateDeliveryNotice,
   LoadRef,
   NextPlannedTrip,
   OriginCoordinates,
@@ -109,6 +111,22 @@ const detentionCandidateOf = (row: RawDetentionRow): DetentionCandidate => ({
  * "cannot be dispatched" card's first affected trip (vehicle-document-alerts.ts) — reads
  * LoadEntity and its relations directly, same as maintenance's fleet.repository.ts. Read-only.
  */
+export type MemoCardOutcome = 'accepted' | 'rejected' | 'expired' | 'replaced';
+
+const MEMO_CARD_TITLES: Record<MemoCardOutcome, string> = {
+  accepted: 'Load memo accepted',
+  rejected: 'Load memo rejected',
+  expired: 'Load memo expired',
+  replaced: 'Load memo replaced',
+};
+
+const MEMO_CARD_ENDINGS: Record<MemoCardOutcome, string> = {
+  accepted: 'Accepted.',
+  rejected: 'Rejected.',
+  expired: 'Expired without an answer.',
+  replaced: 'Replaced by a newer memo.',
+};
+
 export class LoadAlertRepository {
   private readonly loads: Repository<LoadEntity>;
   private readonly postings: Repository<LoadPostingEntity>;
@@ -214,6 +232,7 @@ export class LoadAlertRepository {
       driverName: load.driverName ?? load.driver?.fullName ?? null,
       driverPhone: load.driverNumber ?? load.driver?.phoneNumber ?? null,
       createdBy: load.createdBy,
+      hasUnloadingDetails: Boolean(load.unloadingContactPhone || load.unloadingAppointmentId),
       isLoadsmartLoad: isLoadsmartLoad(load),
       trackingSource: load.trackingSource,
       originCity,
@@ -466,6 +485,86 @@ export class LoadAlertRepository {
       });
     if (since) query.andWhere('notification.created_at > :since', { since });
     return query.getExists();
+  }
+
+  /**
+   * LS_N_0069 — once a memo is answered (accepted, rejected, expired or replaced by a newer
+   * version) its in-app "Accept the load memo" cards stop offering Accept / Reject: the buttons
+   * are dropped and the card says what happened. `memoId` closes one version; `exceptMemoId`
+   * closes every other version of the load (a newer memo replaced them).
+   */
+  async closeMemoCards(
+    tenantId: string,
+    target: { memoId: string } | { loadId: string; exceptMemoId: string },
+    outcome: MemoCardOutcome,
+  ): Promise<void> {
+    // Few memo cards exist at a time, and the memo id sits inside the JSON metadata.
+    const open = await this.notifications.find({
+      where: { tenantId, type: In(['load.memo_to_accept', 'load.memo_expiring']) },
+    });
+    const cards = open.filter((card) =>
+      'memoId' in target
+        ? card.metadata?.memo_id === target.memoId
+        : card.metadata?.load_id === target.loadId &&
+          card.metadata?.memo_id !== target.exceptMemoId,
+    );
+    for (const card of cards) {
+      if (!card.metadata?.cta_label) continue; // already closed
+      const { cta_label, secondary_cta_label, cta_path, ...kept } = card.metadata;
+      void cta_label;
+      void secondary_cta_label;
+      void cta_path;
+      card.metadata = { ...kept, memo_outcome: outcome };
+      card.title = MEMO_CARD_TITLES[outcome];
+      card.body =
+        card.body.replace(/ Accept by .* to confirm the truck\.$/, '') +
+        ` ${MEMO_CARD_ENDINGS[outcome]}`;
+      await this.notifications.save(card);
+    }
+  }
+
+  /**
+   * A closed load has no to-dos left: its in-app action cards (P1 / P2 — Upload the POD, Add the
+   * receiver's contact, reminders, ...) leave the inbox. Hidden, not deleted (`showInApp` off),
+   * so the delivery history stays.
+   */
+  async clearLoadTodos(tenantId: string, loadId: string): Promise<void> {
+    const todos = await this.notifications.find({
+      where: { tenantId, severity: In(['p1_critical', 'p2_action']), showInApp: true },
+    });
+    for (const todo of todos) {
+      if (todo.metadata?.load_id !== loadId) continue;
+      todo.showInApp = false;
+      await this.notifications.save(todo);
+    }
+  }
+
+  /** LS_N_0082 — every load on its way to the drop (In-transit for unloading). */
+  async findLoadsInTransitToDrop(): Promise<LoadRef[]> {
+    const loads = await this.loads.find({
+      where: { status: 'in_transit_unloading' },
+      select: { id: true, tenantId: true },
+    });
+    return loads.map((load) => ({ loadId: load.id, tenantId: load.tenantId }));
+  }
+
+  /** LS_N_0082 — the last "running late" notice on a load (one row per recipient, so the newest
+   *  rows of the type are read and matched on the load in code). Null when none was sent. */
+  async findLastLateDeliveryNotice(
+    tenantId: string,
+    loadId: string,
+  ): Promise<LateDeliveryNotice | null> {
+    const rows = await this.notifications.find({
+      where: { tenantId, type: 'load.delivery_late' },
+      select: { id: true, metadata: true },
+      order: { createdAt: 'DESC' },
+      take: LATE_DELIVERY_NOTICE_LOOKBACK,
+    });
+    const latest = rows.find((row) => row.metadata?.load_id === loadId);
+    if (!latest?.metadata) return null;
+    const sequence = Number(latest.metadata.late_sequence);
+    const delayMin = Number(latest.metadata.delay_minutes);
+    return Number.isFinite(sequence) && Number.isFinite(delayMin) ? { sequence, delayMin } : null;
   }
 
   /** LS_N_0021 — loads not yet at the loading point ("Truck assigned" / "In transit to loading")

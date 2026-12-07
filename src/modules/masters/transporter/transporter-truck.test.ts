@@ -4,12 +4,16 @@ import {
   rowsForTransporterBody,
   rowsForTruckPick,
   transporterTruckOptions,
+  truckTypeDisplayLabel,
 } from './transporter-truck.constants';
 import { currentTruckPick } from '../../loads/load-posting/utils/load-posting.types';
 import { formatTruckType } from '../../messaging/integration/offer-formatting';
 import { transporterValidators } from './transporter.validators';
 import { TEMPLATE_COLUMNS } from './transporter-import.columns';
-import { TRUCK_TYPE_PICKER_ROWS } from '../vehicle/truck-type-picker.constants';
+import {
+  pickerTruckTypeName,
+  TRUCK_TYPE_PICKER_ROWS,
+} from '../vehicle/truck-type-picker.constants';
 
 describe('Add Transporter truck type options', () => {
   it('offers the five app bodies and nothing else until a body is picked', () => {
@@ -87,7 +91,7 @@ describe('Post a Load truck picks (no tyre step)', () => {
       '32 ft multi axle container, 18 t',
     );
     expect(bodyTruckPickLabel({ body: 'single_axle', capacityTons: 9.5, bodyLengthFt: '32' })).toBe(
-      'Single axle · 9.5T · 32ft',
+      'Single axle · 9.5 T · 32 ft',
     );
   });
 });
@@ -139,5 +143,32 @@ describe('a transporter runs several truck types', () => {
     expect(TEMPLATE_COLUMNS.some((column) => /wheel|tyre/i.test(column.header))).toBe(false);
     const first = TEMPLATE_COLUMNS.find((column) => column.header === 'Truck 1 Body');
     expect(first?.aliases).toContain('truckbody');
+  });
+});
+
+describe('one truck type label everywhere', () => {
+  it('shows a saved truck type as body · tonnes · length, without tyres', () => {
+    expect(truckTypeDisplayLabel('Open Body · 6 tyre · 12T · 20ft')).toBe('Open · 12 T · 20 ft');
+    expect(truckTypeDisplayLabel('LCV Open Body · 6 tyre · 7.5T · 24ft')).toBe(
+      'Open · 7.5 T · 24 ft',
+    );
+    expect(truckTypeDisplayLabel('Container · MXL · 18T · 32ft')).toBe('Multi axle · 18 T · 32 ft');
+  });
+
+  it('labels every row of the truck type list the way Post a Load picks it', () => {
+    for (const row of TRUCK_TYPE_PICKER_ROWS) {
+      for (const length of row.bodyLengthsFt) {
+        const label = truckTypeDisplayLabel(pickerTruckTypeName(row, length));
+        expect(label).toMatch(
+          /^(Open|Closed|Single axle|Multi axle|Triple axle) · [\d.]+ T · \S+ ft$/,
+        );
+        expect(label).not.toMatch(/tyre|SXL|MXL|TXL/);
+      }
+    }
+  });
+
+  it('leaves a name typed in Settings as it is', () => {
+    expect(truckTypeDisplayLabel('45 Feet Container')).toBe('45 Feet Container');
+    expect(truckTypeDisplayLabel(null)).toBeNull();
   });
 });

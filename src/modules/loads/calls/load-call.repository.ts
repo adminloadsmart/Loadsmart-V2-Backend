@@ -14,7 +14,13 @@ export class LoadCallRepository {
   findLoad(loadId: string, tenantId?: string): Promise<LoadEntity | null> {
     return this.dataSource.getRepository(LoadEntity).findOne({
       where: { id: loadId, ...(tenantId ? { tenantId } : {}) },
-      select: { id: true, tenantId: true, code: true },
+      select: {
+        id: true,
+        tenantId: true,
+        code: true,
+        driverName: true,
+        driverNumber: true,
+      },
     });
   }
 
