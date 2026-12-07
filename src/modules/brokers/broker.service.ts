@@ -1,5 +1,9 @@
 import { paginate, Paginated } from '../../shared/utils/pagination';
 import { BrokerEntity } from './broker.entity';
+import {
+  truckTypeListLabels,
+  type TransporterTruckType,
+} from '../masters/transporter/transporter-truck.constants';
 import { BrokerRepository } from './broker.repository';
 import type { BrokerStatus } from './broker.types';
 import type { BrokerFilters, ListBrokersQuery } from './broker.validators';
@@ -12,7 +16,10 @@ export interface BrokerView {
   isOnWhatsapp: boolean;
   email: string | null;
   base: string;
+  /** The truck types as their common labels ("Open · 6 T · 24 ft"). */
   truckSources: string[];
+  /** The same truck types as picks, for editing. */
+  truckTypes: TransporterTruckType[];
   lane: { origin: string; destinations: string[]; label: string };
   tdsPercent: number;
   loadsLast30Days: number;
@@ -117,7 +124,8 @@ export function toBrokerView(b: BrokerEntity): BrokerView {
     isOnWhatsapp: b.isOnWhatsapp,
     email: b.email,
     base: b.base,
-    truckSources: b.truckSources,
+    truckSources: truckTypeListLabels(b.truckTypes),
+    truckTypes: b.truckTypes ?? [],
     lane: {
       origin: b.laneOrigin,
       destinations: b.laneDestinations,

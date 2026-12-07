@@ -72,6 +72,17 @@ export function bodyTruckPickLabel(pick: BodyTruckPick): string {
   return `${TRANSPORTER_TRUCK_BODY_LABELS[pick.body]} · ${Number(pick.capacityTons)} T · ${pick.bodyLengthFt} ft`;
 }
 
+/** A saved truck type list (transporter, broker) as its common labels, in order. */
+export function truckTypeListLabels(list: readonly TransporterTruckType[] | null | undefined) {
+  return (list ?? []).map((row) =>
+    bodyTruckPickLabel({
+      body: row.bodyType,
+      capacityTons: row.capacityTons,
+      bodyLengthFt: row.lengthFt,
+    }),
+  );
+}
+
 /** The body a row of the truck type list is picked under without tyres. */
 function transporterBodyOf(row: TruckTypePickerRow): TransporterTruckBody {
   return TRANSPORTER_TRUCK_BODIES.find((body) => COVERS[body](row)) ?? 'open';

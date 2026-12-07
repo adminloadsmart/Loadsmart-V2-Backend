@@ -285,6 +285,9 @@ export class LoadsController {
       body.note,
       false,
       { hasDeduction: body.hasDeduction, amount: body.deductionAmount },
+      body.debitNoteFileKey
+        ? { fileKey: body.debitNoteFileKey, actorRole: req.user!.role }
+        : undefined,
     );
     respond(res, load);
   };

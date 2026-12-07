@@ -13,6 +13,7 @@ import { LoadRepository } from '../loads/core/load.repository';
 import { LoadMemoRepository } from '../loads/memo/load-memo.repository';
 import { LoadChargeEntity } from '../loads/money/load-charge.entity';
 import { assertConfirmedUpload } from '../loads/documents/upload-check';
+import type { LoadDocumentService } from '../loads/documents/load-document.service';
 import { LoadClaimEntity } from './entities/load-claim.entity';
 import { LsInvoiceEntity } from './entities/ls-invoice.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
@@ -44,6 +45,7 @@ const BUNDLE_DOCUMENT_LABELS: Partial<Record<LoadDocumentType, string>> = {
   driver_licence_back: 'Driving licence back',
   rc_copy: 'RC copy',
   claim_evidence: 'Claim evidence',
+  debit_note: 'Debit note',
   invoice: 'Goods invoice',
   eway_bill: 'E-way bill',
   signed_lr: 'Signed LR',
@@ -161,6 +163,7 @@ export class LsShipperService extends LsServiceBase {
     /** Loadsmart's bank account for Pay invoice (Super Admin → Settings). */
     private readonly settings: SettingsReader,
     private readonly notifier: LsStaffNotifier,
+    private readonly documents: LoadDocumentService,
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
@@ -398,11 +401,28 @@ export class LsShipperService extends LsServiceBase {
     actorId: string,
     loadId: string,
     input: ClaimValueInput,
+    actorRole = 'org_admin',
   ): Promise<LoadClaimEntity> {
     try {
-      await this.assertLoadsmartLoad(tenantId, loadId);
+      const load = await this.assertLoadsmartLoad(tenantId, loadId);
       const claim = await this.repository.findClaim(loadId);
       if (!claim || claim.status !== 'open') throw new ConflictError('This load has no open claim');
+      if (input.debitNoteFileKey) {
+        await assertConfirmedUpload(
+          this.storageService,
+          tenantId,
+          actorRole,
+          input.debitNoteFileKey,
+          'loads/debit-note',
+        );
+        await this.documents.save(
+          tenantId,
+          load,
+          { updatedBy: actorId },
+          { userId: actorId, source: 'web' },
+          [{ docType: 'debit_note', fileKey: input.debitNoteFileKey }],
+        );
+      }
       await this.repository.claims.update(
         { id: claim.id },
         { claimValue: String(input.claimValue), shipperNote: input.note ?? null },
@@ -416,6 +436,7 @@ export class LsShipperService extends LsServiceBase {
         'claim_value_added',
         {
           claimValue: input.claimValue,
+          debitNote: Boolean(input.debitNoteFileKey),
         },
       );
       return (await this.repository.findClaim(loadId))!;

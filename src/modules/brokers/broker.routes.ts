@@ -33,6 +33,12 @@ export function createBrokerRoutes(c: BrokerController, drivers: BrokerDriverCon
   router.get('/brokers', canView, validate(v.listBrokers), asyncHandler(c.list));
   // Before /brokers/:brokerId, so "export" isn't read as an id.
   router.get('/brokers/export', canView, validate(v.exportBrokers), asyncHandler(c.exportCsv));
+  router.get(
+    '/brokers/truck-options',
+    canView,
+    validate(v.truckOptions),
+    asyncHandler(c.truckOptions),
+  );
   router.get('/brokers/:brokerId', canView, validate(v.getBroker), asyncHandler(c.detail));
   router.patch('/brokers/:brokerId', canEdit, validate(v.updateBroker), asyncHandler(c.update));
   router.post(

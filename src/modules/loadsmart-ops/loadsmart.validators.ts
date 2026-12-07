@@ -1071,6 +1071,12 @@ export const loadsmartValidators = {
   updateLoadStatus: z.object({ params: loadParams, body: updateStatusBody }),
   claimValue: z.object({
     params: loadParams,
-    body: z.object({ claimValue: money, note: z.string().trim().max(500).optional() }).strict(),
+    body: z
+      .object({
+        claimValue: money,
+        note: z.string().trim().max(500).optional(),
+        debitNoteFileKey: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict(),
   }),
 };

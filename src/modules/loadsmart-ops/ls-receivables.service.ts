@@ -874,6 +874,9 @@ export class LsReceivablesService extends LsServiceBase {
         },
         issue:
           load.shortageOrDamage && load.shortageOrDamage !== 'none' ? load.shortageOrDamage : null,
+        // The invoice can go out while the claim is open (billing never waits for an issue) —
+        // Receivables is told so before it generates.
+        issueSettled: Boolean(load.deliveryIssueSettledAt),
       },
     };
   }

@@ -64,6 +64,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.storageService,
     deps.settings,
     staffNotifier,
+    deps.loadDocumentService,
   );
 
   // Placement (brokers, round robin, inbox, lost, memo) and Approval (post for a shipper).

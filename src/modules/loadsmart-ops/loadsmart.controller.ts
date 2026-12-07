@@ -853,6 +853,7 @@ export class LoadsmartShipperController {
         req.user!.id,
         req.params.loadId,
         req.body,
+        req.user!.role,
       ),
     );
   invoice = async (req: Request<LoadsmartRouteParams>, res: Response) =>

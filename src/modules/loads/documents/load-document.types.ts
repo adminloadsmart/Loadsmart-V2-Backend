@@ -22,6 +22,7 @@ export const LOAD_DOCUMENT_TYPES = [
   'driver_licence_back',
   'rc_copy',
   'claim_evidence', // Customer support's evidence on a Loadsmart claim
+  'debit_note', // the shipper's debit note for a deduction on a load delivered with issues
 ] as const;
 export type LoadDocumentType = (typeof LOAD_DOCUMENT_TYPES)[number];
 

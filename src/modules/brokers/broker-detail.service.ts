@@ -279,6 +279,15 @@ export class BrokerDetailService {
                 laneDestinations: input.claimedLane.destinations,
               }
             : {}),
+          ...(input.truckTypes !== undefined
+            ? {
+                truckTypes: input.truckTypes.map(({ bodyType, capacityTons, lengthFt }) => ({
+                  bodyType,
+                  capacityTons,
+                  lengthFt,
+                })),
+              }
+            : {}),
         };
         const partnerData: Partial<LsPartnerEntity> = {
           // The partner's phone is where bids and WhatsApp offers go — keep it the broker's.

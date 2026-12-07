@@ -419,6 +419,8 @@ export interface AddChargeInput {
 export interface ClaimValueInput {
   claimValue: number;
   note?: string;
+  /** The shipper's debit note for the claim, uploaded for purpose loads/debit-note. */
+  debitNoteFileKey?: string;
 }
 
 /** The POD team's 1–5 scores for shipper and partner. */

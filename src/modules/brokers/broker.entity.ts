@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import type { BrokerStatus } from './broker.types';
+import type { TransporterTruckType } from '../masters/transporter/transporter-truck.constants';
 
 /** A broker — a carrier who sources trucks from others — and the escalation contact on loads they
  *  place. Platform-wide (no tenant). The loads / rating / POD figures are stored values for now:
@@ -39,9 +40,10 @@ export class BrokerEntity {
   @Column({ type: 'varchar', length: 100 })
   base!: string;
 
-  /** The trucks they source — "Open Body 20–24 ft", "Multi Axle 32 ft". */
-  @Column({ name: 'truck_sources', type: 'text', array: true, default: () => "'{}'" })
-  truckSources!: string[];
+  /** The truck types they source, picked like a transporter's: body · tonnes · length. Shown with
+   *  the common label ("Open · 6 T · 24 ft") — truckTypeListLabels. */
+  @Column({ name: 'truck_types', type: 'jsonb', default: () => "'[]'" })
+  truckTypes!: TransporterTruckType[];
 
   /** Lane origin — "Rajasthan" in "Rajasthan → Punjab, NCR". */
   @Column({ name: 'lane_origin', type: 'varchar', length: 100 })

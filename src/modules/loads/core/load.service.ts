@@ -1846,6 +1846,8 @@ export class LoadService {
     note: string,
     viaClaim = false,
     deduction?: IssueDeductionInput,
+    /** The debit note for the deduction (purpose loads/debit-note), filed on the load. */
+    debitNote?: { fileKey: string; actorRole: string },
   ): Promise<LoadEntity> {
     try {
       const load = await this.assertExists(tenantId, loadId);
@@ -1871,6 +1873,20 @@ export class LoadService {
         throw new ValidationError(
           'A deduction is recorded only on own-transporter and indent loads',
         );
+      }
+      if (debitNote) {
+        if (!deductionAmount) {
+          throw new ValidationError('A debit note goes with a deduction');
+        }
+        await this.assertLoadDocumentUpload(
+          tenantId,
+          debitNote.actorRole,
+          debitNote.fileKey,
+          'loads/debit-note',
+        );
+        await this.documents.save(tenantId, load, { updatedBy: actorId }, documentActor(actorId), [
+          { docType: 'debit_note', fileKey: debitNote.fileKey },
+        ]);
       }
       const settled = await this.stageService.transition({
         tenantId,
