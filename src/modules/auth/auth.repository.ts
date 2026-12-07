@@ -179,8 +179,8 @@ export class AuthRepository {
 
     if (search) {
       qb.andWhere(
-        `(user.full_name ILIKE :search OR user.email ILIKE :search
-          OR user.phone_number ILIKE :search OR user.employee_id ILIKE :search)`,
+        `(user.fullName ILIKE :search OR user.email ILIKE :search
+          OR user.phoneNumber ILIKE :search OR user.employeeId ILIKE :search)`,
         { search: `%${search}%` },
       );
     }

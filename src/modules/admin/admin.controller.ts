@@ -177,6 +177,15 @@ export class AdminController {
     respond(res, staff);
   };
 
+  resetStaffPassword = async (req: Request<StaffParams>, res: Response) => {
+    const result = await this.adminService.resetStaffPassword(
+      req.user!,
+      req.params.staffId,
+      (req.body as { password?: string }).password,
+    );
+    respond(res, result);
+  };
+
   deleteStaff = async (req: Request<StaffParams>, res: Response) => {
     await this.adminService.deleteStaff(req.user!, req.params.staffId);
     respond(res, { success: true });
