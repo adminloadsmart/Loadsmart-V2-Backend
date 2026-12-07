@@ -900,7 +900,7 @@ export class LoadPartyWhatsapp {
       const repeat = earlier.some(
         (sent) => sent[FAILED_ITEM_VARIABLE] === failure.item && sent.check_issue === failure.issue,
       );
-      if (!repeat) await this.send(notice, templateKey, recipient, variables);
+      if (failure.requested || !repeat) await this.send(notice, templateKey, recipient, variables);
     }
   }
 

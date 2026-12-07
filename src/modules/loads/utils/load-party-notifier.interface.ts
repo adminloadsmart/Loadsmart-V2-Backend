@@ -86,6 +86,8 @@ export interface FailedCheck {
   issue: string;
   vehicleNumber: string | null;
   driverName: string | null;
+  /** The shipper asked for another truck (nothing failed): sent every time, not once per issue. */
+  requested?: boolean;
 }
 
 /** Never throws: a WhatsApp problem must not fail the load step that triggered it. */

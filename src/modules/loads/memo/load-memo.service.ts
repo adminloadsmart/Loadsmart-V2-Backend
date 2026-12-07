@@ -664,6 +664,40 @@ export class LoadMemoService {
     return this.toView(memo, sentAt);
   }
 
+  /** The shipper asks the transporter for another truck: LS_N_0108 ("Truck can't be used … Send
+   *  new truck") goes to them on WhatsApp, and their new truck replaces this one (VAHAN runs
+   *  again). Own transporter and indent loads only — on a Loadsmart load Placement handles the
+   *  truck. */
+  async askForAnotherTruck(tenantId: string, loadId: string): Promise<{ vehicleNumber: string }> {
+    try {
+      const load = await this.assertMemoLoad(tenantId, loadId);
+      if (isLoadsmartLoad(load)) {
+        throw new ConflictError(
+          "On a Loadsmart load, Loadsmart's placement team handles the truck",
+        );
+      }
+      if (!load.vehicleNumber) throw new ConflictError('The load has no truck to replace yet');
+      await this.notifyParties?.({
+        kind: 'check_failed',
+        tenantId,
+        loadId,
+        failures: [
+          {
+            kind: 'truck',
+            item: `truck ${load.vehicleNumber}`,
+            issue: 'The shipper has asked for a different truck',
+            vehicleNumber: load.vehicleNumber,
+            driverName: load.driverName,
+            requested: true,
+          },
+        ],
+      });
+      return { vehicleNumber: load.vehicleNumber };
+    } catch (error) {
+      rethrow(error, 'Failed to ask for another truck');
+    }
+  }
+
   /** Runs the truck (VAHAN) and driver (Sarathi) checks again — after a portal couldn't be
    *  reached, or a document was fixed. When everything then passes and no memo is open, the memo
    *  goes out, as when the driver was named. */

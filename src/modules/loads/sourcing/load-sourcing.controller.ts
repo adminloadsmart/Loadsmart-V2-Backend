@@ -194,6 +194,12 @@ export class LoadSourcingController {
     respond(res, result, result.memo ? 201 : 200);
   };
 
+  askForAnotherTruck = async (req: Request<LoadParams>, res: Response) =>
+    respond(
+      res,
+      await this.memoService.askForAnotherTruck(requireTenantId(req), req.params.loadId),
+    );
+
   verifyTruckManually = async (req: Request<LoadParams>, res: Response) => {
     const result = await this.memoService.verifyTruckManually(
       requireTenantId(req),

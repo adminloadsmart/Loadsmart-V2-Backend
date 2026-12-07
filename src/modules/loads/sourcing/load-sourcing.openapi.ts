@@ -247,6 +247,26 @@ export function registerLoadSourcingOpenApi(registry: OpenAPIRegistry): void {
 
   registry.registerPath({
     method: 'post',
+    path: `${BASE}/loads/{loadId}/truck/ask-another`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.askForAnotherTruck',
+    ...manageDispatch(
+      '"Ask for another truck": sends the load\'s transporter LS_N_0108 on WhatsApp ("Truck can\'t be ' +
+        'used — Send new truck"); the truck they send replaces this one and VAHAN runs again. Own ' +
+        'transporter and indent loads only; sent every time it is asked.',
+    ),
+    request: { params: v.askForAnotherTruck.shape.params },
+    responses: {
+      200: { description: '{ vehicleNumber } — the truck being replaced' },
+      409: {
+        description: 'No award yet, no truck, a Loadsmart load, or memo already accepted',
+        ...errorContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
     path: `${BASE}/loads/{loadId}/verifications/truck/manual`,
     tags: [TAGS.LOADS],
     operationId: 'loads.verifyTruckManually',
