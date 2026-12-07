@@ -68,11 +68,13 @@ export interface StaffSalesInput {
 
 // A team member (POST /admin/staff) — the "Team members" form (notes §4). roleId is the team (an
 // auth.roles row from STAFF_TEAMS) and decides all access; teamRole is the job title within that
-// team (TEAM_ROLES) and decides none. No password and no per-user permissions: login is OTP-only,
-// and access comes from the team alone (strictly one team per person).
-// The employee ID isn't an input: the backend issues it (AuthRepository.nextEmployeeId).
+// team (TEAM_ROLES) and decides none. The admin sets the password; the member signs in with it or
+// an OTP. No per-user permissions: access comes from the team alone (strictly one team per person).
+// employeeId is typed in by the admin: LS + 4 digits (EMPLOYEE_ID_REGEX), unique among active users.
 export interface CreateStaffInput {
   fullName: string;
+  employeeId: string;
+  password: string;
   phoneNumber: string;
   email: string;
   roleId: string;
@@ -86,6 +88,8 @@ export interface CreateStaffInput {
 // reportsToUserId/sales accept null to clear them.
 export interface UpdateStaffInput {
   fullName?: string;
+  employeeId?: string;
+  password?: string;
   phoneNumber?: string;
   email?: string;
   roleId?: string;
