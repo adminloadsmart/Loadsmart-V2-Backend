@@ -259,7 +259,8 @@ export class LsPlacementQueueService extends LsServiceBase {
   }
 
   /** Rows after the search (`searched`), then the view or chips (`scoped`), then the tab and action
-   *  filter (`tabbed`), sorted: active first, reporting time soonest first, ties by bidding close. */
+   *  filter (`tabbed`), sorted: active first, then newest first (New and All loads) or reporting
+   *  time soonest first, ties by bidding close (My loads). */
   private async select(actorId: string, query: PlacementQueueQuery) {
     const now = this.now();
     const todayStart = istDayStart(now);
@@ -299,10 +300,19 @@ export class LsPlacementQueueService extends LsServiceBase {
     // everything kept (closed loads stay 30 days) unless a tab narrows it.
     const tab = query.tab ?? (query.view === 'all' ? null : 'all_active');
     const active = (item: RowContext) => isActivePlacementStatus(item.row.status);
+    // New loads and All loads put the newest load on top, so a load just created is the first
+    // row; My loads (`view=mine`, or the older `mine` flag) works by reporting time, soonest first.
+    const newestFirst = query.view ? query.view !== 'mine' : !query.mine;
+    const createdTime = (item: RowContext) =>
+      (item.row.postedAt ?? item.sourcing.createdAt).getTime();
     const tabbed = scoped
       .filter((item) => (tab ? this.inTab(item, tab) : true))
       .filter((item) => !query.action || item.row.actionCounts.includes(query.action))
-      .sort((a, b) => Number(active(b)) - Number(active(a)) || compareQueueRows(a.row, b.row));
+      .sort(
+        (a, b) =>
+          Number(active(b)) - Number(active(a)) ||
+          (newestFirst ? createdTime(b) - createdTime(a) : compareQueueRows(a.row, b.row)),
+      );
     return { searched, scoped, tabbed };
   }
 
@@ -331,6 +341,8 @@ export class LsPlacementQueueService extends LsServiceBase {
         },
       ],
       relations: { load: { posting: true, truckType: true, requisition: true } },
+      // Newest first, so the cap never drops a load just created.
+      order: { createdAt: 'DESC' },
       take: QUEUE_CAP,
     });
   }
