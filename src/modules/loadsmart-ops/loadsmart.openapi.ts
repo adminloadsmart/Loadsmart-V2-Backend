@@ -303,7 +303,7 @@ const ROWS: Row[] = [
     permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
     schema: v.placementQueue,
     description:
-      'Placement console v2 work queue (ADM-PLC-001). `actionCounts`: reporting_soon_no_bid (reporting within 4 h, no Loadsmart bid at the shipper), waiting_on_you (bids or a shipper price waiting), memo_expiring (within 40 min), unclaimed. `tabCounts`: all_active, to_send, collecting_bids, with_shipper, truck_and_driver, memo_sent, no_broker_matched, memo_accepted_today, lost — every count over the same chips and search as the rows. Chips: mine, unclaimed, reportingToday, tenantId (shipper), fromCity / toCity (lane); `q` searches load ID, lane and truck number; `action` filters by one action count. Rows sorted by reporting time, then bidding close; each has lane and truck, own transporters competing, both clocks with countdown tone (normal / amber ≤ 60 min / red ≤ 15 min / passed), shipper price and max buy (or ask for quotes), bid count and best bid with margin and tone, WhatsApp sent / read / to call, Placement status, bucket, next step ({ action, tab, count?, passive? }) and `atRisk` (the red row marker). Money is in trip totals. Paged (default 25).',
+      'Placement console v2 work queue (ADM-PLC-001). `actionCounts`: reporting_soon_no_bid (reporting within 4 h, no Loadsmart bid at the shipper), waiting_on_you (bids or a shipper price waiting), memo_expiring (within 40 min), unclaimed. `tabCounts`: all_active, to_send, collecting_bids, with_shipper, truck_and_driver, memo_sent, no_broker_matched, memo_accepted, lost — counted over My loads when `view` is given (else over the chips). `view`: new (unclaimed active), mine (claimed by me), all; `viewCounts` counts each. Chips: mine, unclaimed, reportingToday, tenantId (shipper), fromCity / toCity (lane); `q` searches load ID, lane and truck number; `action` filters by one action count. Rows sorted by reporting time, then bidding close; each has lane and truck, own transporters competing, both clocks with countdown tone (normal / amber ≤ 60 min / red ≤ 15 min / passed), shipper price and max buy (or ask for quotes), bid count and best bid with margin and tone, WhatsApp sent / read / to call, Placement status, bucket, next step ({ action, tab, count?, passive? }) and `atRisk` (the red row marker). Money is in trip totals. Paged (default 25).',
   },
   {
     method: 'get',
@@ -384,6 +384,42 @@ const ROWS: Row[] = [
     schema: v.sourcing,
     description:
       'Accept ₹X: accepts the price the shipper asked with Negotiate, the same as his own Accept — the load moves to Truck and driver and the broker gets LS_N_0107. Below the floor: 409 `below_floor` until Super Admin approves (kind shipper_price).',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/shipper-bid/reject-price`,
+    op: 'loadsmart.placementRejectShipperPrice',
+    permissions: [LS_PLACEMENT],
+    schema: v.sourcing,
+    description:
+      "Reject on the shipper's Negotiate price: his ask is answered no and Loadsmart's bid closes; the load goes back to Collecting bids. Owner or Super Admin only.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/memo`,
+    op: 'loadsmart.placementSendMemo',
+    permissions: [LS_PLACEMENT],
+    schema: v.sourcing,
+    description:
+      'Send load memo (and Resend memo after it expired): LS_N_0069, a new version expiring in 1 hour. Refused (409, `reason: checklist`) until the rate is agreed, the truck is cleared on Vahan, the DL is verified on Sarathi and the driver name and mobile are in. On a Loadsmart load the memo never goes by itself, except a new version of one already out after a truck or driver change (same expiry).',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/change-truck`,
+    op: 'loadsmart.placementChangeTruck',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementChangeTruck,
+    description:
+      'Change truck: same broker, same rate, a reason (Other with a note), the new truck number (Vahan runs at once) and keepDriver. With a memo out, a new version goes to the shipper with the same expiry, or the memo is withdrawn until the new driver or a cleared truck is in. Returns `{ memo, checks }`.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/reassign`,
+    op: 'loadsmart.placementReassign',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementReassign,
+    description:
+      'Reassign (ADM-PLC-031): the owner hands the load to another Placement member (alerted), or `ownerId: null` marks it unclaimed (back to New loads). Reason required; Other needs a note. Super Admin uses PATCH /sourcings/{sourcingId}/owner (Move load).',
   },
   {
     method: 'post',

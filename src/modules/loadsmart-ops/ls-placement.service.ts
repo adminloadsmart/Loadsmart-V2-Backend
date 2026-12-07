@@ -1,8 +1,18 @@
 import { whatsappFailureOf } from './placement-board-rules';
 import { In, IsNull } from 'typeorm';
 import { routeOf } from '../lane-matching';
-import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../shared/errors';
-import { LS_MONEY_APPROVE } from '../../shared/constants/permissions';
+import {
+  AuthorizationError,
+  ConflictError,
+  NotFoundError,
+  rethrow,
+  ValidationError,
+} from '../../shared/errors';
+import {
+  LS_MONEY_APPROVE,
+  LS_PLACEMENT,
+  LS_SETTINGS_MANAGE,
+} from '../../shared/constants/permissions';
 import { ADMIN_TEAM, PLACEMENT_TEAM } from '../../shared/constants/roles';
 import {
   hasPermission,
@@ -393,6 +403,78 @@ export class LsPlacementService extends LsServiceBase {
     } catch (error) {
       rethrow(error, 'Failed to move the load');
     }
+  }
+
+  /** "Reassign" (ADM-PLC-031) and "Mark as unclaimed": the owner hands a claimed load to another
+   *  Placement member (who is alerted), or releases it back to New loads (`ownerId` null). Only
+   *  the owner does this; Super Admin uses Move load. A reason is required; Other needs a note. */
+  async reassign(actorId: string, sourcingId: string, input: MoveLoadInput) {
+    try {
+      if (input.reason === 'other' && !input.note?.trim()) {
+        throw new ValidationError('Say why the load is changing hands');
+      }
+      const sourcing = await this.assertSourcing(sourcingId);
+      if (sourcing.placementOwnerId !== actorId) {
+        throw new ConflictError('Only the owner of this load can reassign or release it');
+      }
+      if (input.ownerId === actorId) throw new ConflictError('The load is already yours');
+      if (input.ownerId) await this.assertPlacementUsers([input.ownerId]);
+      const updated = await this.repository.updateSourcing(sourcing.id, {
+        placementOwnerId: input.ownerId,
+        placementAssignedAt: input.ownerId ? this.now() : null,
+      });
+      await this.step(
+        sourcing,
+        actorId,
+        input.ownerId ? 'load.reassigned' : 'load.released',
+        'LS_PLACEMENT_ASSIGNED',
+        {
+          from: actorId,
+          to: input.ownerId,
+          by: 'owner',
+          reason: input.reason,
+          note: input.note?.trim() || null,
+        },
+      );
+      if (input.ownerId) {
+        const names = await this.repository.staffNames([actorId]);
+        await this.staffNotifier?.notifyUsers([input.ownerId], {
+          type: 'placement.load_moved',
+          title: `${sourcing.load.code} reassigned to you`,
+          body: `${names.get(actorId) ?? 'A member'} handed this load to you. Open it to see where it stands.`,
+          loadId: sourcing.loadId,
+          metadata: { sourcingId: sourcing.id, reason: input.reason },
+        });
+      }
+      return updated;
+    } catch (error) {
+      rethrow(error, 'Failed to reassign the load');
+    }
+  }
+
+  /** Handover doc §3.2: "A [Placement] member sees every active load, claimed by anyone, and
+   *  acts on their own claimed loads; Super Admin sees and acts on all. Enforce every rule on the
+   *  server." Other teams a route lets through (the Admin team's manual checks) are not Placement
+   *  members and pass. */
+  async assertCanAct(
+    user: PermissionHolder & { id: string },
+    target: { sourcingId: string } | { loadId: string },
+  ): Promise<void> {
+    if (hasPermission(user, LS_SETTINGS_MANAGE) || !hasPermission(user, LS_PLACEMENT)) return;
+    const sourcing =
+      'sourcingId' in target
+        ? await this.repository.findSourcing(target.sourcingId)
+        : await this.repository.findSourcingByLoad(target.loadId);
+    if (!sourcing) return; // the handler answers Not found
+    if (sourcing.placementOwnerId === user.id) return;
+    if (!sourcing.placementOwnerId) {
+      throw new AuthorizationError('Claim this load first', { reason: 'unclaimed' });
+    }
+    const names = await this.repository.staffNames([sourcing.placementOwnerId]);
+    throw new AuthorizationError(
+      `This load is with ${names.get(sourcing.placementOwnerId) ?? 'another member'} — only the owner can act on it`,
+      { reason: 'not_owner' },
+    );
   }
 
   private async assertPlacementUsers(userIds: string[]): Promise<void> {

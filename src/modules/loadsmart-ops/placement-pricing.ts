@@ -5,17 +5,18 @@
  * `centralMarginPercent` and `marginFloorPercent` are the Super Admin settings the load was posted
  * under (modules/settings). The floor is a margin and may be negative (−5 today).
  *
- * The floor check has two readings in the spec, and FLOOR_RULE picks one:
- *  - 'rate_based' (acceptance criterion 13, chosen 3 Dec 2026): a price is below the floor when
- *    price < broker rate × (1 + floor%) — ₹38,200 × 0.95 = ₹36,290.
- *  - 'margin_based' (pricing section and Figma ADM-PLC-028): a price is below the floor when its
- *    margin (price − rate) ÷ price < floor% — lowest price ₹38,200 ÷ 1.05 = ₹36,381.
+ * The floor check has two readings, and FLOOR_RULE picks one:
+ *  - 'margin_based' (admin console handover doc §10.1, 7 Dec 2026 — the doc wins): a price is
+ *    below the floor when its margin (price − rate) ÷ price is under floor% — lowest price
+ *    ₹38,200 ÷ 1.05 = ₹36,381, shown rounded up to ₹36,390; max buy = shipper price × 1.05.
+ *  - 'rate_based' (the spec's acceptance criterion 13, used until 7 Dec): price < broker rate ×
+ *    (1 + floor%) — ₹38,200 × 0.95 = ₹36,290.
  * Max buy follows the same rule so every number on the screen agrees.
  */
 
 export type FloorRule = 'rate_based' | 'margin_based';
 
-export const FLOOR_RULE: FloorRule = 'rate_based';
+export const FLOOR_RULE: FloorRule = 'margin_based';
 
 export interface MarginSettings {
   centralMarginPercent: number;
@@ -65,13 +66,14 @@ export function lowestPriceExact(
   return rule === 'rate_based' ? brokerRate * (1 + floor) : brokerRate / (1 - floor);
 }
 
-/** The same, in whole rupees for the screen — rounded up, so the amount shown is itself allowed. */
+/** The same for the screen ("Lowest shipper price this rate allows: ₹36,390") — rounded up to
+ *  the next ₹10, so the amount shown is itself allowed. */
 export function lowestPriceAllowed(
   brokerRate: number,
   settings: MarginSettings,
   rule: FloorRule = FLOOR_RULE,
 ): number {
-  return Math.ceil(round2(lowestPriceExact(brokerRate, settings, rule)));
+  return Math.ceil(round2(lowestPriceExact(brokerRate, settings, rule)) / 10) * 10;
 }
 
 /** "The floor is a hard stop": this price can't be accepted, recorded or sent without Super

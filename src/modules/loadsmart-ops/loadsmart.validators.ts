@@ -27,10 +27,12 @@ import {
 } from '../loads/core/load.validators';
 import { ELR_EDIT_REASONS } from '../loads/elr/load-elr-revision.entity';
 import { booleanString } from '../../shared/validators/boolean-string';
-import { ACTION_COUNTS, MOVE_LOAD_REASONS, QUEUE_TABS } from './placement-status';
+import { ACTION_COUNTS, MOVE_LOAD_REASONS, QUEUE_TABS, QUEUE_VIEWS } from './placement-status';
 import {
   CALL_BACK_MINUTES,
   CALL_PARTIES,
+  CHANGE_TRUCK_REASONS,
+  ChangeTruckReason,
   EXTEND_MINUTES,
   EXTEND_REASONS,
   PLACEMENT_CALL_OUTCOMES,
@@ -233,6 +235,7 @@ export const loadsmartValidators = {
   placementQueue: z.object({
     query: z
       .object({
+        view: z.enum(QUEUE_VIEWS).optional(),
         tab: z.enum(QUEUE_TABS).optional(),
         action: z.enum(ACTION_COUNTS).optional(),
         mine: booleanString.optional(),
@@ -368,6 +371,37 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  placementReassign: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        ownerId: uuid.nullable(),
+        reason: z.enum(MOVE_LOAD_REASONS),
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  placementChangeTruck: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        reason: z.enum(
+          CHANGE_TRUCK_REASONS.map((row) => row.code) as [
+            ChangeTruckReason,
+            ...ChangeTruckReason[],
+          ],
+        ),
+        note: z.string().trim().max(500).optional(),
+        vehicleNumber: z
+          .string()
+          .trim()
+          .min(6)
+          .max(15)
+          .regex(/^[A-Za-z0-9 ]+$/, 'Truck number is letters and digits only'),
+        keepDriver: z.boolean(),
+      })
+      .strict(),
+  }),
   placementTimeline: z.object({
     params: sourcingParams,
     query: z.object({ filter: z.enum(TIMELINE_FILTERS).optional() }).strict(),
@@ -489,9 +523,11 @@ export const loadsmartValidators = {
         dateOfBirth: isoDateSchema,
         // The truck, when the load has none yet or the transporter changes it — checked on VAHAN.
         vehicleNumber: z.string().trim().min(1).max(20).optional(),
-        licenceFrontFileKey: z.string().trim().min(1),
-        licenceBackFileKey: z.string().trim().min(1),
-        rcCopyFileKey: z.string().trim().min(1),
+        // DL front and back: required unless already on file (Edit driver keeps them); the RC
+        // copy is optional — Vahan reads the RC (handover prototype, Enter driver).
+        licenceFrontFileKey: z.string().trim().min(1).optional(),
+        licenceBackFileKey: z.string().trim().min(1).optional(),
+        rcCopyFileKey: z.string().trim().min(1).optional(),
       })
       .strict(),
   }),

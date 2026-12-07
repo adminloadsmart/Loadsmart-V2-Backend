@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { NextFunction, Request, RequestHandler, Response } from 'express';
 import { respond } from '../../shared/responses/respond';
 import { hasPermission } from '../../shared/middleware/require-permission.middleware';
 import { LS_MARGIN_MANAGE, LS_MARGIN_VIEW } from '../../shared/constants/permissions';
@@ -56,6 +56,41 @@ export class LoadsmartOpsController {
     private readonly placementMemo: LsPlacementMemoService,
     private readonly placementTimeline: LsPlacementTimelineService,
   ) {}
+
+  /** Placement writes: only the load's owner (or Super Admin) acts on it (doc §3.2). Keyed by the
+   *  route's `sourcingId` or `loadId`. */
+  placementOwner =
+    (by: 'sourcing' | 'load'): RequestHandler =>
+    (req: Request, _res: Response, next: NextFunction) => {
+      const params = req.params as Record<string, string>;
+      this.placementService
+        .assertCanAct(
+          req.user!,
+          by === 'sourcing' ? { sourcingId: params.sourcingId } : { loadId: params.loadId },
+        )
+        .then(() => next(), next);
+    };
+
+  placementReassign = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementService.reassign(req.user!.id, req.params.sourcingId, req.body),
+    );
+  placementSendMemo = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementMemo.sendMemo(req.user!.id, req.params.sourcingId), 201);
+  placementChangeTruck = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementMemo.changeTruck(req.user!.id, req.params.sourcingId, req.body),
+    );
+  placementRejectShipperPrice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.rejectShipperPrice(req.user!.id, req.params.sourcingId),
+    );
 
   // --- Placement console v2: truck cancelled, timeline, bids after acceptance ---
   placementTruckCancelled = async (req: Request<LoadsmartRouteParams>, res: Response) =>

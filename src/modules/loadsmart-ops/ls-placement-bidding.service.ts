@@ -595,8 +595,19 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
           whatsapp: null,
         })),
       ];
+      // The broker detail drawer (ADM-PLC-026): the master's own facts; "—" where none is kept.
+      const partnerFacts = new Map(
+        (people.length
+          ? await this.repository.partners.find({
+              where: { id: In(people.map((person) => person.partnerId)) },
+              relations: { lanes: true, truckTypes: true },
+            })
+          : []
+        ).map((partner) => [partner.id, partner]),
+      );
       const rows = people.map((person) => {
         const bid = bids.find((row) => row.partnerId === person.partnerId) ?? null;
+        const partner = partnerFacts.get(person.partnerId) ?? null;
         const send = recipients.find((row) => row.partnerId === person.partnerId) ?? null;
         const lastCall = calls.find((call) => call.partnerId === person.partnerId) ?? null;
         const rate = bid ? trip(bid.rate) : null;
@@ -631,6 +642,30 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
           loadsOnLane: person.loadsOnLane,
           rating: person.rating,
           added: person.added,
+          optedIn: person.optedIn,
+          detail: partner
+            ? {
+                lanes: (partner.lanes ?? []).map((lane) => `${lane.fromCity} to ${lane.toCity}`),
+                truckTypes: (partner.truckTypes ?? []).map((type) =>
+                  [
+                    type.bodyType.replace(/_/g, ' '),
+                    type.capacityTons ? `${Number(type.capacityTons)} MT` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                ),
+                advancePercent:
+                  partner.advancePercent === null ? null : Number(partner.advancePercent),
+                truckerSales: partner.truckerSalesName
+                  ? { name: partner.truckerSalesName, phone: partner.truckerSalesPhone }
+                  : null,
+                noteFromApproval: partner.noteForPlacement,
+                onboardedAt: partner.createdAt,
+                // Not kept yet — the drawer shows "—" (decision 13).
+                memoRejections90: null,
+                averageDelay: null,
+              }
+            : null,
           whatsapp: {
             status: whatsappStatus,
             sentAt: send?.createdAt ?? null,
@@ -652,6 +687,14 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
                 rank: ranks.get(bid.partnerId) ?? null,
                 vehicleNumber: bid.vehicleNumber,
                 truckVerified: bid.truckVerified,
+                // "Vahan cleared", "Vahan check failed" (LS_N_0108 went to him), or still running.
+                vahan: !bid.vehicleNumber
+                  ? null
+                  : bid.truckVerified === true
+                    ? 'cleared'
+                    : bid.truckVerified === false
+                      ? 'failed'
+                      : 'pending',
                 truckAskedAt: bid.truckAskedAt,
                 margin: margin ? { marginPercent: margin.percent, tone: margin.tone } : null,
               }

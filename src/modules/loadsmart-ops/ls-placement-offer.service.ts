@@ -36,6 +36,9 @@ const OFFER_STATUSES = [
   'floor_approval_pending',
 ] as const;
 
+/** The rejection reason when Placement turns down the shipper's Negotiate price. */
+const PLACEMENT_DECLINED = 'placement_declined_price';
+
 export interface SendOfferInput {
   partnerBidId: string;
   /** Price to the shipper, a trip total. */
@@ -418,6 +421,39 @@ export class LsPlacementOfferService extends LsServiceBase {
     }
   }
 
+  /** "Reject" on the shipper's Negotiate price: Placement won't go to his price. His ask is
+   *  answered no and Loadsmart's bid is closed; the load goes back to Collecting bids to pick
+   *  another bid (or send a revised price). */
+  async rejectShipperPrice(actorId: string, sourcingId: string) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      const live = await this.liveLoadsmartBid(sourcing);
+      if (live.counterStatus !== 'pending' || !live.counterRate) {
+        throw new ConflictError("The shipper hasn't asked for a price on Loadsmart's bid");
+      }
+      const asked = this.tripOf(live.counterRate, sourcing.load);
+      await this.bids.answerCounter(
+        sourcing.tenantId,
+        actorId,
+        sourcing.loadId,
+        live.id,
+        { accepted: false },
+        true,
+      );
+      await this.bids.rejectBid(
+        sourcing.tenantId,
+        actorId,
+        sourcing.loadId,
+        live.id,
+        PLACEMENT_DECLINED,
+      );
+      await this.step(sourcing, actorId, 'offer.price_declined', 'LS_BID_SENT', { asked });
+      return { asked, rejected: true };
+    } catch (error) {
+      rethrow(error, "Failed to reject the shipper's price");
+    }
+  }
+
   // --- Log shipper call (ADM-PLC-021, shipper) -----------------------------------------------
 
   /** After a call with the shipper. A revised rate counts as his acceptance straight away: the
@@ -573,7 +609,8 @@ export class LsPlacementOfferService extends LsServiceBase {
   };
 
   onShipperRejected = async (bid: LoadBidEntity, load: LoadEntity): Promise<void> => {
-    if (bid.rejectionReason === 'replaced') return;
+    // Replaced by a newer bid, or Placement turned his asked price down — no "shipper rejected".
+    if (bid.rejectionReason === 'replaced' || bid.rejectionReason === PLACEMENT_DECLINED) return;
     const sourcing = await this.repository.findSourcingByLoad(load.id);
     if (!sourcing) return;
     await this.alert(sourcing, {
@@ -637,6 +674,9 @@ export class LsPlacementOfferService extends LsServiceBase {
           id: bid.id,
           version: versions - index,
           price,
+          // The broker behind this version: "Send revised bid" and "Call the broker".
+          partnerId: partnerBids.find((row) => row.id === bid.lsPartnerBidId)?.partnerId ?? null,
+          brokerRate,
           vehicleNumber: bid.vehicleNumber,
           status:
             bid.status === 'rejected' && bid.rejectionReason === 'replaced'

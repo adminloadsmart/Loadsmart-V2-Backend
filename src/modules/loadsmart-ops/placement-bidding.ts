@@ -268,6 +268,16 @@ export const TRUCK_CANCEL_REASONS = [
 ] as const;
 export type TruckCancelReason = (typeof TRUCK_CANCEL_REASONS)[number]['code'];
 
+/** "Change truck: Reason (required)" — same broker, same rate. Other needs a note. */
+export const CHANGE_TRUCK_REASONS = [
+  { code: 'broker_sending_different_truck', label: 'Broker is sending a different truck' },
+  { code: 'wrong_number_entered', label: 'Wrong number was entered' },
+  { code: 'truck_broke_down', label: 'Truck broke down before loading' },
+  { code: 'truck_failed_vahan', label: 'Truck failed a Vahan check' },
+  { code: 'other', label: 'Other' },
+] as const;
+export type ChangeTruckReason = (typeof CHANGE_TRUCK_REASONS)[number]['code'];
+
 export function reasonLabel(
   list: readonly { code: string; label: string }[],
   code: string,

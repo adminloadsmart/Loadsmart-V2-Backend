@@ -41,8 +41,25 @@ import {
   PlacementStatus,
   QUEUE_TABS,
   QueueTab,
+  QueueView,
   stepStates,
 } from './placement-status';
+import { LsFloorApprovalEntity } from './entities/ls-floor-approval.entity';
+import { LoadCancellationEntity } from '../loads/entities/load-cancellation.entity';
+import { LOST_REASONS, reasonLabel } from './placement-bidding';
+import type { PostAddress } from '../loads/load-posting/utils/load-posting.types';
+
+/** An address in the parts the console shows (door, area, city, state, pin). */
+function addressParts(address: PostAddress | null | undefined) {
+  if (!address) return null;
+  return {
+    door: address.addressLine1 ?? address.label ?? null,
+    area: address.areaLocality ?? null,
+    city: address.city ?? null,
+    state: address.state ?? null,
+    pin: address.pinCode ?? null,
+  };
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Closed loads (accepted, lost, cancelled) stay in the queue's Lost and Memo accepted tabs this
@@ -54,6 +71,9 @@ const UNREAD_TO_CALL_MS = 30 * 60 * 1000;
 const QUEUE_CAP = 2000;
 
 export interface PlacementQueueQuery {
+  /** New loads (unclaimed), My loads (mine, with the status tabs) or All loads. Without it the
+   *  older chips (`mine`, `unclaimed`) decide. */
+  view?: QueueView;
   tab?: QueueTab;
   /** One of the four action counts, as a filter. */
   action?: ActionCount;
@@ -77,7 +97,18 @@ export interface PlacementQueueRow {
   loadCode: string;
   tenantId: string;
   shipperName: string | null;
+  /** The shipper's own PO / SO reference, when the load came from a requisition. */
+  shipperRef: string | null;
   owner: { id: string; name: string | null } | null;
+  /** The truck was cancelled after the memo and the load went back to To send. */
+  recreated: boolean;
+  /** The line under the status pill: memo expiry, the price the shipper asked, the price waiting
+   *  with Super Admin. */
+  statusDetail: {
+    memoExpiresAt: Date | null;
+    askedPrice: number | null;
+    floorPrice: number | null;
+  };
   postedAt: Date | null;
   lane: { from: string | null; to: string | null; distanceKm: number | null };
   truck: {
@@ -142,26 +173,41 @@ export class LsPlacementQueueService extends LsServiceBase {
 
   // --- Work queue ----------------------------------------------------------------------------
 
-  /** The four action counts, a count per tab, and the rows of one tab. Every count is worked out
-   *  over the same chips and search as the rows, so each tab's count equals what it lists. */
+  /** The four action counts, a count per view and per My-loads tab, and the rows of one view (and
+   *  tab). Every count is worked out over the same search as the rows, so each count equals what
+   *  its view or tab lists. */
   async queue(actorId: string, query: PlacementQueueQuery) {
     try {
-      const { scoped, tabbed } = await this.select(actorId, query);
+      const { searched, scoped, tabbed } = await this.select(actorId, query);
+      // The action cards count what the viewer can act on in this view: New loads → the new
+      // loads; My loads → mine plus the unclaimed ones any member may claim; All → every load.
+      const counted =
+        query.view === 'mine'
+          ? searched.filter((item) => !item.row.owner || item.row.owner.id === actorId)
+          : scoped;
       const actionCounts = Object.fromEntries(
         ACTION_COUNTS.map((count) => [
           count,
-          scoped.filter((item) => item.row.actionCounts.includes(count)).length,
+          counted.filter((item) => item.row.actionCounts.includes(count)).length,
         ]),
       ) as Record<ActionCount, number>;
-      const now = this.now();
+      const mine = searched.filter((item) => item.row.owner?.id === actorId);
+      // The status tabs belong to My loads (doc §6.1); without a view they count the chips' rows.
+      const tabBase = query.view ? mine : scoped;
       const tabCounts = Object.fromEntries(
-        QUEUE_TABS.map((tab) => [tab, scoped.filter((item) => this.inTab(item, tab, now)).length]),
+        QUEUE_TABS.map((tab) => [tab, tabBase.filter((item) => this.inTab(item, tab)).length]),
       ) as Record<QueueTab, number>;
+      const viewCounts = {
+        new: searched.filter((item) => this.inView(item, 'new', actorId)).length,
+        mine: mine.filter((item) => isActivePlacementStatus(item.row.status)).length,
+        all: searched.length,
+      };
       const limit = Math.min(query.limit ?? 25, 200);
       const page = Math.max(query.page ?? 1, 1);
       return {
         actionCounts,
         tabCounts,
+        viewCounts,
         total: tabbed.length,
         page,
         limit,
@@ -212,17 +258,15 @@ export class LsPlacementQueueService extends LsServiceBase {
     }
   }
 
-  /** Rows after the chips and search (`scoped`), then after the tab and action filter (`tabbed`),
-   *  sorted: reporting time soonest first, ties by bidding close. */
+  /** Rows after the search (`searched`), then the view or chips (`scoped`), then the tab and action
+   *  filter (`tabbed`), sorted: active first, reporting time soonest first, ties by bidding close. */
   private async select(actorId: string, query: PlacementQueueQuery) {
     const now = this.now();
     const todayStart = istDayStart(now);
     const todayEnd = new Date(todayStart.getTime() + DAY_MS);
     const q = query.q?.trim().toLowerCase();
     const items = await this.rows(await this.candidates(query.tenantId));
-    const scoped = items.filter(({ row }) => {
-      if (query.mine && row.owner?.id !== actorId) return false;
-      if (query.unclaimed && row.owner) return false;
+    const searched = items.filter(({ row }) => {
       if (
         query.reportingToday &&
         !(row.reportingAt && row.reportingAt >= todayStart && row.reportingAt < todayEnd)
@@ -232,26 +276,44 @@ export class LsPlacementQueueService extends LsServiceBase {
       if (query.fromCity && !same(row.lane.from, query.fromCity)) return false;
       if (query.toCity && !same(row.lane.to, query.toCity)) return false;
       if (q) {
-        const haystack = [row.loadCode, row.lane.from, row.lane.to, row.vehicleNumber];
+        // "Search by load ID, shipper reference, lane, truck number" (and the shipper's name).
+        const haystack = [
+          row.loadCode,
+          row.shipperRef,
+          row.shipperName,
+          row.lane.from,
+          row.lane.to,
+          row.vehicleNumber,
+        ];
         if (!haystack.some((value) => value?.toLowerCase().includes(q))) return false;
       }
       return true;
     });
-    const tab = query.tab ?? 'all_active';
+    const scoped = searched.filter((item) => {
+      if (query.view) return this.inView(item, query.view, actorId);
+      if (query.mine && item.row.owner?.id !== actorId) return false;
+      if (query.unclaimed && item.row.owner) return false;
+      return true;
+    });
+    // My loads opens on its active loads; New loads only ever holds active ones; All loads shows
+    // everything kept (closed loads stay 30 days) unless a tab narrows it.
+    const tab = query.tab ?? (query.view === 'all' ? null : 'all_active');
+    const active = (item: RowContext) => isActivePlacementStatus(item.row.status);
     const tabbed = scoped
-      .filter((item) => this.inTab(item, tab, now))
+      .filter((item) => (tab ? this.inTab(item, tab) : true))
       .filter((item) => !query.action || item.row.actionCounts.includes(query.action))
-      .sort((a, b) => compareQueueRows(a.row, b.row));
-    return { scoped, tabbed };
+      .sort((a, b) => Number(active(b)) - Number(active(a)) || compareQueueRows(a.row, b.row));
+    return { searched, scoped, tabbed };
   }
 
-  private inTab(item: RowContext, tab: QueueTab, now: Date): boolean {
-    const { status } = item.row;
-    if (tab === 'all_active') return isActivePlacementStatus(status);
-    if (tab === 'memo_accepted_today') {
-      const start = istDayStart(now);
-      return status === 'memo_accepted' && !!item.memoAcceptedAt && item.memoAcceptedAt >= start;
-    }
+  private inView(item: RowContext, view: QueueView, actorId: string): boolean {
+    if (view === 'new') return !item.row.owner && isActivePlacementStatus(item.row.status);
+    if (view === 'mine') return item.row.owner?.id === actorId;
+    return true;
+  }
+
+  private inTab(item: RowContext, tab: QueueTab): boolean {
+    if (tab === 'all_active') return isActivePlacementStatus(item.row.status);
     return item.row.bucket === tab;
   }
 
@@ -268,7 +330,7 @@ export class LsPlacementQueueService extends LsServiceBase {
           updatedAt: MoreThan(since),
         },
       ],
-      relations: { load: { posting: true, truckType: true } },
+      relations: { load: { posting: true, truckType: true, requisition: true } },
       take: QUEUE_CAP,
     });
   }
@@ -286,24 +348,45 @@ export class LsPlacementQueueService extends LsServiceBase {
     const ownerIds = [
       ...new Set(sourcings.map((sourcing) => sourcing.placementOwnerId).filter(Boolean)),
     ] as string[];
-    const [orgs, owners, bids, recipients, memos, ownTransporters, settingsByLoad] =
-      await Promise.all([
-        this.dataSource
-          .getRepository(OrganizationEntity)
-          .find({ where: { id: In(tenantIds) }, select: { id: true, name: true } }),
-        this.repository.staffNames(ownerIds),
-        this.repository.partnerBids.findBy({
-          sourcingId: In(ids),
-          status: In(['received', 'sent', 'won']),
-        }),
-        this.dataSource.getRepository(LsRequirementRecipientEntity).findBy({ sourcingId: In(ids) }),
-        this.dataSource.getRepository(LoadMemoEntity).find({
-          where: { loadId: In(loadIds) },
-          order: { sentAt: 'DESC' },
-        }),
-        this.ownTransporterCounts(postingIds),
-        this.settingsFor(sourcings.map((sourcing) => sourcing.load)),
-      ]);
+    const [
+      orgs,
+      owners,
+      bids,
+      recipients,
+      memos,
+      ownTransporters,
+      settingsByLoad,
+      asks,
+      floorRequests,
+    ] = await Promise.all([
+      this.dataSource
+        .getRepository(OrganizationEntity)
+        .find({ where: { id: In(tenantIds) }, select: { id: true, name: true } }),
+      this.repository.staffNames(ownerIds),
+      this.repository.partnerBids.findBy({
+        sourcingId: In(ids),
+        status: In(['received', 'sent', 'won']),
+      }),
+      this.dataSource.getRepository(LsRequirementRecipientEntity).findBy({ sourcingId: In(ids) }),
+      this.dataSource.getRepository(LoadMemoEntity).find({
+        where: { loadId: In(loadIds) },
+        order: { sentAt: 'DESC' },
+      }),
+      this.ownTransporterCounts(postingIds),
+      this.settingsFor(sourcings.map((sourcing) => sourcing.load)),
+      // The shipper's Negotiate price on Loadsmart's live bid.
+      this.dataSource.getRepository(LoadBidEntity).find({
+        where: {
+          loadId: In(loadIds),
+          source: 'loadsmart',
+          status: 'received',
+          counterStatus: 'pending',
+        },
+      }),
+      this.dataSource
+        .getRepository(LsFloorApprovalEntity)
+        .findBy({ sourcingId: In(ids), status: 'pending' }),
+    ]);
     const now = this.now();
     return sourcings.map((sourcing) => {
       const load: LoadEntity = sourcing.load;
@@ -354,7 +437,7 @@ export class LsPlacementQueueService extends LsServiceBase {
         status,
         ownerId: sourcing.placementOwnerId,
         reportingAt,
-        bidCount: loadBids.length,
+        clearedBidExists: loadBids.some((bid) => bid.cleared),
         memoExpiresAt: latestMemo?.status === 'sent' ? latestMemo.expiresAt : null,
       };
       const actionCounts = actionCountsOf(facts, now);
@@ -365,9 +448,22 @@ export class LsPlacementQueueService extends LsServiceBase {
         loadCode: load.code,
         tenantId: sourcing.tenantId,
         shipperName: orgs.find((org) => org.id === sourcing.tenantId)?.name ?? null,
+        shipperRef: load.requisition?.customerPoNumber || null,
         owner: sourcing.placementOwnerId
           ? { id: sourcing.placementOwnerId, name: owners.get(sourcing.placementOwnerId) ?? null }
           : null,
+        recreated: Boolean(sourcing.recreatedAt),
+        statusDetail: {
+          memoExpiresAt: latestMemo?.status === 'sent' ? latestMemo.expiresAt : null,
+          askedPrice: (() => {
+            const ask = asks.find((bid) => bid.loadId === load.id && bid.counterRate);
+            return ask ? this.tripRateOf(ask.counterRate, load) : null;
+          })(),
+          floorPrice: (() => {
+            const request = floorRequests.find((row) => row.sourcingId === sourcing.id);
+            return request ? Number(request.price) : null;
+          })(),
+        },
         postedAt: sourcing.postedAt ?? posting?.createdAt ?? null,
         lane: {
           from: posting?.pickupAddress?.city ?? null,
@@ -460,20 +556,45 @@ export class LsPlacementQueueService extends LsServiceBase {
     try {
       const sourcing = await this.repository.sourcings.findOne({
         where: { id: sourcingId },
-        relations: { load: { posting: true, truckType: true }, partner: true },
+        relations: {
+          load: { posting: { customer: true }, truckType: true, requisition: true },
+          partner: true,
+        },
       });
       if (!sourcing) throw new NotFoundError(`Loadsmart sourcing ${sourcingId} not found`);
       const load = sourcing.load;
       const posting = load.posting;
-      const [[item], terms, ownBest, staff] = await Promise.all([
-        this.rows([sourcing]),
-        this.sourcingService.getTerms(sourcing.tenantId),
-        this.bestOwnTransporterBid(load),
-        this.consoleRepository.staffContacts([
-          posting?.postedBy ?? null,
-          posting?.postedOnBehalfBy ?? null,
-        ]),
+      const [[item], terms, ownBest, shipper, cancellation, bestBroker, bidVersions, latestMemo] =
+        await Promise.all([
+          this.rows([sourcing]),
+          this.sourcingService.getTerms(sourcing.tenantId),
+          this.bestOwnTransporterBid(load),
+          this.consoleRepository.shipperDetails(sourcing.tenantId),
+          this.dataSource.getRepository(LoadCancellationEntity).findOne({
+            where: { loadId: load.id, kind: 'load', status: 'approved' },
+            order: { createdAt: 'DESC' },
+          }),
+          this.bestBrokerName(sourcing),
+          this.dataSource
+            .getRepository(LoadBidEntity)
+            .countBy({ loadId: load.id, source: 'loadsmart' }),
+          this.dataSource.getRepository(LoadMemoEntity).findOne({
+            where: { loadId: load.id },
+            order: { sentAt: 'DESC' },
+          }),
+        ]);
+      const staff = await this.consoleRepository.staffContacts([
+        posting?.postedBy ?? null,
+        posting?.postedOnBehalfBy ?? null,
+        shipper?.salesUserId ?? null,
+        cancellation?.cancelledBy ?? null,
+        sourcing.lostBy ?? null,
       ]);
+      const isSuperAdmin = hasPermission(user, LS_SETTINGS_MANAGE);
+      const isOwner = Boolean(sourcing.placementOwnerId) && sourcing.placementOwnerId === user.id;
+      // "A member acts on their own claimed loads; Super Admin acts on all" (doc §3.2) — Super
+      // Admin on a claimed load, as the prototype does.
+      const canAct = isOwner || (isSuperAdmin && Boolean(sourcing.placementOwnerId));
       const { row, settings } = item;
       const now = this.now();
       const status = row.status;
@@ -485,25 +606,35 @@ export class LsPlacementQueueService extends LsServiceBase {
       );
       const pastBid = !['to_send', 'no_broker_matched', 'collecting_bids'].includes(status);
       const states = stepStates(status, stoppedAt(sourcing));
+      const bidState: Partial<Record<PlacementStatus, string>> = {
+        with_shipper: 'sent',
+        shipper_negotiating: 'negotiating',
+        floor_approval_pending: 'floor approval',
+      };
       const summaries: Record<(typeof PLACEMENT_STEPS)[number], string> = {
         send_requirement: sourcing.requirementSentAt
-          ? `Sent to ${sourcing.requirementSentCount} broker${sourcing.requirementSentCount === 1 ? '' : 's'}`
-          : 'Pending',
-        collect_bids: `${row.bids.count} bid${row.bids.count === 1 ? '' : 's'}${
-          row.bids.best ? ` · best ${rupees(row.bids.best.rate)}` : ''
-        }`,
+          ? `${sourcing.requirementSentCount} broker${sourcing.requirementSentCount === 1 ? '' : 's'} · LS_N_0105`
+          : status === 'no_broker_matched'
+            ? 'No broker matched'
+            : 'Not sent',
+        collect_bids: row.bids.count
+          ? `${row.bids.count} bid${row.bids.count === 1 ? '' : 's'}${
+              row.bids.best ? ` · best ${rupees(row.bids.best.rate)}` : ''
+            }`
+          : 'No bids yet',
         bid_with_shipper:
           loadsmartBid === null
             ? 'Not sent'
-            : `${rupees(loadsmartBid)} ${bidOut || !pastBid ? 'sent' : 'accepted'}`,
-        truck_and_driver:
-          load.vehicleNumber && load.driverName
-            ? 'Truck and driver entered'
-            : 'Verification pending',
-        load_memo: { not_sent: 'Not sent', sent: 'Sent', expired: 'Expired', accepted: 'Accepted' }[
-          row.memo
-        ],
-        accepted: 'Tracking handoff',
+            : `${rupees(loadsmartBid)} · ${bidOut ? (bidState[status] ?? 'sent') : pastBid ? 'accepted' : 'sent'}`,
+        truck_and_driver: load.driverName
+          ? `${load.driverName}${load.driverLicenceNumber ? ' · DL in' : ''}`
+          : pastBid && !bidOut
+            ? 'Driver pending'
+            : 'Not started',
+        load_memo: latestMemo
+          ? `v${latestMemo.version} · ${row.memo.replace('_', ' ')}`
+          : 'Not sent',
+        accepted: status === 'memo_accepted' ? 'With Tracking' : 'Tracking handoff',
       };
       const active = isActivePlacementStatus(status);
       const accepted = status === 'memo_accepted';
@@ -516,8 +647,47 @@ export class LsPlacementQueueService extends LsServiceBase {
         status,
         bucket: row.bucket,
         nextStep: row.nextStep,
-        shipper: { tenantId: sourcing.tenantId, name: row.shipperName },
+        shipper: {
+          tenantId: sourcing.tenantId,
+          name: row.shipperName,
+          ref: row.shipperRef,
+          customer: posting?.customer?.name ?? null,
+          // "Shipper contact" and "Shipper sales" (Shipper bid tab, Contacts).
+          contact: shipper
+            ? { name: shipper.contactName ?? null, phone: shipper.contactPhone ?? null }
+            : null,
+          sales: contact(shipper?.salesUserId),
+        },
         owner: row.owner,
+        isOwner,
+        recreated: sourcing.recreatedAt
+          ? {
+              at: sourcing.recreatedAt,
+              reason: sourcing.recreatedReason,
+              broker: sourcing.recreatedPartnerName,
+            }
+          : null,
+        lost:
+          status === 'lost'
+            ? {
+                reason:
+                  (sourcing.lostReasonCode &&
+                    (reasonLabel(LOST_REASONS, sourcing.lostReasonCode) ??
+                      sourcing.lostReasonCode)) ||
+                  null,
+                note: sourcing.lostNote ?? null,
+                at: sourcing.lostAt ?? null,
+                by: contact(sourcing.lostBy)?.name ?? null,
+              }
+            : null,
+        cancelled:
+          status === 'cancelled' && cancellation
+            ? {
+                at: cancellation.decidedAt ?? cancellation.createdAt,
+                reason: cancellation.note ?? cancellation.reasonCode.replace(/_/g, ' '),
+                by: contact(cancellation.cancelledBy)?.name ?? 'the shipper',
+              }
+            : null,
         posted: {
           at: row.postedAt,
           by: contact(posting?.postedBy),
@@ -532,10 +702,28 @@ export class LsPlacementQueueService extends LsServiceBase {
           biddingClosed: row.biddingClosed,
         },
         lane: { from: row.lane.from, to: row.lane.to },
+        partner: sourcing.partner
+          ? {
+              id: sourcing.partner.id,
+              name: sourcing.partner.name,
+              phone: sourcing.partner.phone,
+              truckerSales: sourcing.partner.truckerSalesName
+                ? {
+                    name: sourcing.partner.truckerSalesName,
+                    phone: sourcing.partner.truckerSalesPhone,
+                  }
+                : null,
+            }
+          : null,
+        driver: load.driverName ? { name: load.driverName, phone: load.driverNumber } : null,
         competing: { loadsmart: true, ownTransporters: row.ownTransporters },
         requirement: {
           pickup: fullAddress(posting?.pickupAddress),
           drop: fullAddress(posting?.dropAddress),
+          pickupParts: addressParts(posting?.pickupAddress),
+          dropParts: addressParts(posting?.dropAddress),
+          odc: posting?.isOdc ?? false,
+          note: posting?.note ?? null,
           distanceKm: row.lane.distanceKm,
           truck: row.truck,
           goods: posting?.commodityName ?? null,
@@ -560,8 +748,11 @@ export class LsPlacementQueueService extends LsServiceBase {
         pricing: pastBid
           ? {
               stage: 'with_shipper' as const,
+              shipperPrice,
               brokerRate,
+              brokerName: sourcing.partner?.name ?? null,
               loadsmartBid,
+              bidVersion: bidVersions || null,
               margin:
                 loadsmartBid !== null && brokerRate !== null
                   ? toMargin(marginView(loadsmartBid, brokerRate, settings))
@@ -574,20 +765,27 @@ export class LsPlacementQueueService extends LsServiceBase {
               targetBuy: shipperPrice !== null ? targetBuy(shipperPrice, settings) : null,
               maxBuy: row.price.maxBuy,
               bestBrokerBid: row.bids.best?.rate ?? null,
-              bestOwnTransporterBid: ownBest,
+              bestBrokerName: bestBroker,
+              bestOwnTransporterBid: ownBest?.rate ?? null,
+              ownTransporterBids: ownBest?.count ?? 0,
             },
         settings: {
           centralMarginPercent: settings.centralMarginPercent,
           marginFloorPercent: settings.marginFloorPercent,
         },
+        canAct,
         actions: {
           claim: active && !row.owner,
-          extendBidding: active && !reportingPassed,
+          // The owner hands the load on or releases it; Super Admin moves it (doc §3.1).
+          reassign: active && isOwner && !isSuperAdmin,
+          moveLoad: active && isSuperAdmin,
+          extendBidding: active && canAct && !reportingPassed,
           contacts: true,
-          markLost: active,
-          moveLoad: active && hasPermission(user, LS_SETTINGS_MANAGE),
+          markLost: active && canAct,
+          cancelLoad: active && isSuperAdmin,
           truckCancelled:
             accepted &&
+            canAct &&
             ['truck_assigned', 'in_transit_loading', 'reached_loading'].includes(load.status),
         },
       };
@@ -596,8 +794,10 @@ export class LsPlacementQueueService extends LsServiceBase {
     }
   }
 
-  /** The lowest live bid from the shipper's own transporters, as a trip total. */
-  private async bestOwnTransporterBid(load: LoadEntity): Promise<number | null> {
+  /** The lowest live bid from the shipper's own transporters (a trip total), and how many. */
+  private async bestOwnTransporterBid(
+    load: LoadEntity,
+  ): Promise<{ rate: number; count: number } | null> {
     const bids = await this.dataSource.getRepository(LoadBidEntity).findBy({
       loadId: load.id,
       source: 'transporter',
@@ -606,7 +806,24 @@ export class LsPlacementQueueService extends LsServiceBase {
     const rates = bids
       .map((bid) => this.tripRateOf(bid.rate, load))
       .filter((rate): rate is number => rate !== null);
-    return rates.length ? Math.min(...rates) : null;
+    return rates.length ? { rate: Math.min(...rates), count: rates.length } : null;
+  }
+
+  /** "Best broker bid … Meridian Freight Partners": who holds P1. */
+  private async bestBrokerName(sourcing: LsSourcingEntity): Promise<string | null> {
+    const bids = await this.repository.partnerBids.find({
+      where: { sourcingId: sourcing.id, status: In(['received', 'sent', 'won']) },
+      relations: { partner: true },
+    });
+    const ranked = rankBrokerBids(
+      bids.map((bid) => ({
+        id: bid.id,
+        rate: this.tripRateOf(bid.rate, sourcing.load) ?? Number(bid.rate),
+        withTruck: Boolean(bid.vehicleNumber) && bid.truckVerified !== false,
+        name: bid.partner?.name ?? null,
+      })),
+    );
+    return ranked[0]?.bid.name ?? null;
   }
 }
 

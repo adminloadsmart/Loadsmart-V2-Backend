@@ -16,7 +16,13 @@ import { LsSourcingService } from './ls-sourcing.service';
 import type { LsStaffNotifier, StaffNotice } from './ls-staff-notifier';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { PlacementStatus } from './placement-status';
-import { reasonLabel, TRUCK_CANCEL_REASONS, TruckCancelReason } from './placement-bidding';
+import {
+  CHANGE_TRUCK_REASONS,
+  ChangeTruckReason,
+  reasonLabel,
+  TRUCK_CANCEL_REASONS,
+  TruckCancelReason,
+} from './placement-bidding';
 
 /** "Driver details form (LS_N_0107): reminder 15 minutes after sending; console alert at 30." */
 export const DRIVER_REMINDER_MS = 15 * 60 * 1000;
@@ -128,7 +134,11 @@ export class LsPlacementMemoService extends LsServiceBase {
         'ls_team',
       );
       if (input.next === 'reopen') {
-        // Back to Created: the broker bids go back on the table and the load is To send again.
+        // Back to Created: the broker bids go back on the table and the load is To send again,
+        // with the Recreated tag (the earlier broker and the reason).
+        const partner = sourcing.partnerId
+          ? await this.repository.partners.findOneBy({ id: sourcing.partnerId })
+          : null;
         await this.repository.partnerBids.update(
           { sourcingId, status: In(['won', 'lost']) },
           { status: 'received' },
@@ -143,6 +153,9 @@ export class LsPlacementMemoService extends LsServiceBase {
           callRate: null,
           callRateAt: null,
           callRateDisputedAt: null,
+          recreatedAt: this.now(),
+          recreatedReason: label,
+          recreatedPartnerName: partner?.name ?? null,
         });
       } else {
         await this.repository.updateSourcing(sourcing.id, { placementStatus: 'truck_and_driver' });
@@ -180,6 +193,89 @@ export class LsPlacementMemoService extends LsServiceBase {
       return { load: updated, next: input.next };
     } catch (error) {
       rethrow(error, 'Failed to cancel the truck');
+    }
+  }
+
+  // --- Send load memo, change truck (ADM-PLC-013 / 014) -----------------------------------------
+
+  /** "Send load memo is enabled only when the rate is agreed, the truck is cleared, the DL is
+   *  verified, and the driver name and mobile are in. Check all four on the server too." Also
+   *  "Resend memo" after it expired: a new version with a fresh hour. */
+  async sendMemo(actorId: string, sourcingId: string) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      if (!['truck_and_driver', 'memo_expired'].includes(sourcing.placementStatus)) {
+        throw new ConflictError(
+          sourcing.placementStatus === 'memo_sent'
+            ? 'A load memo is already with the shipper'
+            : 'The memo goes once the shipper has agreed the rate',
+        );
+      }
+      const list = await this.checklist(sourcingId);
+      if (!list.canSendMemo) {
+        throw new ConflictError('Finish the checklist on Truck and driver first', {
+          reason: 'checklist',
+          items: list.items,
+          blockers: list.blockers,
+        });
+      }
+      const memo = await this.sourcingService.sendLoadsmartMemo(actorId, sourcing.loadId);
+      await this.move(sourcing, 'memo_sent');
+      await this.step(sourcing, actorId, 'memo.sent', 'LS_BID_WON', {
+        reference: memo.reference,
+        version: memo.version,
+        resent: sourcing.placementStatus === 'memo_expired',
+      });
+      return memo;
+    } catch (error) {
+      rethrow(error, 'Failed to send the load memo');
+    }
+  }
+
+  /** "Change truck": reason required, same broker and rate, Vahan re-runs, the same or a new
+   *  driver. With a memo out, a new version goes with the same expiry — or the memo is withdrawn
+   *  until the new driver (or a cleared truck) is in. */
+  async changeTruck(
+    actorId: string,
+    sourcingId: string,
+    input: {
+      reason: ChangeTruckReason;
+      note?: string;
+      vehicleNumber: string;
+      keepDriver: boolean;
+    },
+  ) {
+    try {
+      const label = reasonLabel(CHANGE_TRUCK_REASONS, input.reason);
+      if (!label) throw new ValidationError('Pick a reason');
+      if (input.reason === 'other' && !input.note?.trim()) {
+        throw new ValidationError('Say why the truck is changing');
+      }
+      const sourcing = await this.assertSourcing(sourcingId);
+      if (!['truck_and_driver', 'memo_sent', 'memo_expired'].includes(sourcing.placementStatus)) {
+        throw new ConflictError(
+          'The truck is changed here after the shipper accepts and before the memo is accepted',
+        );
+      }
+      const from = sourcing.load.vehicleNumber;
+      const result = await this.sourcingService.changeTruck(actorId, sourcing.loadId, {
+        vehicleNumber: input.vehicleNumber,
+        keepDriver: input.keepDriver,
+      });
+      if (!result.memo) await this.move(sourcing, 'truck_and_driver');
+      await this.step(sourcing, actorId, 'truck.changed', 'LS_BID_WON', {
+        from,
+        to: input.vehicleNumber.replace(/\s+/g, '').toUpperCase(),
+        reason: input.reason,
+        reasonLabel: label,
+        note: input.note?.trim() || null,
+        keepDriver: input.keepDriver,
+        vahan: result.checks.truck?.status ?? null,
+        newMemoVersion: result.memo?.version ?? null,
+      });
+      return result;
+    } catch (error) {
+      rethrow(error, 'Failed to change the truck');
     }
   }
 

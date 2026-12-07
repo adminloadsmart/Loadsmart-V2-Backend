@@ -29,6 +29,11 @@ export function isActivePlacementStatus(status: PlacementStatus): boolean {
   return ACTIVE_PLACEMENT_STATUSES.includes(status);
 }
 
+/** The queue's three views (handover doc §3.1, §6.1): New loads (nobody has claimed them), My loads
+ *  (claimed by me, with the status filters) and All loads (everyone's, read for members). */
+export const QUEUE_VIEWS = ['new', 'mine', 'all'] as const;
+export type QueueView = (typeof QUEUE_VIEWS)[number];
+
 /** The queue's status tabs, in work order ("All active" first). */
 export const QUEUE_TABS = [
   'all_active',
@@ -38,7 +43,7 @@ export const QUEUE_TABS = [
   'truck_and_driver',
   'memo_sent',
   'no_broker_matched',
-  'memo_accepted_today',
+  'memo_accepted',
   'lost',
 ] as const;
 export type QueueTab = (typeof QUEUE_TABS)[number];
@@ -56,7 +61,7 @@ const BUCKET_OF: Record<PlacementStatus, QueueBucket> = {
   truck_and_driver: 'truck_and_driver',
   memo_sent: 'memo_sent',
   memo_expired: 'memo_sent',
-  memo_accepted: 'memo_accepted_today',
+  memo_accepted: 'memo_accepted',
   lost: 'lost',
   cancelled: 'lost',
 };
@@ -85,6 +90,7 @@ export const NEXT_STEP_ACTIONS = [
   'await_approval',
   'remind_broker',
   'enter_driver',
+  'send_memo',
   'await_shipper',
 ] as const;
 export type NextStepAction = (typeof NEXT_STEP_ACTIONS)[number];
@@ -127,9 +133,10 @@ export function nextStep(status: PlacementStatus, facts: NextStepFacts): NextSte
     case 'floor_approval_pending':
       return { action: 'await_approval', tab: 'shipper_bid', passive: true };
     case 'truck_and_driver':
+      // "Send load memo" once the driver is in; until then "Enter driver".
       return facts.driverEntered
-        ? { action: 'enter_driver', tab: 'truck_and_driver' }
-        : { action: 'remind_broker', tab: 'truck_and_driver' };
+        ? { action: 'send_memo', tab: 'truck_and_driver' }
+        : { action: 'enter_driver', tab: 'truck_and_driver' };
     case 'memo_sent':
       return { action: 'call_shipper', tab: 'load_memo' };
     case 'memo_expired':
@@ -257,8 +264,8 @@ export interface ActionFacts {
   status: PlacementStatus;
   ownerId: string | null;
   reportingAt: Date | null;
-  /** Broker bids on the load (any). */
-  bidCount: number;
+  /** A broker bid whose truck cleared Vahan — one Placement can send to the shipper now. */
+  clearedBidExists: boolean;
   /** The open memo's expiry, while one is out. */
   memoExpiresAt: Date | null;
 }
@@ -276,7 +283,7 @@ export function actionCountsOf(facts: ActionFacts, now: Date): ActionCount[] {
     counts.push('reporting_soon_no_bid');
   }
   if (
-    (facts.status === 'collecting_bids' && facts.bidCount > 0) ||
+    (facts.status === 'collecting_bids' && facts.clearedBidExists) ||
     facts.status === 'shipper_negotiating'
   ) {
     counts.push('waiting_on_you');

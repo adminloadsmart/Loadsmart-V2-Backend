@@ -100,30 +100,35 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/placement/loads/:sourcingId/calls',
     team(LS_PLACEMENT),
     validate(v.placementCall),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementLogCall),
   );
   router.post(
     '/placement/loads/:sourcingId/brokers/:partnerId/ask-truck',
     team(LS_PLACEMENT),
     validate(v.sourcingBroker),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementAskTruck),
   );
   router.put(
     '/placement/loads/:sourcingId/min-cut',
     team(LS_PLACEMENT),
     validate(v.placementMinCut),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementMinCut),
   );
   router.post(
     '/placement/loads/:sourcingId/extend-bidding',
     team(LS_PLACEMENT),
     validate(v.placementExtendBidding),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementExtendBidding),
   );
   router.post(
     '/placement/loads/:sourcingId/offer',
     team(LS_PLACEMENT),
     validate(v.placementSendOffer),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementSendOffer),
   );
   router.get(
@@ -136,18 +141,50 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/placement/loads/:sourcingId/shipper-bid/accept-price',
     team(LS_PLACEMENT),
     validate(v.sourcing),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementAcceptShipperPrice),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-bid/reject-price',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementRejectShipperPrice),
+  );
+  // Send load memo / Resend memo (the four checks are enforced again here) and Change truck.
+  router.post(
+    '/placement/loads/:sourcingId/memo',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementSendMemo),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/change-truck',
+    team(LS_PLACEMENT),
+    validate(v.placementChangeTruck),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementChangeTruck),
+  );
+  // The owner hands the load to another member, or releases it to New loads.
+  router.post(
+    '/placement/loads/:sourcingId/reassign',
+    team(LS_PLACEMENT),
+    validate(v.placementReassign),
+    asyncHandler(c.placementReassign),
   );
   router.post(
     '/placement/loads/:sourcingId/shipper-calls',
     team(LS_PLACEMENT),
     validate(v.placementShipperCall),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementShipperCall),
   );
   router.post(
     '/placement/loads/:sourcingId/floor-approvals',
     team(LS_PLACEMENT),
     validate(v.placementFloorRequest),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementFloorRequest),
   );
   // The Approvals queue's below-floor items: Placement sees them, only Super Admin decides.
@@ -167,6 +204,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/placement/loads/:sourcingId/truck-cancelled',
     team(LS_PLACEMENT),
     validate(v.placementTruckCancelled),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementTruckCancelled),
   );
   router.get(
@@ -197,6 +235,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/placement/loads/:sourcingId/remind-broker',
     team(LS_PLACEMENT),
     validate(v.sourcing),
+    c.placementOwner('sourcing'),
     asyncHandler(c.placementRemindBroker),
   );
   router.get(
@@ -227,18 +266,21 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/sourcings/:sourcingId/brokers',
     team(LS_PLACEMENT),
     validate(v.addBroker),
+    c.placementOwner('sourcing'),
     asyncHandler(c.addBroker),
   );
   router.post(
     '/sourcings/:sourcingId/brokers/bulk',
     team(LS_PLACEMENT),
     validate(v.addBrokers),
+    c.placementOwner('sourcing'),
     asyncHandler(c.addBrokers),
   );
   router.delete(
     '/sourcings/:sourcingId/brokers/:partnerId',
     team(LS_PLACEMENT),
     validate(v.sourcingBroker),
+    c.placementOwner('sourcing'),
     asyncHandler(c.removeBroker),
   );
   router.get(
@@ -269,6 +311,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/sourcings/:sourcingId/requirement',
     team(LS_PLACEMENT),
     validate(v.sendRequirement),
+    c.placementOwner('sourcing'),
     asyncHandler(c.sendRequirement),
   );
 
@@ -333,12 +376,14 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/sourcings/:sourcingId/lost',
     team(LS_PLACEMENT),
     validate(v.markLost),
+    c.placementOwner('sourcing'),
     asyncHandler(c.markLost),
   );
   router.post(
     '/loads/:loadId/memo/withdraw',
     team(LS_PLACEMENT),
     validate(v.withdrawMemo),
+    c.placementOwner('load'),
     asyncHandler(c.withdrawMemo),
   );
 
@@ -521,18 +566,21 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/loads/:loadId/driver',
     team(LS_PLACEMENT),
     validate(v.nameDriver),
+    c.placementOwner('load'),
     asyncHandler(c.nameDriver),
   );
   router.post(
     '/loads/:loadId/driver/documents',
     team(LS_PLACEMENT),
     validate(v.updateDriverDocuments),
+    c.placementOwner('load'),
     asyncHandler(c.updateDriverDocuments),
   );
   router.post(
     '/loads/:loadId/verifications/rerun',
     team(LS_PLACEMENT),
     validate(v.rerunChecks),
+    c.placementOwner('load'),
     asyncHandler(c.rerunChecks),
   );
   router.post(
@@ -541,6 +589,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     // when VAHAN can't be reached; the Admin team still can.
     team(LS_TRUCK_VERIFY_MANUAL, LS_PLACEMENT),
     validate(v.verifyTruckManually),
+    c.placementOwner('load'),
     asyncHandler(c.verifyTruckManually),
   );
   router.post(
@@ -549,12 +598,14 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     // hand when Sarathi can't confirm it; the Admin team still can.
     team(LS_DRIVER_VERIFY_MANUAL, LS_PLACEMENT),
     validate(v.verifyDriverManually),
+    c.placementOwner('load'),
     asyncHandler(c.verifyDriverManually),
   );
   router.post(
     '/loads/:loadId/memo/confirm',
     team(LS_PLACEMENT),
     validate(v.confirmMemo),
+    c.placementOwner('load'),
     asyncHandler(c.confirmMemo),
   );
   router.get(

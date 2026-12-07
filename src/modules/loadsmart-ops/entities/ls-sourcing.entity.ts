@@ -195,6 +195,17 @@ export class LsSourcingEntity {
   @Column({ name: 'call_rate_disputed_at', type: 'timestamptz', nullable: true })
   callRateDisputedAt!: Date | null;
 
+  /** Recreated: the truck was cancelled after the memo and the load went back to To send. The tag
+   *  stays (doc §14.21), with the earlier broker and the reason. */
+  @Column({ name: 'recreated_at', type: 'timestamptz', nullable: true })
+  recreatedAt!: Date | null;
+
+  @Column({ name: 'recreated_reason', type: 'varchar', length: 200, nullable: true })
+  recreatedReason!: string | null;
+
+  @Column({ name: 'recreated_partner_name', type: 'varchar', length: 200, nullable: true })
+  recreatedPartnerName!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

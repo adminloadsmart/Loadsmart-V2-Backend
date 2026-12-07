@@ -1470,14 +1470,21 @@ export class LsSourcingService extends LsServiceBase {
     actorId: string,
     loadId: string,
     input: NameDriverInput & {
-      licenceFrontFileKey: string;
-      licenceBackFileKey: string;
-      rcCopyFileKey: string;
+      licenceFrontFileKey?: string;
+      licenceBackFileKey?: string;
+      rcCopyFileKey?: string;
     },
   ) {
     try {
       const sourcing = await this.assertWonLoad(loadId);
       const { licenceFrontFileKey, licenceBackFileKey, rcCopyFileKey, ...driver } = input;
+      // "DL front and back photos": needed with a new driver, kept when only details change.
+      if (
+        !(licenceFrontFileKey ?? sourcing.licenceFrontFileKey) ||
+        !(licenceBackFileKey ?? sourcing.licenceBackFileKey)
+      ) {
+        throw new ValidationError('Add the DL front and back photos');
+      }
       // A driver / truck that will be refused (on another live trip, licence and mobile of two
       // different drivers) is refused before the papers are stored.
       await this.memoService.precheckDriver(sourcing.tenantId, loadId, driver);
@@ -1640,6 +1647,34 @@ export class LsSourcingService extends LsServiceBase {
   }
 
   /** VAHAN is down for the truck on a Loadsmart load — the Admin team verifies it by hand. */
+  /** "Send load memo" / "Resend memo" — Placement sends the memo on a Loadsmart load. */
+  async sendLoadsmartMemo(actorId: string, loadId: string) {
+    const sourcing = await this.assertWonLoad(loadId);
+    return this.memoService.sendForLoadsmart(sourcing.tenantId, actorId, loadId);
+  }
+
+  /** "Change truck" — the same broker and rate, a new truck (VAHAN runs) and the same driver or a
+   *  new one. The broker's bid carries the new truck too. */
+  async changeTruck(
+    actorId: string,
+    loadId: string,
+    input: { vehicleNumber: string; keepDriver: boolean },
+  ): Promise<NameDriverResult> {
+    const sourcing = await this.assertWonLoad(loadId);
+    const result = await this.memoService.changeTruck(sourcing.tenantId, actorId, loadId, input);
+    if (sourcing.partnerBidId) {
+      const status = result.checks.truck?.status;
+      await this.repository.partnerBids.update(
+        { id: sourcing.partnerBidId },
+        {
+          vehicleNumber: input.vehicleNumber.replace(/\s+/g, '').toUpperCase(),
+          truckVerified: status === 'passed' ? true : status === 'failed' ? false : null,
+        },
+      );
+    }
+    return result;
+  }
+
   async verifyTruckManually(actorId: string, loadId: string, input: ManualTruckCheckInput) {
     const sourcing = await this.assertWonLoad(loadId);
     return this.memoService.verifyTruckManually(sourcing.tenantId, actorId, loadId, input, true);
