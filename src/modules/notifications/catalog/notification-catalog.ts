@@ -557,10 +557,109 @@ export interface RecordPaymentContext extends LoadSummary {
   createdBy?: string | null;
 }
 
+/** LS_N_0091 — Receivables tapped "Remind shipper" on a due or overdue Loadsmart invoice. */
+export interface PaymentReminderContext extends LoadSummary {
+  invoiceId: string;
+  invoiceNumber: string;
+  /** What is still open on the invoice, "₹1,25,000". */
+  amount: string;
+  /** Due date, YYYY-MM-DD. */
+  dueDate: string | null;
+  /** Whole days past the due date; 0 when it is due today or not yet due. */
+  daysOverdue: number;
+  /** When Receivables tapped Remind (epoch ms): each tap is its own card. */
+  remindedAt: number;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0088 — Tracking approved the POD of a Loadsmart load with an issue noted. */
+export interface DeliveryIssueContext extends LoadSummary {
+  /** What the POD notes: shortage, damage, wet, both, pilferage; null reads as "POD remark". */
+  issueType?: string | null;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0087 — Tracking approved the POD of a Loadsmart load with nothing noted. */
+export interface DeliveredContext extends LoadSummary {
+  /** When the load reached Delivered without issues (ISO). */
+  deliveredAt: string;
+  // Filled in by the resolver:
+  /** The POD's front and back in storage; attached to the email. */
+  podFileKeys?: string[];
+  createdBy?: string | null;
+}
+
+/** LS_N_0095 — an own-transporter load was delivered; the shipper waits for the original POD. */
+export interface WaitingOriginalPodContext extends LoadSummary {
+  /** When the load reached Delivered (ISO). */
+  deliveredAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0092 — Payables sent the original POD on to the shipper who needs the hard copy. */
+export interface OriginalPodSentContext extends LoadSummary {
+  courierName: string | null;
+  docketNumber: string | null;
+  /** When it was sent (ISO). */
+  sentAt: string;
+  /** Set on the 5-day reminder. */
+  reminder?: boolean;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0089 — Customer support marked the claim resolved; the shipper is asked to accept. */
+export interface AcceptResolutionContext extends LoadSummary {
+  claimId: string;
+  resolvedAt: string;
+  /** Set on the 24 h / 72 h reminders. */
+  hours?: number;
+  // Filled in by the resolver:
+  issueType?: string | null;
+  resolutionSummary?: string | null;
+  createdBy?: string | null;
+}
+
+/** LS_N_0090 — Receivables issued the shipper's invoice (Loadsmart loads). */
+export interface InvoiceReadyContext extends LoadSummary {
+  invoiceId: string;
+  /** "LSI-10042". */
+  invoiceNumber: string;
+  /** What the shipper pays on it (the balance after the advance), "₹1,25,000". */
+  amount: string;
+  /** Due date, YYYY-MM-DD (receipt date + credit days). */
+  dueDate: string | null;
+  /** The invoice PDF in storage; attached to the email. */
+  invoiceFileKey?: string | null;
+  /** The POD as one PDF in storage; attached to the email (null when it could not be built). */
+  podFileKey?: string | null;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
 /** LS_N_0098 — the load reached Closed: everything is settled. */
 export interface LoadClosedContext extends LoadSummary {
   /** When the load closed (ISO). */
   closedAt: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0093 — Receivables matched a payment to the shipper's advance or invoice. */
+export interface PaymentMatchedContext extends LoadSummary {
+  /** The receipt (invoice) or load payment (advance) that was matched: one card per payment. */
+  paymentId: string;
+  /** "₹1,25,000". */
+  amount: string;
+  /** What it was matched to: "invoice INV-0042" or "the advance". */
+  matchedTo: string;
+  /** Where the money was matched (invoice receipt or advance). */
+  paymentKind: 'advance' | 'invoice';
+  /** When it was matched (ISO). */
+  matchedAt: string;
   // Filled in by the resolver:
   createdBy?: string | null;
 }
@@ -1257,6 +1356,85 @@ function buildRecordPaymentContent(context: RecordPaymentContext) {
     },
   };
 }
+
+/** LS_N_0088 — how the POD's noted issue reads to the shipper ("Shortage", "POD remark"). */
+/** LS_N_0092 — "Sent by <courier>, docket <no>. Mark it received when it reaches you." */
+const buildOriginalPodSentContent = (context: OriginalPodSentContext) => {
+  const sentBy = context.courierName ? `Sent by ${context.courierName}` : 'Sent by courier';
+  const docket = context.docketNumber ? `, docket ${context.docketNumber}` : '';
+  return {
+    title: context.reminder ? 'Original POD: not marked received' : 'Original POD sent',
+    body: `${sentBy}${docket}. Mark it received when it reaches you.`,
+    highlights: [context.docketNumber ?? sentBy],
+    metadata: {
+      ...loadMetadataOf(context),
+      courier_name: context.courierName ?? '',
+      docket_number: context.docketNumber ?? '',
+      cta_label: 'Mark received',
+      cta_action: 'mark_original_pod_received',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+};
+
+const DELIVERY_ISSUE_LABELS: Record<string, string> = {
+  shortage: 'Shortage',
+  damage: 'Damage',
+  wet: 'Wet cargo',
+  both: 'Shortage and damage',
+  pilferage: 'Pilferage',
+};
+const deliveryIssueLabel = (issueType?: string | null) =>
+  (issueType && DELIVERY_ISSUE_LABELS[issueType]) || 'POD remark';
+
+/** LS_N_0089 — "Support has resolved the shortage issue on LD-1. Read it and accept, or reply." */
+const buildAcceptResolutionContent = (context: AcceptResolutionContext) => {
+  const issue = deliveryIssueLabel(context.issueType).toLowerCase();
+  const loadRef = context.loadCode ?? 'your load';
+  return {
+    title: 'Accept the resolution',
+    body: `Support has resolved the ${issue} issue on ${loadRef}. Read it and accept, or reply to support.`,
+    highlights: [loadRef],
+    metadata: {
+      ...loadMetadataOf(context),
+      issue_type: context.issueType ?? '',
+      resolution_summary: context.resolutionSummary ?? '',
+      cta_label: 'Accept resolution',
+      cta_action: 'accept_resolution',
+      cta_path: `/loads/${context.loadId}`,
+      secondary_cta_label: 'Reply to support',
+      secondary_cta_action: 'reply_to_support',
+      secondary_cta_path: `/loads/${context.loadId}`,
+    },
+  };
+};
+
+/** LS_N_0091 — "Invoice LSI-1 is 3 days overdue", else "₹1,25,000 due on 12 Dec". */
+const buildPaymentReminderContent = (context: PaymentReminderContext) => {
+  const loadRef = context.loadCode ?? 'your load';
+  const overdue = context.daysOverdue > 0;
+  const dueLabel = context.dueDate ? formatIndiaDate(context.dueDate) : '';
+  const days = `${context.daysOverdue} day${context.daysOverdue === 1 ? '' : 's'}`;
+  return {
+    title: overdue
+      ? `Invoice ${context.invoiceNumber} is ${days} overdue`
+      : `${context.amount}${dueLabel ? ` due on ${dueLabel}` : ' due'}`,
+    body: `Invoice ${context.invoiceNumber} for ${loadRef}. Already paid? Record it so we can match it.`,
+    highlights: [context.invoiceNumber, context.amount],
+    metadata: {
+      ...loadMetadataOf(context),
+      invoice_id: context.invoiceId,
+      invoice_number: context.invoiceNumber,
+      amount: context.amount,
+      due_date: context.dueDate ?? '',
+      due_date_label: dueLabel,
+      days_overdue: String(context.daysOverdue),
+      cta_label: 'Record payment',
+      cta_action: 'record_payment',
+      cta_path: `/loads/${context.loadId}`,
+    },
+  };
+};
 
 export const NOTIFICATION_CATALOG = {
   // LS_N_0001 — fired once by admin.service.ts's approveOrganization. The WhatsApp/SMS/email
@@ -2786,6 +2964,277 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: RecordPaymentContext) => `${context.loadId}-reminder`,
     buildContent: buildRecordPaymentContent,
   },
+  // LS_N_0090 — Receivables issued the invoice on a Loadsmart load (stage 11, Invoice generated):
+  // to the account and the poster, once per invoice. In app and email always (the invoice PDF and
+  // the POD PDF attached separately); the WhatsApp copy (one merged PDF, template
+  // ls_n_0090_invoice_ready) goes only when Receivables ticks it, from the messaging module.
+  // View invoice opens the invoice with the POD and papers; Record payment opens the payment
+  // form. Replaces the generic "Invoice generated" stage card.
+  'load.invoice_ready': {
+    label: 'Invoice ready',
+    category: 'money',
+    intent: 'action',
+    description: 'Loadsmart issued the invoice: view it with the POD and papers, then pay.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: InvoiceReadyContext) => context.createdBy ?? null,
+    channels: ['email'],
+    defaultChannels: ['email'],
+    severity: 'p2_action',
+    emailCtaPath: (context: InvoiceReadyContext) => FRONTEND_PATHS.load(context.loadId),
+    dedupeKey: (context: InvoiceReadyContext) => context.invoiceId,
+    templates: {
+      email: {
+        // Subject "Invoice {{invoice_no}} for {{load_ref}}, due {{due_date}}".
+        templateKey: 'MSG91_EMAIL_TEMPLATE_INVOICE_READY',
+        variables: {
+          invoice_no: 'invoice_number',
+          load_ref: 'load_code',
+          due_date: 'due_date_label',
+          amount: 'amount',
+        },
+      },
+    },
+    buildContent: (context: InvoiceReadyContext) => {
+      const loadRef = context.loadCode ?? 'your load';
+      const dueLabel = context.dueDate ? formatIndiaDate(context.dueDate) : '';
+      const due = dueLabel ? `, due ${dueLabel}` : '';
+      const attachments = [
+        context.invoiceFileKey
+          ? { key: context.invoiceFileKey, name: `Invoice ${context.invoiceNumber}.pdf` }
+          : null,
+        context.podFileKey ? { key: context.podFileKey, name: `POD ${loadRef}.pdf` } : null,
+      ].filter((file): file is { key: string; name: string } => file !== null);
+      return {
+        title: `Invoice ${context.invoiceNumber}: ${context.amount}`,
+        body: `For ${loadRef}${due}. The POD and papers are attached.`,
+        highlights: [context.invoiceNumber, context.amount],
+        metadata: {
+          ...loadMetadataOf(context),
+          invoice_id: context.invoiceId,
+          invoice_number: context.invoiceNumber,
+          amount: context.amount,
+          due_date: context.dueDate ?? '',
+          due_date_label: dueLabel,
+          // JSON: the email channel turns each key into a fresh signed link at send time.
+          email_attachments: JSON.stringify(attachments),
+          cta_label: 'View invoice',
+          cta_action: 'view_invoice',
+          cta_path: `/loads/${context.loadId}`,
+          secondary_cta_label: 'Record payment',
+          secondary_cta_action: 'record_payment',
+          secondary_cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0087 — Tracking approved the POD of a Loadsmart load with nothing noted (stage 9,
+  // Delivered without issues). In app and email (the POD attached), P3, once per load, to the
+  // account and the poster. No WhatsApp or SMS template. View POD opens the load. The generic
+  // trip-completed card (LS_N_0033, a tracking event) is separate and still fires.
+  'load.delivered': {
+    label: 'Delivered',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'The load was delivered with nothing noted: the POD is attached.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: DeliveredContext) => context.createdBy ?? null,
+    channels: ['email'],
+    defaultChannels: ['email'],
+    severity: 'p3_info',
+    emailCtaPath: (context: DeliveredContext) => FRONTEND_PATHS.load(context.loadId),
+    dedupeKey: (context: DeliveredContext) => context.loadId,
+    templates: {
+      email: {
+        // Subject "Delivered: {{load_ref}}, POD attached".
+        templateKey: 'MSG91_EMAIL_TEMPLATE_DELIVERED',
+        variables: { load_ref: 'load_code', delivered_at: 'delivered_at_label' },
+      },
+    },
+    buildContent: (context: DeliveredContext) => {
+      const loadRef = context.loadCode ?? 'your load';
+      const at = formatIndiaDateTime(context.deliveredAt);
+      const attachments = (context.podFileKeys ?? []).map((key, index) => ({
+        key,
+        name: `POD ${loadRef}${index === 0 ? '' : ' (back)'}`,
+      }));
+      return {
+        title: `Delivered: ${loadRef}`,
+        body: `Delivered at destination on ${at}. The POD is attached.`,
+        highlights: [loadRef],
+        metadata: {
+          ...loadMetadataOf(context),
+          delivered_at: context.deliveredAt,
+          delivered_at_label: at,
+          // JSON: the email channel turns each key into a fresh signed link at send time.
+          email_attachments: JSON.stringify(attachments),
+          cta_label: 'View POD',
+          cta_action: 'view_pod',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0095 — an own-transporter load was delivered (stage 9). In app only, P3, once per load, to
+  // the account and the poster. Mark received records that the transporter's original POD arrived
+  // (POST /loads/loads/:id/original-pod/received). LS_N_0096 (Upload the transporter's invoice) is
+  // sent on Delivered as before, not held back by this card.
+  'load.waiting_original_pod': {
+    label: 'Waiting for the original POD',
+    category: 'pod_billing',
+    intent: 'update',
+    description:
+      "An own-transporter load was delivered: mark the transporter's original POD received.",
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: WaitingOriginalPodContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: WaitingOriginalPodContext) => context.loadId,
+    buildContent: (context: WaitingOriginalPodContext) => {
+      const transporter = context.transporterName ?? 'the transporter';
+      return {
+        title: 'Waiting for the original POD',
+        body: `Mark it received when ${transporter} sends it. Then upload their invoice.`,
+        highlights: [transporter],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'Mark received',
+          cta_action: 'mark_original_pod_received',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0092 — Payables couriered the original POD to a shipper who needs the hard copy (stage 9
+  // or 10, Loadsmart loads). In app to the account and the poster, P2 Action, once; the WhatsApp
+  // copy (ls_n_0092_original_pod_sent) goes with it from the messaging module. Reminded after 5
+  // days while it is not marked received. Mark received sets the original POD to Received by
+  // shipper (the shipper endpoint, POST /loadsmart/loads/:id/original-pod/received).
+  'load.original_pod_sent': {
+    label: 'Original POD on its way',
+    category: 'pod_billing',
+    intent: 'action',
+    description:
+      'Loadsmart sent you the original POD by courier: mark it received when it arrives.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: OriginalPodSentContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: OriginalPodSentContext) => context.loadId,
+    buildContent: buildOriginalPodSentContent,
+  },
+  'load.original_pod_sent_reminder': {
+    label: 'Original POD on its way (reminder)',
+    category: 'pod_billing',
+    intent: 'action',
+    description: 'Reminder: the original POD was sent to you and is not marked received yet.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: OriginalPodSentContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: OriginalPodSentContext) => `${context.loadId}-reminder`,
+    buildContent: buildOriginalPodSentContent,
+  },
+  // LS_N_0088 — Tracking approved the POD of a Loadsmart load with damage, shortage, pilferage or
+  // another issue noted (stage 10, Delivered with issues; a CS claim opens with it). In app only,
+  // P1, once per load, to the account and the poster. No WhatsApp: Customer Support phones the
+  // shipper (the old ls_n_0088 template is not used). Add claim details opens the load's claim:
+  // deduct yes or no, amount, debit note. The broker is told separately (LS_N_0114).
+  'load.delivery_issue': {
+    label: 'Issue on delivery',
+    category: 'pod_billing',
+    intent: 'action',
+    description:
+      'The POD notes an issue on delivery: tell us if you will deduct, add your debit note.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: DeliveryIssueContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: DeliveryIssueContext) => context.loadId,
+    buildContent: (context: DeliveryIssueContext) => {
+      const issue = deliveryIssueLabel(context.issueType);
+      const loadRef = context.loadCode ?? 'your load';
+      return {
+        title: `Issue on delivery: ${issue}`,
+        body: `The POD for ${loadRef} notes ${issue.toLowerCase()}. Tell us if you'll deduct, and add your debit note.`,
+        highlights: [issue],
+        metadata: {
+          ...loadMetadataOf(context),
+          issue_type: context.issueType ?? '',
+          cta_label: 'Add claim details',
+          cta_action: 'add_claim_details',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0089 — Customer support marked the claim resolved (stage 10, Delivered with issues,
+  // Loadsmart loads): in app only for now (the WhatsApp template is on hold, and the old
+  // ls_n_0089 must not be used), P2 Action, to the account and the poster. Accept resolution
+  // closes the claim and posts the deduction; Reply to support opens the load. Reminded after 24
+  // and 72 hours while it is still waiting.
+  'load.accept_resolution': {
+    label: 'Accept the resolution',
+    category: 'pod_billing',
+    intent: 'action',
+    description: 'Support resolved the delivery issue: read it and accept, or reply to support.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: AcceptResolutionContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: AcceptResolutionContext) => context.claimId,
+    buildContent: buildAcceptResolutionContent,
+  },
+  'load.accept_resolution_reminder': {
+    label: 'Accept the resolution (reminder)',
+    category: 'pod_billing',
+    intent: 'action',
+    description: 'Reminder: support resolved the delivery issue and is waiting for you to accept.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: AcceptResolutionContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: AcceptResolutionContext) => `${context.claimId}-${context.hours ?? 0}h`,
+    buildContent: buildAcceptResolutionContent,
+  },
+  // LS_N_0091 — Receivables tapped "Remind shipper" on a due or overdue Loadsmart invoice
+  // (stage 11, Invoice generated): in app to the account and the poster, one card per tap. The
+  // WhatsApp copy (template ls_n_0091_payment_reminder, the merged invoice + POD PDF, a Record
+  // payment Flow button) goes with it from the messaging module. P2 Action, P1 once overdue (a
+  // second type, since severity is fixed per type). No automatic reminders. Dropped once the
+  // shipper has reported the payment (the load left Invoice generated).
+  'load.payment_reminder': {
+    label: 'Payment reminder',
+    category: 'money',
+    intent: 'action',
+    description: 'Loadsmart reminds you an invoice is due: record the payment so we can match it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: PaymentReminderContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: PaymentReminderContext) => `${context.invoiceId}-${context.remindedAt}`,
+    buildContent: buildPaymentReminderContent,
+  },
+  'load.payment_overdue_reminder': {
+    label: 'Payment overdue',
+    category: 'money',
+    intent: 'action',
+    description:
+      'Loadsmart reminds you an invoice is overdue: record the payment so we can match it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: PaymentReminderContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: PaymentReminderContext) => `${context.invoiceId}-${context.remindedAt}`,
+    buildContent: buildPaymentReminderContent,
+  },
   // LS_N_0098 — the load is Closed (both sides settled on a Loadsmart load; payment recorded on
   // own routes). In app only, once per load, to the account and the poster. Download files
   // fetches the memo, papers, POD and invoice. No WhatsApp / SMS / email template exists.
@@ -2818,6 +3267,35 @@ export const NOTIFICATION_CATALOG = {
         },
       };
     },
+  },
+  // LS_N_0093 — Receivables matched a payment to the shipper's advance or invoice (Loadsmart loads,
+  // Payment stage). In app only, one card per payment, to the account and the poster. View receipt
+  // opens the load's money view. No WhatsApp / SMS / email template exists.
+  'load.payment_matched': {
+    label: 'Payment matched',
+    category: 'money',
+    intent: 'update',
+    description: 'Loadsmart matched your payment to the advance or the invoice.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: PaymentMatchedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: PaymentMatchedContext) => context.paymentId,
+    buildContent: (context: PaymentMatchedContext) => ({
+      title: `Payment received: ${context.amount}`,
+      body: `Matched to ${context.matchedTo}. Thank you.`,
+      highlights: [context.amount],
+      metadata: {
+        ...loadMetadataOf(context),
+        payment_id: context.paymentId,
+        payment_kind: context.paymentKind,
+        matched_at: context.matchedAt,
+        cta_label: 'View receipt',
+        cta_action: 'view_receipt',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
   },
   // LS_N_0068 — accepting Loadsmart's bid is not the confirmation; the load memo is.
   'load.loadsmart_bid_accepted': {

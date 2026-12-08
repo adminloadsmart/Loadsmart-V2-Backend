@@ -74,6 +74,16 @@ const EMAIL_CTA_URLS: [sheetId: string, type: NotificationTypeKey, ctaUrl: strin
   ['LS_N_0005', 'organization.team_member_invited', 'https://app.example.com/auth/login'],
   ['LS_N_0006', 'user.access_changed', 'https://app.example.com/home'],
   ['LS_N_0007', 'user.access_removed', ''],
+  [
+    'LS_N_0090',
+    'load.invoice_ready',
+    `https://app.example.com/loads/${samples['load.invoice_ready'].loadId}`,
+  ],
+  [
+    'LS_N_0087',
+    'load.delivered',
+    `https://app.example.com/loads/${samples['load.delivered'].loadId}`,
+  ],
   ['LS_N_0047', 'vehicle.documents_expiring_rollup', 'https://app.example.com/fleet'],
   [
     'LS_N_0048',

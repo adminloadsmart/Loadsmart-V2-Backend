@@ -588,6 +588,27 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('LS_N_0092: the original POD sent on, to the shipper user, once, with courier and docket', async () => {
+    const { store, requests, notices } = setup();
+    store.load = loadOf({ route: 'loadsmart' });
+    const notice = {
+      kind: 'original_pod_sent',
+      tenantId: TENANT,
+      loadId: 'load-1',
+      courierName: 'Delhivery',
+      docketNumber: 'DL123',
+    } as const;
+    await notices.notify(notice);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      templateKey: 'LS_N_0092',
+      recipient: { kind: 'shipper_user', refId: 'user-1' },
+      variables: { lr_no: '-', courier_name: 'Delhivery', docket_no: 'DL123' },
+    });
+    await notices.notify(notice);
+    expect(requests).toHaveLength(1);
+  });
+
   it('LS_N_0125: the issue settled on an own-transporter load, with "0" when there is no deduction', async () => {
     const { store, requests, notices } = setup();
     const delivered = (loadId: string) =>
@@ -667,7 +688,13 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
       at,
     });
     expect(requests.map((request) => request.templateKey)).toEqual(['LS_N_0114', 'LS_N_0115']);
-    expect(requests[0].variables).toEqual({ load_id: 'LD-1001', issue_type: 'damage' });
+    expect(requests[0].variables).toEqual({
+      lr_no: '-',
+      from_area: 'Gurugram 122001',
+      to_area: 'Ludhiana',
+      vehicle_no: 'PB10AB1234',
+      issue_type: 'Damage',
+    });
     // Delivered 10 Nov (IST) + 20 days.
     expect(requests[1].variables).toEqual({ load_id: 'LD-1001', pod_due_date: '30 Nov' });
   });
@@ -891,5 +918,39 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
       ['LS_N_0109', 'partner-2'],
     ]);
     expect(requests[3].variables).toEqual({ from_area: 'Gurugram 122001', to_area: 'Ludhiana' });
+  });
+});
+
+describe('LoadPartyWhatsapp — invoice ready (LS_N_0090)', () => {
+  const issued = {
+    kind: 'invoice_issued' as const,
+    tenantId: TENANT,
+    loadId: 'load-1',
+    invoiceNumber: 'LSI-10042',
+    amount: '125000',
+    dueDate: '2026-12-30',
+    mergedFileKey: 'invoices/tenant-1/merged.pdf',
+  };
+
+  it('sends the merged PDF to every shipper user, once, with the invoice details', async () => {
+    const { store, requests, notices } = setup();
+    store.load = loadOf({ elrNumber: 'LR-77' });
+    await notices.notify(issued);
+    await notices.notify(issued);
+    const sends = requests.filter((request) => request.templateKey === 'LS_N_0090');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({
+      recipient: { kind: 'shipper_user', refId: 'user-1' },
+      variables: {
+        lr_no: 'LR-77',
+        invoice_no: 'LSI-10042',
+        amount: '1,25,000',
+        due_date: '30 Dec',
+      },
+      headerDocument: {
+        link: 'https://files.example/invoices/tenant-1/merged.pdf?signed',
+        filename: 'Invoice LSI-10042.pdf',
+      },
+    });
   });
 });

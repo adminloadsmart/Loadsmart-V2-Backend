@@ -92,10 +92,10 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
     ]);
     expect(opts[1]).toEqual({ delayMs: 3 * 24 * 60 * 60 * 1000 });
 
-    // A Loadsmart load keeps the generic card.
+    // A Loadsmart load gets LS_N_0090 (queued by Receivables) instead of the generic card.
     enqueued.length = 0;
     await notify({ ...base, loadRoute: 'loadsmart' });
-    expect(enqueued.map((item) => item.type)).toEqual(['load.stage_changed']);
+    expect(enqueued).toEqual([]);
 
     const content = NOTIFICATION_CATALOG['load.record_payment'].buildContent({
       loadId: 'load-1',
@@ -126,16 +126,34 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
       at,
     } as const;
     await notify({ ...base, loadRoute: 'own_transporter' });
+    // Own transporter: LS_N_0095 on Delivered; LS_N_0096 waits for Mark received.
+    expect(enqueued).toEqual(['load.waiting_original_pod']);
+
+    enqueued.length = 0;
+    await notify({
+      kind: 'original_pod_received',
+      tenantId: 't',
+      loadId: 'load-1',
+      at,
+    });
     expect(enqueued).toEqual([
       'load.upload_transporter_invoice',
       'load.upload_transporter_invoice_reminder',
     ]);
-    expect(opts[1]).toEqual({ delayMs: 3 * 24 * 60 * 60 * 1000 });
+    expect(opts.at(-1)).toEqual({ delayMs: 3 * 24 * 60 * 60 * 1000 });
 
     enqueued.length = 0;
+    await notify({ ...base, loadRoute: 'indent' });
+    expect(enqueued).toEqual([
+      'load.upload_transporter_invoice',
+      'load.upload_transporter_invoice_reminder',
+    ]);
+
+    enqueued.length = 0;
+    // Loadsmart loads get LS_N_0087 (Delivered, with the POD) instead; own fleet gets nothing.
     await notify({ ...base, loadRoute: 'loadsmart' });
     await notify({ ...base, loadRoute: 'own_fleet' });
-    expect(enqueued).toEqual([]);
+    expect(enqueued).toEqual(['load.delivered']);
 
     const content = NOTIFICATION_CATALOG['load.upload_transporter_invoice'].buildContent({
       loadId: 'load-1',
@@ -185,6 +203,25 @@ describe('load.stage_changed — every stage change reaches the shipper in the a
     expect(content.body).toBe('Front and back. Add a remark, even if nothing is noted.');
     expect(content.metadata?.cta_label).toBe('Upload POD');
     expect(content.metadata?.cta_action).toBe('upload_pod');
+  });
+
+  it('LS_N_0087: Delivered says when, attaches the POD, and goes by email as well', () => {
+    const definition = NOTIFICATION_CATALOG['load.delivered'];
+    expect(definition.channels).toEqual(['email']);
+    const content = definition.buildContent({
+      loadId: 'load-1',
+      loadCode: 'LOAD-0042',
+      deliveredAt: at.toISOString(),
+      podFileKeys: ['pod/front.jpg', 'pod/back.jpg'],
+    });
+    expect(content.title).toBe('Delivered: LOAD-0042');
+    expect(content.body).toMatch(/^Delivered at destination on .+\. The POD is attached\.$/);
+    expect(content.metadata?.cta_label).toBe('View POD');
+    expect(JSON.parse(String(content.metadata?.email_attachments))).toEqual([
+      { key: 'pod/front.jpg', name: 'POD LOAD-0042' },
+      { key: 'pod/back.jpg', name: 'POD LOAD-0042 (back)' },
+    ]);
+    expect(definition.dedupeKey({ loadId: 'load-1', deliveredAt: '' })).toBe('load-1');
   });
 
   it('skips stages that already have their own notification (no double cards)', async () => {

@@ -581,10 +581,10 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.updateClaim),
   );
   router.post(
-    '/loads/:loadId/claim/close',
+    '/loads/:loadId/claim/resolve',
     team(LS_CS),
-    validate(v.closeClaim),
-    asyncHandler(c.closeClaim),
+    validate(v.resolveClaim),
+    asyncHandler(c.resolveClaim),
   );
 
   // Ratings (Payables, once delivered).
@@ -635,6 +635,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     team(LS_RECEIVABLES),
     validate(v.invoice),
     asyncHandler(c.recalculateInvoice),
+  );
+  // LS_N_0091: Remind shipper on a due or overdue invoice.
+  router.post(
+    '/invoices/:invoiceId/remind',
+    team(LS_RECEIVABLES),
+    validate(v.invoice),
+    asyncHandler(c.remindShipper),
   );
   router.patch(
     '/invoices/:invoiceId/delivery',
@@ -826,6 +833,20 @@ export function createLoadsmartShipperRoutes(c: LoadsmartShipperController): Rou
     canDispatch,
     validate(v.claimValue),
     asyncHandler(c.claimValue),
+  );
+  // LS_N_0089: the shipper accepts what CS resolved.
+  router.post(
+    '/loads/:loadId/claim/accept',
+    canDispatch,
+    validate(v.load),
+    asyncHandler(c.acceptResolution),
+  );
+  // LS_N_0092: the shipper marks the original POD Loadsmart couriered to them received.
+  router.post(
+    '/loads/:loadId/original-pod/received',
+    canDispatch,
+    validate(v.load),
+    asyncHandler(c.markOriginalPodReceived),
   );
   router.get('/loads/:loadId/invoice', canPayments, validate(v.load), asyncHandler(c.invoice));
   router.post(

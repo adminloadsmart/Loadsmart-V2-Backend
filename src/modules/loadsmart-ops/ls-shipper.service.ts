@@ -445,6 +445,42 @@ export class LsShipperService extends LsServiceBase {
     }
   }
 
+  /** LS_N_0089 — the shipper accepts CS's resolution. The claim's close (credit note, carrier
+   *  deduction, the load's move) is CS's service's; set in index.ts. */
+  private claimAcceptor?: (tenantId: string, actorId: string, loadId: string) => Promise<unknown>;
+  setClaimAcceptor(
+    acceptor: (tenantId: string, actorId: string, loadId: string) => Promise<unknown>,
+  ) {
+    this.claimAcceptor = acceptor;
+  }
+
+  async acceptClaimResolution(tenantId: string, actorId: string, loadId: string) {
+    await this.assertLoadsmartLoad(tenantId, loadId);
+    if (!this.claimAcceptor) throw new ConflictError('Accepting a resolution is not available');
+    return this.claimAcceptor(tenantId, actorId, loadId);
+  }
+
+  /** LS_N_0092 — the shipper marks the original POD Loadsmart sent them received. Done by
+   *  Receivables' service; set in index.ts. */
+  private originalPodReceiver?: (
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+  ) => Promise<unknown>;
+  setOriginalPodReceiver(
+    receiver: (tenantId: string, actorId: string, loadId: string) => Promise<unknown>,
+  ) {
+    this.originalPodReceiver = receiver;
+  }
+
+  async markOriginalPodReceived(tenantId: string, actorId: string, loadId: string) {
+    await this.assertLoadsmartLoad(tenantId, loadId);
+    if (!this.originalPodReceiver) {
+      throw new ConflictError('Marking the original POD received is not available');
+    }
+    return this.originalPodReceiver(tenantId, actorId, loadId);
+  }
+
   async getClaim(tenantId: string, loadId: string): Promise<LoadClaimEntity | null> {
     await this.assertLoad(tenantId, loadId);
     return this.repository.findClaim(loadId);

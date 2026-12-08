@@ -19,6 +19,8 @@ import { DriverEntity } from '../driver/entities/driver.entity';
 import { DriverTenantRelationEntity } from '../driver/entities/driver-tenant-relation.entity';
 import { DriverVerificationEntity } from '../driver/entities/driver-verification.entity';
 import { VehicleEntity } from '../masters/vehicle/entities/vehicle.entity';
+import { LoadClaimEntity } from '../loadsmart-ops/entities/load-claim.entity';
+import { LsInvoiceEntity } from '../loadsmart-ops/entities/ls-invoice.entity';
 import { ProductEntity } from '../masters/product/entities/product.entity';
 import { LoadIssueReportEntity } from '../loads/entities/load-issue-report.entity';
 import { LoadActivityEntity } from '../loads/entities/load-activity.entity';
@@ -141,6 +143,8 @@ export class LoadAlertRepository {
   private readonly verifications: Repository<DriverVerificationEntity>;
   private readonly vehicles: Repository<VehicleEntity>;
   private readonly products: Repository<ProductEntity>;
+  private readonly claims: Repository<LoadClaimEntity>;
+  private readonly invoices: Repository<LsInvoiceEntity>;
   private readonly memos: Repository<LoadMemoEntity>;
   private readonly transporters: Repository<TransporterEntity>;
 
@@ -160,6 +164,8 @@ export class LoadAlertRepository {
     this.verifications = dataSource.getRepository(DriverVerificationEntity);
     this.vehicles = dataSource.getRepository(VehicleEntity);
     this.products = dataSource.getRepository(ProductEntity);
+    this.claims = dataSource.getRepository(LoadClaimEntity);
+    this.invoices = dataSource.getRepository(LsInvoiceEntity);
   }
 
   /** LS_N_0069 (in app) — one load memo version, or null. */
@@ -175,6 +181,20 @@ export class LoadAlertRepository {
 
   /** Null when the load doesn't exist in this tenant. Route/consignee come from the requisition
    *  (Dispatch Planning) or, for a Post-a-load load, from its posting. */
+  /** LS_N_0092 — where the original POD sent to the shipper stands, or null with no invoice. */
+  async findPayerPodStatus(tenantId: string, loadId: string): Promise<string | null> {
+    const invoice = await this.invoices.findOne({
+      where: { tenantId, loadId },
+      select: { id: true, payerPodStatus: true },
+    });
+    return invoice?.payerPodStatus ?? null;
+  }
+
+  /** LS_N_0089 — the load's claim (status, issue, CS's resolution summary), or null. */
+  findClaim(tenantId: string, loadId: string): Promise<LoadClaimEntity | null> {
+    return this.claims.findOneBy({ tenantId, loadId });
+  }
+
   async findSnapshot(tenantId: string, loadId: string): Promise<LoadAlertSnapshot | null> {
     const load = await this.loads.findOne({
       where: { id: loadId, tenantId },
@@ -224,6 +244,9 @@ export class LoadAlertRepository {
       podReviewedBy: load.podReviewedBy,
       podRejectionReason: load.podRejectionReason,
       podReceiverName: load.podReceiverName,
+      podFileKey: load.podFileKey ?? null,
+      podBackFileKey: load.podBackFileKey ?? null,
+      originalPodReceivedAt: load.originalPodReceivedAt ?? null,
       podQuantityReceived: load.podQuantityReceived,
       numberOfTonnesShort: load.numberOfTonnesShort,
       shortageOrDamage: load.shortageOrDamage,

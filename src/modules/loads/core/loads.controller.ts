@@ -292,6 +292,16 @@ export class LoadsController {
     respond(res, load);
   };
 
+  markOriginalPodReceived = async (req: Request<LoadParams>, res: Response) =>
+    respond(
+      res,
+      await this.loadService.markOriginalPodReceived(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadId,
+      ),
+    );
+
   listStageHistory = async (req: Request<LoadParams>, res: Response) =>
     respond(res, await this.loadService.stageHistory(requireTenantId(req), req.params.loadId));
 
