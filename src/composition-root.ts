@@ -102,6 +102,11 @@ import {
   TRIP_TIMING_JOB,
 } from './modules/notifications/trip-timing';
 import {
+  BIDDING_CHECK_JOB,
+  createBiddingChecks,
+  scheduleBiddingChecks,
+} from './modules/notifications/bidding/bidding-checks';
+import {
   createLateDeliveryCheck,
   LATE_DELIVERY_JOB,
   scheduleLateDeliveryChecks,
@@ -382,6 +387,11 @@ export function buildContainer(dataSource: DataSource): Container {
     tracking: trackingClient,
     triggers: notifications.triggers,
   });
+  // BID-S1 / BID-S2 — the 1-minute bidding-window sweep. Its events reach the in-app cards and
+  // the WhatsApp notices through the same fan-out as every other load event (loadEventFanOut).
+  const biddingChecks = createBiddingChecks(notifications.loadAlertRepository, (event) =>
+    loadEventFanOut(event),
+  );
   const notificationScheduleWorker = createNotificationScheduleWorker(
     vehicleDocumentAlerts,
     {
@@ -395,6 +405,7 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0021 not reported / LS_N_0023 detention at loading — every 5 minutes.
       [TRIP_TIMING_JOB]: () => tripTimingChecks.run(),
       [LATE_DELIVERY_JOB]: () => lateDeliveryCheck.run(),
+      [BIDDING_CHECK_JOB]: () => biddingChecks.run(),
       // Drivers whose "fit to drive again from" date has come go back to Available (00:05 IST).
       [DRIVER_AVAILABILITY_RETURN_JOB]: (today) =>
         driver.driverService.returnFitDriversToAvailable(today),
@@ -408,6 +419,9 @@ export function buildContainer(dataSource: DataSource): Container {
   );
   scheduleTripTimingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register trip-timing schedule', error),
+  );
+  scheduleBiddingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
+    console.error('Failed to register bidding-window schedule', error),
   );
   scheduleLateDeliveryChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register late-delivery schedule', error),
@@ -538,6 +552,9 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0067 / LS_N_0103 (in app) — Loadsmart's bid, and bids received.
       'load.loadsmart_bid': loadAlertResolvers.loadsmartBid,
       'load.bids_received': loadAlertResolvers.bidsReceived,
+      'load.bidding_closing': loadAlertResolvers.biddingWindow,
+      'load.bidding_closed': loadAlertResolvers.biddingWindow,
+      'load.transporter_replied': loadAlertResolvers.transporterReplied,
       // LS_N_0066 — a market-fleet or indent load was posted.
       'load.load_posted': loadAlertResolvers.loadPosted,
       // LS_N_0069 (in app) — the memo to accept, and its 20-minute P1 reminder.
@@ -634,6 +651,10 @@ export function buildContainer(dataSource: DataSource): Container {
     notifications.triggers,
     notifications.loadAlertRepository,
   );
+  const loadEventFanOut = async (event: Parameters<typeof notifyLoadEventInApp>[0]) => {
+    await notifyLoadEventInApp(event);
+    await loadNotices.onLoadEvent(event);
+  };
   const loads = createLoadsModule(dataSource, {
     auditService: audit.service,
     authService: auth.service,
@@ -651,10 +672,7 @@ export function buildContainer(dataSource: DataSource): Container {
     // Stage handoffs, e-way bill expiry, E-POD uploaded, advance due, truck assigned / blocked
     // (notifications/load-alerts.ts).
     // …and the same events drive the load-flow WhatsApp notices.
-    onLoadEvent: async (event) => {
-      await notifyLoadEventInApp(event);
-      await loadNotices.onLoadEvent(event);
-    },
+    onLoadEvent: (event) => loadEventFanOut(event),
     // Load-time truck (VAHAN via ULIP) and driver (Sarathi) checks.
     vehicleRegistry: ulipClient,
     dlVerificationClient: driver.dlVerificationClient,

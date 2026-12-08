@@ -89,6 +89,9 @@ export interface TransporterBidWriter {
     loadId: string,
     transporterId: string,
   ): Promise<{ vehicleNumber: string | null } | null>;
+  /** NEG-01 Accept offer: the counter on his live bid becomes its rate and the bid is accepted.
+   *  Null when no counter is waiting. */
+  acceptCounter(tenantId: string, loadId: string, transporterId: string): Promise<unknown>;
 }
 
 /** The truck and driver a transporter sends after LS_N_0121 — LoadMemoService.nameDriver, the
@@ -202,6 +205,43 @@ export class TransporterReplyActions implements ReplyActions {
     const offer = await this.offerFor(context);
     if (!offer || (await this.stageOfOffer(offer, this.now())) === 'closed')
       return closedOutcome(context.loadRef);
+
+    if (action === 'accept_offer') {
+      // NEG-01 Accept offer: the shipper's counter becomes his rate and the bid is accepted.
+      const live = await this.bids.findLiveTransporterBid(
+        offer.tenantId,
+        offer.loadId,
+        offer.transporterId,
+      );
+      if (live && !live.vehicleNumber) {
+        // A bid is accepted only with its truck: ask for the number first.
+        return {
+          resolution: 'needs_review',
+          note: 'Accept offer on a bid with no truck number',
+          confirmationText: REPLY_TEXTS.offerNeedsTruck(offer.loadCode),
+          asksFor: 'truck',
+        };
+      }
+      return this.write(offer, async () => {
+        const accepted = await this.bids.acceptCounter(
+          offer.tenantId,
+          offer.loadId,
+          offer.transporterId,
+        );
+        if (!accepted) {
+          return {
+            resolution: 'late',
+            note: 'Accept offer with no counter waiting on his bid',
+            confirmationText: REPLY_TEXTS.noOfferWaiting(offer.loadCode),
+          };
+        }
+        return {
+          resolution: 'accepted',
+          note: "shipper's counter accepted on WhatsApp",
+          confirmationText: REPLY_TEXTS.counterAgreed,
+        };
+      });
+    }
 
     if (action === 'reject') {
       if (offer.postingType === 'indent') {

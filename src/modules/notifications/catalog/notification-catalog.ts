@@ -602,6 +602,35 @@ export interface BidsReceivedContext extends LoadSummary {
   loadsmartOnTop?: boolean;
 }
 
+/** BID-S1 — bidding closes in 15 minutes (in app). */
+export interface BiddingClosingContext extends LoadSummary {
+  /** When bidding closes (ISO). */
+  closesAt: string;
+  // Filled in by the resolver:
+  bidCount?: number;
+  bestRate?: string | null;
+}
+
+/** BID-S2 — bidding closed with no bid accepted (in app), and its reminder. */
+export interface BiddingClosedContext extends LoadSummary {
+  step: 'close' | 'reminder';
+  /** When the truck must report (ISO). */
+  reportingAt: string;
+  // Filled in by the resolver:
+  bidCount?: number;
+  bestRate?: string | null;
+}
+
+/** NEG-02 — the transporter answered the shipper's counter with his own price (in app). */
+export interface TransporterRepliedContext extends LoadSummary {
+  bidId: string;
+  // Filled in by the resolver:
+  price?: string | null;
+  counter?: string | null;
+  /** The transporter's last price — one card per price he sends. */
+  priceValue?: string | null;
+}
+
 /** LS_N_0077 — the load moved to Loaded (papers in, or approved by Tracking). */
 export interface VehicleLoadedContext extends LoadSummary {
   /** When the load moved to Loaded (ISO). */
@@ -2888,6 +2917,87 @@ export const NOTIFICATION_CATALOG = {
           bid_id: context.bidId,
           cta_label: 'Compare bids',
           cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // BID-S1 (in app) — bidding closes in 15 minutes, with bids in and none accepted. Once per load.
+  'load.bidding_closing': {
+    label: 'Bidding closes soon',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Bidding on your load closes in 15 minutes: pick a bid.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: BiddingClosingContext) => context.loadId,
+    buildContent: (context: BiddingClosingContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: `Bidding closes at ${formatIndiaDateTime(context.closesAt)}`,
+        body: `${context.bidCount ?? 0} bids on ${loadName}, lowest ${context.bestRate ?? '-'}. Pick one before bidding closes.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'Compare bids',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // BID-S2 (in app) — bidding closed with no bid accepted; once at close, one reminder 20 minutes
+  // later. Transporters are not told at close.
+  'load.bidding_closed': {
+    label: 'Bidding closed',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Bidding on your load has closed and no bid is accepted yet.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: BiddingClosedContext) => `${context.loadId}-${context.step}`,
+    buildContent: (context: BiddingClosedContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: 'Bidding closed: pick a bid',
+        body: `Reporting is at ${formatIndiaDateTime(context.reportingAt)}. Pick a bid now so the truck reaches on time.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'Compare bids',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // NEG-02 (in app) — the transporter's price after the shipper's counter; Accept and Counter
+  // open the load, where the bid is. One card per price he sends.
+  'load.transporter_replied': {
+    label: 'Transporter replied',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A transporter replied to your counter offer with his own price.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: TransporterRepliedContext) =>
+      `${context.bidId}-${context.priceValue ?? ''}`,
+    buildContent: (context: TransporterRepliedContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: `${context.transporterName ?? 'The transporter'} replied: ${context.price ?? '-'}`,
+        body: `Your offer was ${context.counter ?? '-'} for ${loadName}. Accept, counter again or reject.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          bid_id: context.bidId,
+          cta_label: 'Accept',
+          cta_path: `/loads/${context.loadId}`,
+          secondary_cta_label: 'Counter',
+          secondary_cta_path: `/loads/${context.loadId}`,
         },
       };
     },

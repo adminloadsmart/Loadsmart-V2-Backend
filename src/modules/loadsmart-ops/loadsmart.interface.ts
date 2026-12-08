@@ -327,6 +327,45 @@ export interface LoadBoardNotifier {
   postedToBoard(offer: LoadBoardOffer): Promise<void>;
   /** Sends the offer to each of `offer.partners` and says, per partner, whether it went. */
   sendRequirement(offer: LoadBoardOffer): Promise<RequirementSendResult[]>;
+  /** PLC-01: asks a broker for the truck number on his rate. */
+  askForTruck(request: BrokerTruckRequest): Promise<RequirementSendResult>;
+  /** PLC-02: Placement's rate offer on a broker's bid. */
+  sendRateOffer(request: BrokerRateOffer): Promise<RequirementSendResult>;
+  /** PLC-03: the rate deadline moved — tells each of `change.offer.partners`. */
+  rateDeadlineExtended(change: RateDeadlineChange): Promise<RequirementSendResult[]>;
+}
+
+/** PLC-01: the broker's bid has no truck yet. */
+export interface BrokerTruckRequest {
+  tenantId: string;
+  loadId: string;
+  loadCode: string;
+  partner: BoardPartner;
+  fromArea: string;
+  toArea: string;
+  reportingAt: Date | null;
+  /** The broker's rate, a trip total. */
+  rate: number;
+}
+
+/** PLC-02: Placement's offer (trip total) on the broker's own bid (trip total). */
+export interface BrokerRateOffer {
+  tenantId: string;
+  loadId: string;
+  loadCode: string;
+  partner: BoardPartner;
+  fromArea: string;
+  toArea: string;
+  truckLabel: string;
+  bid: number;
+  offer: number;
+}
+
+/** PLC-03: bidding was extended from `oldCloseAt` to `newCloseAt`. */
+export interface RateDeadlineChange {
+  offer: LoadBoardOffer;
+  oldCloseAt: Date;
+  newCloseAt: Date;
 }
 
 /** One partner's WhatsApp offer: queued to go (`sent`) or refused before sending (`failed`). */

@@ -219,6 +219,8 @@ export interface LiveBidSummaryRow {
 export interface ShipperLoadStore {
   /** The template a sent message used, or null. */
   templateKeyOfMessage(messageLogId: string): Promise<string | null>;
+  /** The bid a NEG-02 message is about (its stored `bid_id`), or null. */
+  bidOfMessage(messageLogId: string): Promise<string | null>;
   /** The load's live bids, lowest rate first. */
   listLiveBids(tenantId: string, loadId: string): Promise<LiveBidSummaryRow[]>;
   findUser(userId: string): Promise<ShipperUser | null>;
@@ -290,12 +292,15 @@ export type DetailsReminderScheduler = (job: DetailsReminderJob, delayMs: number
 
 /** The delayed WhatsApp asks on a load: LS_N_0132 Send the POD (3 h after arrival) and LS_N_0081
  *  Add the receiver (4 h before the ETA). One job per load and kind. */
-export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver';
+export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver' | 'counter_offer' | 'driver_form';
 
 export interface LoadNoticeReminderJob {
   tenantId: string;
   loadId: string;
   kind: LoadNoticeReminderKind;
+  /** NEG-01 reminders: the countered bid and when it was countered (a newer counter replaces it). */
+  bidId?: string;
+  counteredAtMs?: number;
 }
 
 export type LoadNoticeReminderScheduler = (

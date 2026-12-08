@@ -1,5 +1,9 @@
 import {
+  BrokerRateOffer,
+  BrokerTruckRequest,
   LoadBoardNotifier,
+  RateDeadlineChange,
+  BoardPartner,
   LoadBoardOffer,
   RequirementSendResult,
 } from '../../loadsmart-ops/loadsmart.interface';
@@ -29,10 +33,120 @@ import type { RequirementMessage } from './partner-board.interface';
  * Never throws.
  */
 export class PartnerBoardNotifier implements LoadBoardNotifier {
-  constructor(private readonly outbound: Pick<OutboundMessageService, 'sendOffer'>) {}
+  constructor(
+    private readonly outbound: Pick<OutboundMessageService, 'sendOffer' | 'sendTemplate'>,
+  ) {}
 
   async postedToBoard(offer: LoadBoardOffer): Promise<void> {
     await this.sendRequirement(offer);
+  }
+
+  /** PLC-01: the broker's bid has no truck — Add truck number opens the truck form. */
+  async askForTruck(request: BrokerTruckRequest): Promise<RequirementSendResult> {
+    return this.sendTemplateTo(request, request.partner, 'PLC_01', {
+      from_area: request.fromArea,
+      to_area: request.toArea,
+      reporting_time: formatReportingTime(request.reportingAt),
+      rate: formatRupees(String(request.rate)),
+    });
+  }
+
+  /** PLC-02: Placement's rate offer — Accept / Negotiate / Reject. */
+  async sendRateOffer(request: BrokerRateOffer): Promise<RequirementSendResult> {
+    const variables = {
+      from_area: request.fromArea,
+      to_area: request.toArea,
+      truck_type: request.truckLabel,
+      bid: formatRupees(String(request.bid)),
+      offer: formatRupees(String(request.offer)),
+    };
+    try {
+      const sent = await this.outbound.sendOffer({
+        tenantId: request.tenantId,
+        loadId: request.loadId,
+        loadRef: request.loadCode,
+        recipient: this.recipientOf(request.partner),
+        templateKey: 'PLC_02',
+        variables,
+        actor: MESSAGING_ACTORS.loadBoard,
+        sessionBodyText: renderTemplateBody('PLC_02', variables),
+      });
+      return this.resultOf(request.partner, sent);
+    } catch (error) {
+      return this.failedResult(request.partner, request.loadCode, error);
+    }
+  }
+
+  /** PLC-03: every broker who got the rate request hears the new close time. */
+  async rateDeadlineExtended(change: RateDeadlineChange): Promise<RequirementSendResult[]> {
+    const { offer } = change;
+    const results: RequirementSendResult[] = [];
+    for (const partner of offer.partners) {
+      results.push(
+        await this.sendTemplateTo(offer, partner, 'PLC_03', {
+          from_area: offer.pickupLabel,
+          to_area: offer.dropLabel,
+          truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+          reporting_time: formatReportingTime(offer.pickupAt),
+          newclosetime: formatReportingTime(change.newCloseAt),
+          oldclosetime: formatReportingTime(change.oldCloseAt),
+        }),
+      );
+    }
+    return results;
+  }
+
+  private async sendTemplateTo(
+    load: { tenantId: string; loadId: string; loadCode: string },
+    partner: BoardPartner,
+    templateKey: 'PLC_01' | 'PLC_03',
+    variables: Record<string, string>,
+  ): Promise<RequirementSendResult> {
+    try {
+      const sent = await this.outbound.sendTemplate({
+        tenantId: load.tenantId,
+        loadId: load.loadId,
+        loadRef: load.loadCode,
+        recipient: this.recipientOf(partner),
+        templateKey,
+        variables,
+        actor: MESSAGING_ACTORS.loadBoard,
+      });
+      return this.resultOf(partner, sent);
+    } catch (error) {
+      return this.failedResult(partner, load.loadCode, error);
+    }
+  }
+
+  private recipientOf(partner: BoardPartner) {
+    return {
+      kind: 'partner' as const,
+      refId: partner.id,
+      name: partner.name,
+      phone: partner.phone,
+    };
+  }
+
+  private resultOf(
+    partner: BoardPartner,
+    sent: { status: string; messageLogId: string; suppressedReason?: string | null },
+  ): RequirementSendResult {
+    return {
+      partnerId: partner.id,
+      status: sent.status === 'queued' ? 'sent' : 'failed',
+      messageLogId: sent.messageLogId,
+      failReason: sent.status === 'queued' ? null : (sent.suppressedReason ?? 'Not sent'),
+    };
+  }
+
+  private failedResult(partner: BoardPartner, loadCode: string, error: unknown) {
+    console.error(`[messaging] board message ${loadCode} to partner ${partner.id} failed`, error);
+    return {
+      partnerId: partner.id,
+      status: 'failed' as const,
+      messageLogId: null,
+      failReason: 'Could not send the WhatsApp message',
+    };
   }
 
   /** One offer per partner; never throws — a partner whose send fails is reported `failed`. */

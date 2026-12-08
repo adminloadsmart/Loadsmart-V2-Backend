@@ -242,9 +242,9 @@ const at = new Date('2026-11-18T05:00:00Z');
 
 describe('LoadPartyWhatsapp — bids and the memo', () => {
   it("LS_N_0107: the shipper accepted Loadsmart's bid → the partner behind it, once", async () => {
-    const { store, requests, notices } = setup();
-    store.load = loadOf({ route: null, awardedParty: 'loadsmart' });
-    store.bids['bid-1'] = { source: 'loadsmart', rate: '47000.00' };
+    const { store, requests, noticeReminders, notices } = setup();
+    store.load = loadOf({ route: null, awardedParty: 'loadsmart', driverName: null });
+    store.bids['bid-1'] = { source: 'loadsmart', rate: '47000.00', vehicleNumber: 'PB10AB1234' };
     await notices.onLoadEvent({
       kind: 'assigned',
       tenantId: TENANT,
@@ -265,9 +265,25 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
     expect(requests[0]).toMatchObject({
       templateKey: 'LS_N_0107',
       recipient: { kind: 'partner', refId: PARTNER.id, phone: PARTNER.phone },
-      variables: { rate: '41,000', from_area: 'Gurugram 122001', to_area: 'Ludhiana' },
+      variables: {
+        from_area: 'Gurugram 122001',
+        to_area: 'Ludhiana',
+        vehicle_no: 'PB10AB1234',
+        rate: '41,000',
+      },
       loadRef: 'LD-1001',
     });
+    // The form reminder is queued for 15 minutes on; it sends the message again while no driver
+    // is on the load.
+    expect(noticeReminders[0]).toMatchObject({
+      job: { kind: 'driver_form', loadId: 'load-1' },
+      delayMs: 15 * 60 * 1000,
+    });
+    await notices.runLoadNoticeReminder(noticeReminders[0].job);
+    expect(requests).toHaveLength(2);
+    store.load = loadOf({ route: null, awardedParty: 'loadsmart', driverName: 'Ramesh' });
+    await notices.runLoadNoticeReminder(noticeReminders[0].job);
+    expect(requests).toHaveLength(2);
   });
 
   it("LS_N_0121: a transporter's bid accepted, and an indent accepted at the contract rate", async () => {

@@ -58,6 +58,7 @@ function setup({
     latestAnswer: async () => latestAnswer,
     memoOfMessage: async () => null,
     templateKeyOfMessage: async () => null,
+    bidOfMessage: async () => null,
   };
   const record =
     (name: string) =>

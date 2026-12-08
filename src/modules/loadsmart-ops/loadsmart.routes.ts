@@ -132,6 +132,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.extendBidWindow),
   );
   router.post(
+    '/sourcings/:sourcingId/bids/:bidId/ask-truck',
+    team(LS_PLACEMENT),
+    validate(v.askBrokerForTruck),
+    asyncHandler(c.askBrokerForTruck),
+  );
+  router.post(
     '/sourcings/:sourcingId/requirement',
     team(LS_PLACEMENT),
     validate(v.sendRequirement),

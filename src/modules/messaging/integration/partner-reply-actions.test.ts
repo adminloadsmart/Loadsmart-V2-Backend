@@ -65,7 +65,7 @@ const boardLoad = (overrides: Partial<LoadBoardOffer> = {}): LoadBoardOffer => (
 class FakeBoard implements PartnerBoardGateway {
   partners = [{ id: 'partner-A' }];
   loads: LoadBoardOffer[] = [boardLoad()];
-  live = new Map<string, { vehicleNumber: string | null }>();
+  live = new Map<string, { vehicleNumber: string | null; brokerCounterRate?: string | null }>();
   calls: string[] = [];
   failWith: Error | null = null;
   async findActivePartnersByPhones(phones: string[]) {
@@ -269,6 +269,7 @@ describe('PartnerBoardNotifier', () => {
         });
         return { messageLogId: 'log', status: 'queued' } as OutboundResult;
       },
+      sendTemplate: async () => ({ messageLogId: 'log', status: 'queued' }) as OutboundResult,
     });
     await notifier.postedToBoard(boardLoad());
     expect(sent.map((item) => `${item.templateKey}:${item.refId}`)).toEqual([

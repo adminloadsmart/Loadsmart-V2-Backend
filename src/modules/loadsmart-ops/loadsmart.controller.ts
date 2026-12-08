@@ -96,6 +96,19 @@ export class LoadsmartOpsController {
     );
   brokerCalls = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementBoard.brokerCalls(req.params.sourcingId));
+  askBrokerForTruck = async (
+    req: Request<LoadsmartRouteParams & { bidId: string }>,
+    res: Response,
+  ) =>
+    this.out(
+      req,
+      res,
+      await this.placementBoard.askBrokerForTruck(
+        req.user!.id,
+        req.params.sourcingId,
+        req.params.bidId,
+      ),
+    );
   extendBidWindow = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,

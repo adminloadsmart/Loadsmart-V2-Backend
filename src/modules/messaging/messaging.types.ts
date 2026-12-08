@@ -118,6 +118,10 @@ export const OFFER_ACTIONS = [
   'reject',
   'give_rate',
   'compare_bids',
+  /** NEG-01 Accept offer: the transporter accepts the shipper's counter. */
+  'accept_offer',
+  /** PLC-02 Reject: the broker turns down Loadsmart's offer; his earlier rate stays. */
+  'reject_offer',
 ] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 

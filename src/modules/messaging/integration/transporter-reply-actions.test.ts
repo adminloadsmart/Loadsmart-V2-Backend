@@ -122,6 +122,12 @@ class FakeBids implements TransporterBidWriter {
   async findLiveTransporterBid() {
     return this.live;
   }
+  counterWaiting = false;
+  async acceptCounter(_tenantId: string, loadId: string, transporterId: string) {
+    if (!this.counterWaiting) return null;
+    this.calls.push(`accept-counter ${loadId} transporter=${transporterId}`);
+    return {};
+  }
 }
 
 type NameDriverResult = Awaited<ReturnType<TransporterDriverWriter['nameDriver']>>;

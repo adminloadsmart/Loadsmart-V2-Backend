@@ -31,7 +31,7 @@ export interface PartnerBoardGateway {
   findLivePartnerBid(
     sourcingId: string,
     partnerId: string,
-  ): Promise<{ vehicleNumber: string | null } | null>;
+  ): Promise<{ vehicleNumber: string | null; brokerCounterRate?: string | null } | null>;
   recordPartnerBidFromWhatsapp(
     sourcingId: string,
     input: { partnerId: string; rate?: number; vehicleNumber?: string },
@@ -164,6 +164,40 @@ export class PartnerReplyActions implements ReplyActions {
     const boardLoad = await this.boardLoadFor(context);
     if (!boardLoad || (await this.stageFor(boardLoad, context.recipientRefId)) === 'closed')
       return this.closedOutcomeFor(context);
+    if (action === 'accept_offer' || action === 'reject_offer') {
+      // PLC-02: Loadsmart's rate offer on his bid. Accept moves his bid to the offer (a trip
+      // total, like every broker rate); Reject leaves his earlier rate as it was.
+      const live = await this.board.findLivePartnerBid(
+        boardLoad.sourcingId,
+        context.recipientRefId,
+      );
+      const offered = Number(live?.brokerCounterRate);
+      if (!live?.brokerCounterRate || !Number.isFinite(offered) || offered <= 0) {
+        return {
+          resolution: 'late',
+          note: `${action} with no offer waiting on his bid`,
+          confirmationText: REPLY_TEXTS.noRateOfferWaiting(boardLoad.loadCode),
+        };
+      }
+      if (action === 'reject_offer') {
+        return {
+          resolution: 'rejected',
+          note: "Loadsmart's rate offer declined; his earlier rate stays",
+          confirmationText: REPLY_TEXTS.offerDeclinedKept,
+        };
+      }
+      return this.write(boardLoad, async () => {
+        await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+          partnerId: context.recipientRefId,
+          rate: offered,
+        });
+        return {
+          resolution: 'accepted',
+          note: `bid moved to Loadsmart's offer ${offered}`,
+          confirmationText: REPLY_TEXTS.offerAcceptedRate(boardLoad.loadCode, offered),
+        };
+      });
+    }
     if (action === 'reject') {
       await this.recordTap(boardLoad, context, 'declined');
       return {
@@ -283,7 +317,7 @@ export class PartnerReplyActions implements ReplyActions {
       return {
         resolution: 'details_received',
         note: `truck ${truckNumber}`,
-        confirmationText: REPLY_TEXTS.truckRecorded(boardLoad.loadCode, truckNumber),
+        confirmationText: REPLY_TEXTS.partnerTruckChecking,
       };
     });
   }

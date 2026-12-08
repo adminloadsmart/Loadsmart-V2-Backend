@@ -7,6 +7,7 @@ import { sortByLoadCode } from '../../loads/utils/code.util';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import { MessageLogEntity } from '../entities/message-log.entity';
 import {
+  BID_ID_VARIABLE,
   LANE_LABEL_MAX_LENGTH,
   LIVE_BID_STATUS,
   MEMO_ID_VARIABLE,
@@ -108,6 +109,11 @@ export class ShipperReplyActions implements ReplyActions {
     // Accept / Reject on a bid picked from the Compare bids list (LS_N_0103).
     const pickedBidId = bidIdOfButton(inbound.buttonId);
     if (pickedBidId) return this.answerPickedBid(load, pickedBidId, context.recipientRefId, action);
+    // Accept / Reject on NEG-02: the transporter's price on the bid that message names.
+    const negotiatedBidId = await this.negotiatedBidOf(context.messageLogId);
+    if (negotiatedBidId) {
+      return this.answerPickedBid(load, negotiatedBidId, context.recipientRefId, action);
+    }
     // A tap on an LS_N_0069 message is about the memo, even if Loadsmart's bid is live again
     // (a rejected memo puts it back).
     const tappedMemo = context.messageLogId
@@ -149,6 +155,26 @@ export class ShipperReplyActions implements ReplyActions {
     _inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome> {
     const load = await this.loadFor(context);
+    // Counter on NEG-02: the next offer to that transporter (NEG-01 goes out again).
+    const negotiatedBidId = await this.negotiatedBidOf(context.messageLogId);
+    if (load && negotiatedBidId) {
+      return this.attempt(load, async () => {
+        await this.bids.counterBid(
+          load.tenantId,
+          context.recipientRefId,
+          load.loadId,
+          negotiatedBidId,
+          {
+            rate,
+          },
+        );
+        return {
+          resolution: 'bid_recorded',
+          note: "shipper's counter to a transporter's price",
+          confirmationText: REPLY_TEXTS.offerSent(load.loadCode),
+        };
+      });
+    }
     const bid = load ? await this.store.findLiveLoadsmartBid(load.tenantId, load.loadId) : null;
     if (!load || !bid) return { resolution: 'needs_review', note: 'price from a shipper user' };
     return this.attempt(load, async () => {
@@ -161,6 +187,13 @@ export class ShipperReplyActions implements ReplyActions {
         confirmationText: REPLY_TEXTS.counterRecorded(load.loadCode, rate),
       };
     });
+  }
+
+  /** The bid a tapped NEG-02 message is about, or null for any other message. */
+  private async negotiatedBidOf(messageLogId: string | null): Promise<string | null> {
+    if (!messageLogId) return null;
+    if ((await this.store.templateKeyOfMessage(messageLogId)) !== 'NEG_02') return null;
+    return this.store.bidOfMessage(messageLogId);
   }
 
   async applyTruck(): Promise<ActionOutcome> {
@@ -493,6 +526,15 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
       ...(loadId ? { id: loadId } : { code: loadRef }),
     });
     return load ? toShipperLoad(load) : null;
+  }
+
+  async bidOfMessage(messageLogId: string): Promise<string | null> {
+    const log = await this.dataSource.getRepository(MessageLogEntity).findOne({
+      where: { id: messageLogId },
+      select: { id: true, variables: true },
+    });
+    const bidId = log?.variables?.[BID_ID_VARIABLE];
+    return typeof bidId === 'string' ? bidId : null;
   }
 
   async templateKeyOfMessage(messageLogId: string): Promise<string | null> {

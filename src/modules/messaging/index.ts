@@ -303,7 +303,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         (job, delayMs) =>
           schedules.enqueue(LOAD_NOTICE_REMINDER_JOB, job, {
             delay: delayMs,
-            jobId: `${LOAD_NOTICE_REMINDER_JOB_ID_PREFIX}${job.kind}-${job.loadId}`,
+            jobId: `${LOAD_NOTICE_REMINDER_JOB_ID_PREFIX}${job.kind}-${job.loadId}${job.bidId ? `-${job.bidId}-${job.counteredAtMs ?? ''}` : ''}`,
           }),
         tripEta,
       );

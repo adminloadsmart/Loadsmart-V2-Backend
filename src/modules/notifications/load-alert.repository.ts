@@ -46,6 +46,7 @@ import {
   DestinationCoordinates,
   DetentionTerms,
   LicenceCheckRow,
+  BiddingLoad,
   LoadAlertSnapshot,
   LoadPersonRef,
   LateDeliveryNotice,
@@ -184,6 +185,32 @@ export class LoadAlertRepository {
     const live = await this.bids.find({ where: { tenantId, loadId, status: 'received' } });
     const rates = live.map((bid) => Number(bid.rate));
     return { count: live.length, bestRate: rates.length ? Math.min(...rates) : null };
+  }
+
+  /** BID-S1 / BID-S2 — market loads at Bids received with no bid accepted, with the posting that
+   *  sets their bidding window. Loads without a posting have no window to watch. */
+  async findBiddingLoads(): Promise<BiddingLoad[]> {
+    const loads = await this.loads.find({
+      where: { status: 'bids_received', postingType: 'market_fleet', awardedBidId: IsNull() },
+      select: { id: true, tenantId: true, postingId: true },
+    });
+    const found: BiddingLoad[] = [];
+    for (const load of loads) {
+      if (!load.postingId) continue;
+      const posting = await this.postings.findOneBy({
+        id: load.postingId,
+        tenantId: load.tenantId,
+      });
+      if (!posting?.pickupAt) continue;
+      found.push({
+        loadId: load.id,
+        tenantId: load.tenantId,
+        sentAt: posting.createdAt,
+        reportingAt: posting.pickupAt,
+        extraMinutes: posting.bidWindowExtraMinutes ?? 0,
+      });
+    }
+    return found;
   }
 
   /** A transporter's name — for cards about one who is no longer on the load (LS_N_0104). */
@@ -549,7 +576,13 @@ export class LoadAlertRepository {
   async closeBidCards(
     tenantId: string,
     loadId: string,
-    types: readonly ('load.loadsmart_bid' | 'load.bids_received')[],
+    types: readonly (
+      | 'load.loadsmart_bid'
+      | 'load.bids_received'
+      | 'load.bidding_closing'
+      | 'load.bidding_closed'
+      | 'load.transporter_replied'
+    )[],
     ending: string,
   ): Promise<void> {
     const open = await this.notifications.find({ where: { tenantId, type: In([...types]) } });
