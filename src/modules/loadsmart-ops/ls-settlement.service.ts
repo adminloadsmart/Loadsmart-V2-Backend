@@ -30,6 +30,9 @@ import type { UploadPurpose } from '../storage/storage.constants';
 
 /** The three papers that move a Loadsmart load to Loaded once approved. */
 const LOADING_PAPER_TYPES: string[] = ['invoice', 'eway_bill', 'signed_lr'];
+/** What moves a Loadsmart load to Loaded once approved; the signed LR can follow (delivery
+ *  needs it — stage-rules missingLoadsmartSignedLr). */
+const LOADED_PAPER_TYPES: string[] = ['invoice', 'eway_bill'];
 
 /** Where each kind of file Tracking adds was uploaded (POST /uploads purpose). */
 const TRACKING_DOCUMENT_PURPOSES: Record<TrackingDocumentInput['docType'], UploadPurpose> = {
@@ -557,9 +560,9 @@ export class LsSettlementService extends LsServiceBase {
     return { total, page, limit, items };
   }
 
-  /** "Truck waits for approval": the load moves to Loaded once a goods invoice, the e-way bill
-   *  and the signed LR are approved (Scope of Work change 27 — an issued e-LR alone doesn't do;
-   *  the driver's signed copy is needed). Run after every approval and upload. */
+  /** "Truck waits for approval": the load moves to Loaded once a goods invoice and the e-way
+   *  bill are approved. The signed LR isn't needed to release the truck — the driver can upload
+   *  it on the way — but delivery waits for it. Run after every approval and upload. */
   async moveIfPapersApproved(tenantId: string, actor: LoadsmartActor, loadId: string) {
     const load = await this.loadRepository.findById(tenantId, loadId);
     if (!load || load.status !== 'reached_loading') return;
@@ -567,7 +570,7 @@ export class LsSettlementService extends LsServiceBase {
     const docs = await this.documents.list(tenantId, actor.role, loadId);
     const approved = (docType: string) =>
       docs.some((doc) => doc.docType === docType && doc.current && doc.reviewStatus === 'approved');
-    if (!LOADING_PAPER_TYPES.every(approved)) return;
+    if (!LOADED_PAPER_TYPES.every(approved)) return;
     const now = this.now();
     await this.stageService.transition({
       tenantId,
