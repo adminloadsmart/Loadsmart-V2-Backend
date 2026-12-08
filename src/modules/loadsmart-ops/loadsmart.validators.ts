@@ -28,12 +28,19 @@ import {
 import { ELR_EDIT_REASONS } from '../loads/elr/load-elr-revision.entity';
 import { booleanString } from '../../shared/validators/boolean-string';
 import {
+  CHARGE_PAID_WITH,
   CHARGE_REPLY_TAGS,
   CHARGE_STATUSES,
+  PAYMENT_MODES,
   TRANSPORTER_CHARGE_HEADS,
 } from '../loads/money/charge.types';
 import { ACTIVE_TRUCK_BODY_TYPES } from '../masters/truck-type/truck-type.types';
-import { CONSOLE_TEAMS, LIVE_STATUSES } from './console-rules';
+import {
+  CONSOLE_TEAMS,
+  LIVE_STATUSES,
+  TRACKING_DESK_STAGES,
+  TRACKING_DESK_VIEWS,
+} from './console-rules';
 import { BALANCE_PAYERS, GST_TREATMENTS, RECEIVABLE_STATUSES } from './receivables-rules';
 import {
   BROKER_RESPONSE_CHANNELS,
@@ -41,15 +48,17 @@ import {
   MAX_BID_WINDOW_EXTENSION_HOURS,
   PLACEMENT_TABS,
 } from './placement-board-rules';
-import { LOAD_STATUSES } from '../loads/utils/loads.types';
+import { LOAD_STATUSES, MANUAL_ETA_TARGETS } from '../loads/utils/loads.types';
 import { MSME_CREDIT_DAYS_CAP } from '../settings/settings.types';
 import {
   manualDriverCheckBody,
   manualTruckCheckBody,
 } from '../loads/sourcing/load-sourcing.validators';
 import {
-  editDetailsBody,
+  addressArea,
+  drop as postingDrop,
   loadPostingValidators,
+  pickup as postingPickup,
   postLoadBody,
 } from '../loads/load-posting/load-posting.validators';
 
@@ -82,6 +91,20 @@ const partnerPay = z
     path: ['utrReference'],
   });
 
+/** Tracking records the carrier advance paid: as above, plus what was paid and how. */
+const advancePay = z
+  .object({
+    utrReference: z.string().trim().min(1).max(100).optional(),
+    proofFileKey: z.string().trim().min(1).max(500).optional(),
+    amount: z.number().positive().max(100_000_000).optional(),
+    mode: z.enum(PAYMENT_MODES).optional(),
+  })
+  .strict()
+  .refine((body) => body.utrReference || body.proofFileKey, {
+    message: 'Give the UTR or upload the payment advice',
+    path: ['utrReference'],
+  });
+
 /** Super Admin's manual amount/deduction, raised in place of the computed balance. */
 const raiseBalanceBody = z
   .object({
@@ -98,6 +121,7 @@ const partnerBody = z
     partnerType: z.enum(PARTNER_TYPES),
     status: z.enum(PARTNER_STATUSES).optional(),
     tdsPercent: percent.optional(),
+    tdsDeclarationOnFile: z.boolean().optional(),
     bankAccountNumber: z.string().trim().min(5).max(30).optional(),
     bankIfsc: z.string().trim().length(11).optional(),
     upiId: z.string().trim().min(3).max(100).optional(),
@@ -341,6 +365,7 @@ export const loadsmartValidators = {
       .strict(),
   }),
   partnerPayment: z.object({ params: loadParams, body: partnerPay }),
+  partnerAdvancePayment: z.object({ params: loadParams, body: advancePay }),
 
   // --- Tracking: charges, e-LR, the carrier advance ---
   raiseCharge: z.object({
@@ -351,8 +376,32 @@ export const loadsmartValidators = {
         amount: z.number().positive().max(100_000_000),
         remark: z.string().trim().min(1).max(500).optional(),
         proofFileKey: z.string().trim().min(1).optional(),
+        paidWith: z.enum(CHARGE_PAID_WITH),
+        approveOnBehalf: z.boolean().optional(),
       })
       .strict(),
+  }),
+  approveChargeOnBehalf: z.object({
+    params: z.object({ loadId: uuid, chargeId: uuid }),
+    body: z
+      .object({ note: z.string().trim().min(1).max(500).optional() })
+      .strict()
+      .default({}),
+  }),
+  chargePayment: z.object({
+    params: z.object({ loadId: uuid, chargeId: uuid }),
+    body: z
+      .object({
+        amount: z.number().positive().max(100_000_000),
+        mode: z.enum(PAYMENT_MODES),
+        utrReference: z.string().trim().min(1).max(60).optional(),
+        proofFileKey: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict()
+      .refine((body) => body.utrReference || body.proofFileKey, {
+        message: 'Give the UTR or upload the payment advice',
+        path: ['utrReference'],
+      }),
   }),
   chargeAdminDecision: z.object({
     params: z.object({ loadId: uuid, chargeId: uuid }),
@@ -366,7 +415,10 @@ export const loadsmartValidators = {
   raiseAdvance: z.object({
     params: loadParams,
     body: z
-      .object({ chargeIds: z.array(uuid).min(1).max(20).optional() })
+      .object({
+        chargeIds: z.array(uuid).min(1).max(20).optional(),
+        amount: z.number().positive().max(100_000_000).optional(),
+      })
       .strict()
       .default({}),
   }),
@@ -507,6 +559,23 @@ export const loadsmartValidators = {
       .strict(),
   }),
   moveOwnerParams: z.object({ params: sourcingParams }),
+  setTrackingEta: z.object({
+    params: loadParams,
+    body: z.object({ etaAt: z.coerce.date(), target: z.enum(MANUAL_ETA_TARGETS) }).strict(),
+  }),
+  updateTrackingLocation: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        placeId: z.string().trim().min(1).max(300),
+        sessionToken: z.string().trim().min(1).max(200).optional(),
+      })
+      .strict(),
+  }),
+  reassignTracking: z.object({
+    params: loadParams,
+    body: z.object({ ownerId: uuid }).strict(),
+  }),
   moveOwner: z.object({
     params: sourcingParams,
     // `team` says whose owner moves: Placement's (the default) or Tracking's.
@@ -645,8 +714,61 @@ export const loadsmartValidators = {
     params: loadParams.extend({ documentId: uuid }),
     body: reviewDocumentBody,
   }),
-  /** Tracking edits a load on its desk: the reporting time and the pickup / drop area. */
-  editLoadDetails: z.object({ params: loadParams, body: editDetailsBody }),
+  /** Tracking's Edit load (Scope of Work change 23): the loading point and its contact, the
+   *  unloading point and its contact — never the rate, route, dates or truck requirement. */
+  editLoadDetails: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        pickup: postingPickup.optional(),
+        pickupArea: addressArea.optional(),
+        drop: postingDrop.optional(),
+        dropArea: addressArea.optional(),
+        loadingContact: z
+          .object({ name: z.string().trim().min(1).max(150), phone: mobile })
+          .strict()
+          .optional(),
+        unloadingContact: z
+          .object({ name: z.string().trim().min(1).max(150), phone: mobile })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .refine((body) => Object.values(body).some((value) => value !== undefined), {
+        message: 'Send the loading or unloading point, or a contact',
+      })
+      .refine((body) => !(body.pickupArea && body.pickup), {
+        message: 'Change the pickup area or pick another pickup, not both',
+        path: ['pickup'],
+      })
+      .refine((body) => !(body.dropArea && body.drop), {
+        message: 'Change the drop area or pick another unloading point, not both',
+        path: ['drop'],
+      }),
+  }),
+  /** Change truck: the number as typed; spaces and hyphens dropped, upper-cased. */
+  changeTruck: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        vehicleNumber: z
+          .string()
+          .transform((value) => value.replace(/[\s-]+/g, '').toUpperCase())
+          .pipe(
+            z
+              .string()
+              .min(4, 'Enter a valid truck number, e.g. MH12AB1234')
+              .max(20, 'Enter a valid truck number, e.g. MH12AB1234')
+              .regex(/^[A-Z0-9]+$/, 'A truck number has only letters and digits'),
+          ),
+      })
+      .strict(),
+  }),
+  /** Change driver's number (and the name, when it is another driver). */
+  changeDriver: z.object({
+    params: loadParams,
+    body: z.object({ phone: mobile, name: z.string().trim().min(1).max(150).optional() }).strict(),
+  }),
   /** Tracking decides the POD on a Loadsmart load — same body as the shipper's review. */
   decidePod: z.object({ params: loadParams, body: reviewPodBody }),
   // --- Customer support: claims ---
@@ -666,7 +788,7 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
-  closeClaim: z.object({
+  resolveClaim: z.object({
     params: loadParams,
     body: z.object({ note: z.string().trim().min(3).max(1000) }).strict(),
   }),
@@ -723,7 +845,11 @@ export const loadsmartValidators = {
   issueInvoice: z.object({
     params: loadParams,
     body: z
-      .object({ gstTreatment: z.enum(GST_TREATMENTS).optional() })
+      .object({
+        gstTreatment: z.enum(GST_TREATMENTS).optional(),
+        // Also send the invoice and POD to the shipper's users on WhatsApp (LS_N_0090).
+        sendWhatsapp: z.boolean().optional(),
+      })
       .strict()
       .optional()
       .default({}),
@@ -904,6 +1030,50 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  /** Tracking's Add document: one file of one type, with that type's fields. */
+  addDocument: z.object({
+    params: loadParams,
+    body: z.discriminatedUnion('docType', [
+      z
+        .object({
+          docType: z.literal('signed_lr'),
+          fileKey: z.string().trim().min(1),
+          lrNumber: z.string().trim().min(1).max(50).optional(),
+        })
+        .strict(),
+      z
+        .object({
+          docType: z.literal('invoice'),
+          fileKey: z.string().trim().min(1),
+          invoiceNumber: z.string().trim().min(1).max(50),
+        })
+        .strict(),
+      z
+        .object({
+          docType: z.literal('eway_bill'),
+          fileKey: z.string().trim().min(1),
+          ewayBillNumber: z.string().trim().min(1).max(50),
+          expiresAt: z.coerce.date(),
+        })
+        .strict(),
+      z.object({ docType: z.literal('loading_slip'), fileKey: z.string().trim().min(1) }).strict(),
+      z
+        .object({
+          docType: z.literal('weighing_slip'),
+          fileKey: z.string().trim().min(1),
+          weighingSlipNumber: z.string().trim().min(1).max(50),
+        })
+        .strict(),
+      z.object({ docType: z.literal('loading_photo'), fileKey: z.string().trim().min(1) }).strict(),
+      z
+        .object({
+          docType: z.literal('other'),
+          fileKey: z.string().trim().min(1),
+          documentName: z.string().trim().min(1).max(120),
+        })
+        .strict(),
+    ]),
+  }),
   uploadPapers: z.object({
     params: loadParams,
     body: z
@@ -949,8 +1119,13 @@ export const loadsmartValidators = {
         receiverName: z.string().trim().min(1).max(150).optional(),
         quantityReceived: z.number().positive().max(1000).optional(),
         numberOfTonnesShort: z.number().min(0).max(1000).optional(),
+        issuePhotoKeys: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
       })
       .strict()
+      .refine((b) => b.outcome === 'delivered_with_issues' || !b.issuePhotoKeys, {
+        message: 'Issue photos go with "delivered with issues"',
+        path: ['issuePhotoKeys'],
+      })
       .refine((b) => b.outcome !== 'delivered_with_issues' || (b.issueType && b.remark), {
         message: 'Give the issue type and a remark when delivered with issues',
         path: ['issueType'],
@@ -1002,6 +1177,43 @@ export const loadsmartValidators = {
     params: loadParams,
     query: z.object({ limit: z.coerce.number().int().min(1).max(200).optional() }).strict(),
   }),
+  loadActivity: z.object({
+    params: loadParams,
+    query: z
+      .object({
+        page: z.coerce.number().int().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
+  }),
+  trackingAlerts: z.object({
+    query: z
+      .object({
+        status: z
+          .string()
+          .transform((value) => value.split(',').map((item) => item.trim()))
+          .pipe(z.array(z.enum(['open', 'acknowledged', 'closed'])).min(1))
+          .optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(),
+      })
+      .strict(),
+  }),
+  loadTrackingAlerts: z.object({
+    params: loadParams,
+    query: z
+      .object({
+        status: z
+          .string()
+          .transform((value) => value.split(',').map((item) => item.trim()))
+          .pipe(z.array(z.enum(['open', 'acknowledged', 'closed'])).min(1))
+          .optional(),
+      })
+      .strict(),
+  }),
+  closeTrackingAlert: z.object({
+    params: z.object({ alertId: uuid }),
+    body: z.object({ remark: z.string().trim().min(3).max(500) }).strict(),
+  }),
   trackingInbox: z.object({
     query: z
       .object({
@@ -1009,6 +1221,8 @@ export const loadsmartValidators = {
           .union([z.enum(LOAD_STATUSES), z.array(z.enum(LOAD_STATUSES))])
           .transform((value) => (Array.isArray(value) ? value : [value]))
           .optional(),
+        view: z.enum(TRACKING_DESK_VIEWS).optional(),
+        stage: z.enum(TRACKING_DESK_STAGES).optional(),
         mine: booleanString.optional(),
         unclaimed: booleanString.optional(),
         q: z.string().trim().min(2).max(50).optional(),
@@ -1071,7 +1285,11 @@ export const loadsmartValidators = {
       .strict(),
   }),
   unloadingDetails: z.object({ params: loadParams, body: unloadingDetailsBody }),
-  updateLoadStatus: z.object({ params: loadParams, body: updateStatusBody }),
+  // Tracking marks a stage after a call with the driver; the note says what the call confirmed.
+  updateLoadStatus: z.object({
+    params: loadParams,
+    body: updateStatusBody.extend({ note: z.string().trim().min(1).max(500).optional() }),
+  }),
   claimValue: z.object({
     params: loadParams,
     body: z

@@ -163,6 +163,16 @@ export interface PartnerDriverChecks {
   driverManualAllowed: boolean;
 }
 
+/** A submitted payment form (ls_payment_form, LS_N_0091). */
+export interface PaymentFormReply {
+  /** Rupees; null when missing or not a positive number. */
+  amount: number | null;
+  /** Trimmed; null when empty. */
+  utr: string | null;
+  /** Where the proof photo or PDF can be downloaded; null when none could be found. */
+  proofRef: string | null;
+}
+
 /** A submitted receiver form (ls_receiver_form, LS_N_0081). */
 export interface ReceiverFormReply {
   /** Trimmed; null when empty. */

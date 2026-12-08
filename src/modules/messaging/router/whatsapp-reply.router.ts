@@ -14,6 +14,7 @@ import {
   RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
+  PAYMENT_FORM_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
   TRUCK_FORM_TEMPLATE_KEYS,
   STAGES_ACCEPTING_VALUE,
@@ -39,6 +40,7 @@ import {
   parsePriceForm,
   parseRateForm,
   parseTruckForm,
+  parsePaymentForm,
   parseReceiverForm,
 } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from './reply-texts';
@@ -415,6 +417,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
     const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
+    const isPaymentForm = templateKey === PAYMENT_FORM_TEMPLATE_KEY;
     if (
       !answeredMessage ||
       (!isRateForm &&
@@ -422,7 +425,8 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         !isTruckForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
-        !isDriverForm)
+        !isDriverForm &&
+        !isPaymentForm)
     ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
@@ -464,6 +468,17 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       const outcome: ActionOutcome = this.actions.applyReceiverForm
         ? await this.actions.applyReceiverForm(context, parseReceiverForm(inbound.flowResponse))
         : { resolution: 'needs_review', note: 'receiver forms are not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isPaymentForm && context) {
+      // LS_N_0091 Record payment: the payment is reported on Loadsmart's invoice.
+      const outcome: ActionOutcome = this.actions.applyPaymentForm
+        ? await this.actions.applyPaymentForm(
+            context,
+            parsePaymentForm(inbound.flowResponse),
+            inbound,
+          )
+        : { resolution: 'needs_review', note: 'payment forms are not taken on WhatsApp' };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isNewTruckForm && context) {

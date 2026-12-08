@@ -12,6 +12,13 @@ import { LsApprovalService } from './ls-approval.service';
 import { LsTrackingService } from './ls-tracking.service';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LsCallLogService } from './ls-call-log.service';
+import { LsTrackingLocationService } from './ls-tracking-location.service';
+import { LsTrackingEditService } from './ls-tracking-edit.service';
+import {
+  createDriverAccountMatcher,
+  createTrackingSourceResolver,
+} from '../loads/core/tracking-source.hook';
+import { env } from '../../config/env';
 import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
 import { LsCsService } from './ls-cs.service';
 import { LsPlacementBoardService } from './ls-placement-board.service';
@@ -93,13 +100,17 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadDocumentService,
     deps.elrService,
     staffNotifier,
-    deps.loadPostingService,
   );
   tracking.setNotificationTriggers(deps.notificationTriggers);
   // Issuing the e-LR can be the last paper in — the load then moves to Loaded.
   tracking.setElrIssuedHook((tenantId, actor, loadId) =>
     settlement.moveIfPapersApproved(tenantId, actor, loadId),
   );
+  // The advance paid opens In transit for unloading, and releases a truck that already left.
+  tracking.setAdvancePaidHook(async (tenantId, loadId, paidAt) => {
+    await deps.loadRepository.update(tenantId, loadId, { partnerAdvancePaidAt: paidAt });
+    await deps.loadService.resumeHeldDeparture(tenantId, loadId);
+  });
   // The shipper's approval is final: an approved loading-side charge joins a waiting carrier advance.
   shipper.setLoadingChargeApprovedHook((loadId, chargeId) =>
     tracking.attachChargeToWaitingAdvance(loadId, chargeId),
@@ -148,13 +159,44 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.storageService,
     deps.loadDocumentService,
   );
+  receivables.setNotificationTriggers(deps.notificationTriggers);
+  cs.setNotificationTriggers(deps.notificationTriggers);
+  shipper.setClaimAcceptor((tenantId, actorId, loadId) => cs.accept(tenantId, actorId, loadId));
+  shipper.setOriginalPodReceiver((tenantId, actorId, loadId) =>
+    receivables.markOwnOriginalPodReceived(tenantId, actorId, loadId),
+  );
   if (deps.partyNotifier) {
     tracking.setPartyNotifier(deps.partyNotifier);
     payables.setPartyNotifier(deps.partyNotifier);
+    receivables.setPartyNotifier(deps.partyNotifier);
   }
 
   // Cross-team read views: All loads, Super Admin approvals, analytics, live map.
   const consoleRepository = new ConsoleRepository(dataSource);
+  // Tracking's ETA, location and address refresh, and the load's public tracking link.
+  const trackingLocation = new LsTrackingLocationService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    deps.loadRepository,
+    deps.placesService,
+    deps.trackingClient,
+  );
+  // Tracking's Edit load, Change truck and Change driver's number (Scope of Work §4).
+  const trackingEdit = new LsTrackingEditService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    deps.loadRepository,
+    deps.loadService,
+    deps.loadPostingService,
+    deps.loadMemoService,
+    deps.loadVerificationService,
+    deps.trackingClient,
+    createDriverAccountMatcher(dataSource),
+    createTrackingSourceResolver(dataSource),
+  );
+  if (deps.partyNotifier) trackingEdit.setPartyNotifier(deps.partyNotifier);
   const consoleViews = new LsConsoleService(
     dataSource,
     repository,
@@ -316,6 +358,8 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
         callLog,
         placementBoard,
         new LsShipperDirectoryService(dataSource, sourcing),
+        trackingLocation,
+        trackingEdit,
       ),
     ),
     shipperRouter: createLoadsmartShipperRoutes(

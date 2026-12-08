@@ -372,6 +372,9 @@ export const loadValidators = {
       }),
   }),
 
+  // LS_N_0095 — see LoadService.markOriginalPodReceived.
+  markOriginalPodReceived: z.object({ params }),
+
   // Delivered with issues -> settled — see LoadService.settleDeliveryIssue.
   // On own-transporter and indent loads also whether there is a deduction and its amount.
   settleDeliveryIssue: z.object({

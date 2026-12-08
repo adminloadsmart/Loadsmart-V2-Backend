@@ -683,7 +683,13 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
       at,
     });
     expect(requests.map((request) => request.templateKey)).toEqual(['LS_N_0114', 'LS_N_0115']);
-    expect(requests[0].variables).toEqual({ load_id: 'LD-1001', issue_type: 'damage' });
+    expect(requests[0].variables).toEqual({
+      lr_no: '-',
+      vehicle_no: 'PB10AB1234',
+      from_area: 'Gurugram 122001',
+      to_area: 'Ludhiana',
+      issue_type: 'Damage',
+    });
     // Delivered 10 Nov (IST) + 20 days.
     expect(requests[1].variables).toEqual({ load_id: 'LD-1001', pod_due_date: '30 Nov' });
   });

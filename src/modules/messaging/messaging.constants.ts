@@ -311,7 +311,7 @@ export const SHIPPER_NAME_FALLBACK = 'your customer';
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
 /** LS_N_0118's {{vehicle_no}} for a bidder whose bid names no truck yet (user, 3 Dec). */
 export const LOAD_CANCELLED_NO_TRUCK = 'Not assigned';
-/** LS_N_0125's {{issue_type}}: the delivery issue noted on the POD. */
+/** {{issue_type}} on LS_N_0114 and LS_N_0125: the delivery issue noted on the POD. */
 export const ISSUE_TYPE_LABELS: Readonly<Record<string, string>> = {
   shortage: 'Shortage',
   damage: 'Damage',
@@ -358,15 +358,6 @@ export const FOLLOW_UP_DEDUPE_WINDOW_MS = 20 * 60 * 60 * 1000;
 
 /** {{payment_head}} on LS_N_0112, per Loadsmart partner payment type. */
 export const PARTNER_PAYMENT_HEADS = { advance: 'Advance', balance: 'Balance' } as const;
-
-/** {{issue_type}} on LS_N_0114, per the POD's shortage / damage value. */
-export const POD_ISSUE_LABELS: Record<string, string> = {
-  shortage: 'a shortage',
-  damage: 'damage',
-  wet: 'wet goods',
-  both: 'shortage and damage',
-  pilferage: 'pilferage',
-};
 
 /** {{pod_due_date}}: "25 Nov", India time. */
 export const DUE_DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
@@ -445,6 +436,15 @@ export const TRUCK_REPLACEMENT_TEMPLATE_KEY = 'LS_N_0108';
 /** LS_N_0081: Add contact opens ls_receiver_form; its submit saves the receiver on the load. */
 export const RECEIVER_FORM_TEMPLATE_KEY = 'LS_N_0081';
 
+/** LS_N_0091: Record payment opens ls_payment_form; its submit is the shipper's reported payment. */
+export const PAYMENT_FORM_TEMPLATE_KEY = 'LS_N_0091';
+/** ls_payment_form's fields (WhatsApp Flow, screen PAYMENT). The proof is a photo or PDF. */
+export const PAYMENT_FORM_FIELDS = {
+  amount: 'amount',
+  utr: 'utr',
+  proof: 'payment_proof',
+} as const;
+
 /** Where a Flow form's answer carries the `flow_token` we sent in its button (our message_log
  *  id; Meta's default is "unused"). */
 export const FLOW_TOKEN_FIELD = 'flow_token';
@@ -463,6 +463,7 @@ export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
   ...DRIVER_FORM_TEMPLATE_KEYS,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
+  PAYMENT_FORM_TEMPLATE_KEY,
 ];
 /** ls_receiver_form's fields (WhatsApp Flow, screen RECEIVER). */
 export const RECEIVER_FORM_FIELDS = { name: 'receiver_name', phone: 'receiver_phone' } as const;

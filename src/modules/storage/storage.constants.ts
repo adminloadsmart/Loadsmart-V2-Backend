@@ -35,6 +35,8 @@ export const UPLOAD_PURPOSES = [
   'loads/posting-request',
   'loads/claim-evidence',
   'loads/debit-note',
+  'loads/loading-slip',
+  'loads/document',
 ] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
@@ -134,10 +136,11 @@ export const UPLOAD_POLICIES: Record<UploadPurpose, UploadPolicy> = {
     allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
     keyPrefix: 'loads/eway-bill',
   },
-  // Optional screenshot attached to an advance/balance payment record (PRD §6.6).
+  // Optional screenshot attached to an advance/balance payment record (PRD §6.6). A PDF too: the
+  // WhatsApp Record payment form (LS_N_0091) takes a photo or a PDF.
   'loads/payment-proof': {
     maxSizeBytes: 5 * 1024 * 1024,
-    allowedMimeTypes: ['image/jpeg', 'image/png'],
+    allowedMimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
     keyPrefix: 'loads/payment-proof',
   },
   // Driver-app "Report An Issue" photos — see load-issue.service.ts. Reachable via
@@ -164,6 +167,18 @@ export const UPLOAD_POLICIES: Record<UploadPurpose, UploadPolicy> = {
     maxSizeBytes: 5 * 1024 * 1024,
     allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
     keyPrefix: 'loads/weighing-slip',
+  },
+  // The loading slip Tracking needs to raise the broker's advance.
+  'loads/loading-slip': {
+    maxSizeBytes: 5 * 1024 * 1024,
+    allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+    keyPrefix: 'loads/loading-slip',
+  },
+  // "Others": any other paper on a load, named when it is uploaded.
+  'loads/document': {
+    maxSizeBytes: 10 * 1024 * 1024,
+    allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+    keyPrefix: 'loads/document',
   },
 };
 
@@ -211,3 +226,6 @@ export const STAFF_CROSS_TENANT_READS: readonly {
     ),
   },
 ];
+
+/** A file attached to a notification email: MSG91 fetches it when the queued send goes out. */
+export const EMAIL_ATTACHMENT_LINK_EXPIRY_SECONDS = 60 * 60;

@@ -12,6 +12,8 @@ import {
   DOCUMENT_COLUMNS,
   DocumentActor,
   DocumentRejectionNotifier,
+  DRIVER_DOCUMENT_SOURCES,
+  LoadDocumentType,
   DocumentReviewDecision,
   ExtraDocument,
   LoadDocumentView,
@@ -50,6 +52,9 @@ export class LoadDocumentService {
     fields: UpdateLoadData,
     actor: DocumentActor,
     extras: ExtraDocument[] = [],
+    /** Type-specific fields for a file written through the load's columns (the weighing slip's
+     *  number…); kept on its register row beside the number column's value. */
+    extractedByType: Partial<Record<LoadDocumentType, Record<string, unknown>>> = {},
   ): Promise<LoadEntity> {
     return this.repository.transaction(async (manager) => {
       const updated = await this.loadRepository.update(tenantId, load.id, fields, manager);
@@ -69,7 +74,16 @@ export class LoadDocumentService {
         manager,
         plan.add.map((doc) => {
           const numberColumn = DOCUMENT_COLUMNS[doc.docType]?.numberColumn;
-          const number = numberColumn ? (updated[numberColumn as keyof LoadEntity] ?? null) : null;
+          // An extra invoice carries its own number; the load's column holds the first one's.
+          const number =
+            numberColumn && !doc.extracted?.additional
+              ? (updated[numberColumn as keyof LoadEntity] ?? null)
+              : null;
+          const extracted = {
+            ...(number ? { number } : {}),
+            ...extractedByType[doc.docType],
+            ...doc.extracted,
+          };
           return {
             tenantId,
             loadId: load.id,
@@ -81,7 +95,7 @@ export class LoadDocumentService {
             uploadedBy: actor.userId,
             uploadedByDriverId: actor.driverId ?? null,
             reviewStatus: initialReviewStatus(doc.docType, loadsmart),
-            extracted: number ? { number } : null,
+            extracted: Object.keys(extracted).length ? extracted : null,
           };
         }),
       );
@@ -101,17 +115,27 @@ export class LoadDocumentService {
     return keys;
   }
 
-  /** The load's current documents (or every version, with `includeHistory`), with download URLs. */
+  /** The load's current documents (or every version, with `includeHistory`), with download URLs.
+   *  The shipper (`audience` shipper) sees a Loadsmart load's driver papers only once Loadsmart's
+   */
   async list(
     tenantId: string,
     actorRole: string,
     loadId: string,
     includeHistory = false,
+    audience: 'shipper' | 'staff' = 'staff',
   ): Promise<LoadDocumentView[]> {
     try {
-      await this.assertLoad(tenantId, loadId);
+      const load = await this.assertLoad(tenantId, loadId);
       const docs = await this.repository.list(tenantId, loadId, includeHistory);
-      return Promise.all(docs.map((doc) => this.toView(doc, tenantId, actorRole)));
+      const shown =
+        audience === 'shipper' && isLoadsmartLoad(load)
+          ? docs.filter(
+              (doc) =>
+                !DRIVER_DOCUMENT_SOURCES.includes(doc.source) || doc.reviewStatus === 'approved',
+            )
+          : docs;
+      return Promise.all(shown.map((doc) => this.toView(doc, tenantId, actorRole)));
     } catch (error) {
       rethrow(error, 'Failed to list the load documents');
     }

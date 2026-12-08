@@ -621,6 +621,25 @@ export function registerLoadsOpenApi(registry: OpenAPIRegistry): void {
   });
 
   registry.registerPath({
+    method: 'post',
+    path: `${BASE}/loads/{loadId}/original-pod/received`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.markOriginalPodReceived',
+    ...manageDocuments(
+      "The shipper marks the transporter's original POD received (LS_N_0095, the card's Mark received) " +
+        'on a delivered own-transporter load. Records the date.',
+    ),
+    request: { params: loadValidators.markOriginalPodReceived.shape.params },
+    responses: {
+      200: { description: 'Updated load' },
+      409: {
+        description: 'Not a delivered own-transporter load, or already marked received',
+        ...errorContent,
+      },
+    },
+  });
+
+  registry.registerPath({
     method: 'get',
     path: `${BASE}/loads/{loadId}/issues`,
     tags: [TAGS.LOADS],
@@ -819,7 +838,8 @@ export function registerLoadsOpenApi(registry: OpenAPIRegistry): void {
     ...managePayments(
       "Own transporter / indent, stage 11: the transporter's invoice (fileKey uploaded for " +
         'purpose loads/invoice, optional number and amount), from Delivered. The balance is ' +
-        'recorded against it next.',
+        'recorded against it next. On an own-transporter load the original POD must be marked ' +
+        'received first (POST /loads/{loadId}/original-pod/received; 409 original_pod_pending).',
     ),
     request: {
       params: loadValidators.transporterInvoice.shape.params,

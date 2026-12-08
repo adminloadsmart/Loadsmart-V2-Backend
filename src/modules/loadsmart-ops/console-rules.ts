@@ -12,7 +12,12 @@ import {
   LS_TRACKING,
 } from '../../shared/constants/permissions';
 import { LoadRoute, LoadStatus } from '../loads/utils/loads.types';
-import { INVOICE_SETTLED_STATUSES, InvoiceStatus, SourcingStatus } from './loadsmart.types';
+import {
+  INVOICE_SETTLED_STATUSES,
+  InvoiceStatus,
+  PartnerPaymentStatus,
+  SourcingStatus,
+} from './loadsmart.types';
 
 /** Pure rules for the console's read views (L01, S01, S02, T07) — no DB/IO; unit-tested in
  *  console.test.ts. */
@@ -123,4 +128,159 @@ export function previousPeriod(from: Date, to: Date): { from: Date; to: Date } {
 export function changePercent(current: number, previous: number): number | null {
   if (!previous) return null;
   return Math.round(((current - previous) / previous) * 1000) / 10;
+}
+
+/** My loads' stage filters, in the scope's order. The Delivered buckets end Tracking's work. */
+export const TRACKING_DESK_STAGES = [
+  'truck_assigned',
+  'in_transit_loading',
+  'reached_loading',
+  'loaded',
+  'in_transit_unloading',
+  'reached_unloading',
+  'delivered_ok',
+  'delivered_with_issues',
+] as const satisfies readonly LoadStatus[];
+export type TrackingDeskStage = (typeof TRACKING_DESK_STAGES)[number];
+
+export const TRACKING_DESK_VIEWS = ['new', 'mine', 'alerts'] as const;
+export type TrackingDeskView = (typeof TRACKING_DESK_VIEWS)[number];
+
+/** Is the load on Tracking's desk: a Loadsmart-run load (won, not handed to another route) at one
+ *  of the eight stages. Own transporter, indent and own fleet loads never are. */
+export function onTrackingDesk(input: {
+  sourcingStatus: SourcingStatus;
+  loadStatus: LoadStatus;
+  loadRoute?: LoadRoute | null;
+}): boolean {
+  if (input.sourcingStatus !== 'won') return false;
+  if (input.loadRoute && input.loadRoute !== 'loadsmart') return false;
+  return (TRACKING_DESK_STAGES as readonly LoadStatus[]).includes(input.loadStatus);
+}
+
+/** Super Admin sees every Tracking load; a Tracking member sees New loads and their own. */
+export function seesEveryTrackingLoad(actor: PermissionHolder): boolean {
+  return hasPermission(actor, LS_SETTINGS_MANAGE) || hasPermission(actor, LS_MONEY_APPROVE);
+}
+
+export const TRACKING_TAGS = [
+  'gps_active',
+  'sim_active',
+  'consent_pending',
+  'fastag_only',
+  'no_tracking',
+] as const;
+export type TrackingTag = (typeof TRACKING_TAGS)[number];
+
+export interface TrackingTagInput {
+  /** loads.tracking_source, decided once when the truck is assigned. */
+  source: 'gps' | 'driver_app' | 'sim' | 'fastag' | null;
+  /** The driver's SIM consent is given and still valid. */
+  simConsentValid: boolean;
+  /** The trip's latest location point from any device source. */
+  lastPointAt: Date | null;
+}
+
+/** The list's Tracking column (scope §5): what feeds the truck's location right now. A device
+ *  source counts as active only while its points arrive (no point for 2 h = no tracking). */
+export function trackingTag(input: TrackingTagInput, now: Date): TrackingTag {
+  const fresh = !!input.lastPointAt && now.getTime() - input.lastPointAt.getTime() <= NO_SIGNAL_MS;
+  switch (input.source) {
+    case 'gps':
+    case 'driver_app':
+      return fresh ? 'gps_active' : 'no_tracking';
+    case 'sim':
+      if (!input.simConsentValid) return 'consent_pending';
+      return fresh ? 'sim_active' : 'no_tracking';
+    case 'fastag':
+      return 'fastag_only';
+    default:
+      return 'no_tracking';
+  }
+}
+
+export const TRACKING_PAYMENT_STATUSES = [
+  'payment_requested',
+  'payment_approved',
+  'payment_done',
+] as const;
+export type TrackingPaymentStatus = (typeof TRACKING_PAYMENT_STATUSES)[number];
+
+/** The list's Payment status column for the carrier advance: requested (Tracking asked Super
+ *  Admin), approved (Super Admin approved), done (the payment is recorded). Nothing raised, or
+ *  rejected and not raised again, shows nothing. */
+export function trackingPaymentStatus(
+  advance: PartnerPaymentStatus | null,
+): TrackingPaymentStatus | null {
+  switch (advance) {
+    case 'raised':
+    case 'on_hold':
+      return 'payment_requested';
+    case 'approved':
+      return 'payment_approved';
+    case 'paid':
+      return 'payment_done';
+    default:
+      return null;
+  }
+}
+
+/** On time or Delayed against the promised delivery: an open delay alert from tracking, or the
+ *  promise has passed and the load isn't delivered. Null when nothing was promised. */
+export function deliveryTiming(
+  input: {
+    loadStatus: LoadStatus;
+    deliverByAt: Date | null;
+    delayAlertOpen: boolean;
+  },
+  now: Date,
+): 'on_time' | 'delayed' | null {
+  if (input.delayAlertOpen) return 'delayed';
+  if (!input.deliverByAt) return null;
+  const delivered =
+    input.loadStatus === 'delivered_ok' || input.loadStatus === 'delivered_with_issues';
+  if (!delivered && now.getTime() > input.deliverByAt.getTime()) return 'delayed';
+  return 'on_time';
+}
+
+export const TRACKING_NEXT_ACTIONS = [
+  'claim',
+  'start_trip',
+  'mark_reached_loading',
+  'collect_documents',
+  'raise_advance',
+  'await_advance_approval',
+  'record_advance_payment',
+  'mark_in_transit_unloading',
+  'mark_reached_unloading',
+  'upload_pod',
+] as const;
+export type TrackingNextAction = (typeof TRACKING_NEXT_ACTIONS)[number];
+
+/** The list's Action column: Claim on an unclaimed load, else what the stage waits for. */
+export function trackingNextAction(input: {
+  claimed: boolean;
+  loadStatus: LoadStatus;
+  advance: PartnerPaymentStatus | null;
+}): TrackingNextAction | null {
+  if (!input.claimed) return 'claim';
+  switch (input.loadStatus) {
+    case 'truck_assigned':
+      return 'start_trip';
+    case 'in_transit_loading':
+      return 'mark_reached_loading';
+    case 'reached_loading':
+      return 'collect_documents';
+    case 'loaded':
+      if (!input.advance || input.advance === 'rejected') return 'raise_advance';
+      if (input.advance === 'approved') return 'record_advance_payment';
+      if (input.advance === 'paid') return 'mark_in_transit_unloading';
+      return 'await_advance_approval';
+    case 'in_transit_unloading':
+      return 'mark_reached_unloading';
+    case 'reached_unloading':
+      return 'upload_pod';
+    default:
+      return null;
+  }
 }

@@ -12,7 +12,7 @@ import { LoadPaymentRepository } from '../loads/payments/load-payment.repository
 import { LoadStatus } from '../loads/utils/loads.types';
 import { istDateOf } from '../loads/verification/verification-rules';
 import { SettingsReader } from '../settings/settings.types';
-import { AllLoadsFilter, AllLoadsRow, ConsoleRepository } from './console.repository';
+import { AllLoadsFilter, AllLoadsRow, ConsoleRepository, LoadAlertRow } from './console.repository';
 import { SHIPPER_PRECEDENCE_TYPES } from '../loads/documents/load-document.types';
 import {
   ConsoleTeam,
@@ -21,13 +21,28 @@ import {
   liveStatus,
   moneyVisibility,
   previousPeriod,
+  seesEveryTrackingLoad,
+  onTrackingDesk,
   teamHolding,
+  deliveryTiming,
+  trackingNextAction,
+  trackingPaymentStatus,
+  trackingTag,
+  TRACKING_DESK_STAGES,
+  TrackingDeskStage,
+  TrackingDeskView,
 } from './console-rules';
 import { AGEING_BUCKETS, AgeingBucket, ageingBucket } from './billing-rules';
 import { tripAmount } from './loadsmart-rules';
 import { carrierPaidWith, shipperPaidWith } from '../loads/money/charge-paid-with';
 import { LoadsmartRepository } from './loadsmart.repository';
+import { manualEtaView } from './ls-tracking-location.service';
+import { env } from '../../config/env';
 import { chargeHeadLabel } from './ls-tracking.service';
+import { chargeApprovals } from './ls-charge-rules';
+import { LoadChargeEntity } from '../loads/money/load-charge.entity';
+import { dropPlace, loadingContacts, pickupPlace, unloadingContacts } from './ls-load-panel';
+import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 import type { ChargeStatus } from '../loads/money/charge.types';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -47,11 +62,35 @@ function cancelledByOf(actor: StageActorType | null): 'shipper' | 'loadsmart' {
   return actor === 'shipper' ? 'shipper' : 'loadsmart';
 }
 
+/** The newest of the positions known (each with its own time), or null. */
+export function latestPosition<T extends { recordedAt: Date }>(
+  candidates: ReadonlyArray<T | null>,
+): T | null {
+  return candidates.reduce<T | null>(
+    (best, next) =>
+      next && (!best || next.recordedAt.getTime() > best.recordedAt.getTime()) ? next : best,
+    null,
+  );
+}
+
 /** How many trips the live map asks tracking about at once. */
 const TRACKING_CONCURRENCY = 8;
 /** The truck is expected after the e-way bill runs out. */
 export function etaPastExpiry(expiresAt: Date | null, etaAt: Date | null): boolean {
   return Boolean(expiresAt && etaAt && etaAt.getTime() > expiresAt.getTime());
+}
+
+/** GET /tracking/inbox. */
+export interface TrackingInboxQuery extends Omit<AllLoadsFilter, 'status'> {
+  view?: TrackingDeskView;
+  stage?: TrackingDeskStage;
+  /** Older name for view=mine. */
+  mine?: boolean;
+  /** Older name for view=new. */
+  unclaimed?: boolean;
+  status?: LoadStatus[];
+  page?: number;
+  limit?: number;
 }
 
 export interface AllLoadsQuery extends AllLoadsFilter {
@@ -138,29 +177,60 @@ export class LsConsoleService {
     };
   }
 
-  /** Tracking's dashboard: the loads on the road, the same table as every other team's All loads,
-   *  with who runs each one. "Mine" and "unclaimed" narrow it; there are no margin figures, and
+  /** New loads (nobody has claimed them), My loads
+   *  with its eight stage filters, and Alerts (my loads with an open tracking alert). A Tracking
+   *  member sees New loads and their own; Super Admin sees every Tracking load, so their "mine"
+   *  is every claimed load and their Alerts every load with an open alert, claimed or not. `mine` / `unclaimed` are the older names for view=mine / view=new.
    *  Tracking sees carrier money only (moneyVisibility). */
-  async trackingInbox(
-    actor: PermissionHolder & { id: string },
-    query: Omit<AllLoadsQuery, 'team'> & { mine?: boolean; unclaimed?: boolean },
-  ) {
-    const { mine, unclaimed, ...filter } = query;
-    const rows = await this.consoleRepository.allLoads(filter);
-    const see = moneyVisibility(actor);
-    const onTheRoad = rows
-      .map((row) => ({ row, team: this.teamOf(row) }))
-      .filter((item) => item.team === 'tracking');
-    const counts = {
-      all: onTheRoad.length,
-      mine: onTheRoad.filter((item) => item.row.trackingOwnerId === actor.id).length,
-      unclaimed: onTheRoad.filter((item) => !item.row.trackingOwnerId).length,
-    };
-    const shown = onTheRoad.filter(
-      (item) =>
-        (!mine || item.row.trackingOwnerId === actor.id) &&
-        (!unclaimed || !item.row.trackingOwnerId),
+  async trackingInbox(actor: PermissionHolder & { id: string }, query: TrackingInboxQuery) {
+    const { mine, unclaimed, stage, ...filter } = query;
+    const view: TrackingDeskView | undefined =
+      query.view ?? (mine ? 'mine' : unclaimed ? 'new' : undefined);
+    const now = this.now();
+    const everyLoad = seesEveryTrackingLoad(actor);
+    const rows = (await this.consoleRepository.allLoads(filter)).filter(
+      (row) =>
+        onTrackingDesk({
+          sourcingStatus: row.sourcingStatus,
+          loadStatus: row.status,
+          loadRoute: row.route,
+        }) &&
+        (everyLoad || !row.trackingOwnerId || row.trackingOwnerId === actor.id),
     );
+    const signals = await this.consoleRepository.trackingSignals(rows, now);
+    const isMine = (row: AllLoadsRow) =>
+      everyLoad ? !!row.trackingOwnerId : row.trackingOwnerId === actor.id;
+    const hasAlert = (row: AllLoadsRow) => (signals.get(row.loadId)?.openAlerts ?? 0) > 0;
+    const inAlerts = (row: AllLoadsRow) => hasAlert(row) && (everyLoad || isMine(row));
+
+    const myLoads = rows.filter(isMine);
+    const stages = Object.fromEntries(
+      TRACKING_DESK_STAGES.map((value) => [
+        value,
+        myLoads.filter((row) => row.status === value).length,
+      ]),
+    ) as Record<TrackingDeskStage, number>;
+    const counts = {
+      new: rows.filter((row) => !row.trackingOwnerId).length,
+      mine: myLoads.length,
+      alerts: everyLoad
+        ? await this.consoleRepository.countAlertsOnLoadsmartLoads(['open', 'acknowledged'])
+        : rows
+            .filter(inAlerts)
+            .reduce((sum, row) => sum + (signals.get(row.loadId)?.openAlerts ?? 0), 0),
+      stages,
+      // Older names, kept for the console until it moves to new / mine.
+      all: rows.length,
+      unclaimed: rows.filter((row) => !row.trackingOwnerId).length,
+    };
+
+    const shown = rows.filter((row) => {
+      if (view === 'new' && row.trackingOwnerId) return false;
+      if (view === 'mine' && !isMine(row)) return false;
+      if (view === 'alerts' && !inAlerts(row)) return false;
+      return !stage || row.status === stage;
+    });
+    const see = moneyVisibility(actor);
     const limit = Math.min(query.limit ?? 50, 200);
     const page = Math.max(query.page ?? 1, 1);
     return {
@@ -168,9 +238,45 @@ export class LsConsoleService {
       counts,
       page,
       limit,
-      items: shown
-        .slice((page - 1) * limit, page * limit)
-        .map(({ row, team }) => this.loadItem(row, team, see)),
+      items: shown.slice((page - 1) * limit, page * limit).map((row) => {
+        const signal = signals.get(row.loadId);
+        return {
+          ...this.loadItem(row, 'tracking', see),
+          lrNumber: row.lrNumber,
+          // The LR number replaces the load ID as the main reference once it exists.
+          reference: row.lrNumber ?? row.code,
+          paymentStatus: trackingPaymentStatus(row.advanceStatus),
+          location: {
+            destination: row.dropLabel ?? row.toCity,
+            deliverByAt: row.deliverByAt,
+            appointment: row.appointmentDate
+              ? { date: row.appointmentDate, slot: row.appointmentSlot }
+              : null,
+            timing: deliveryTiming(
+              {
+                loadStatus: row.status,
+                deliverByAt: row.deliverByAt ? new Date(row.deliverByAt) : null,
+                delayAlertOpen: signal?.delayAlertOpen ?? false,
+              },
+              now,
+            ),
+          },
+          trackingTag: trackingTag(
+            {
+              source: row.trackingSource,
+              simConsentValid: signal?.simConsentValid ?? false,
+              lastPointAt: signal?.lastPointAt ?? null,
+            },
+            now,
+          ),
+          openAlerts: signal?.openAlerts ?? 0,
+          nextAction: trackingNextAction({
+            claimed: !!row.trackingOwnerId,
+            loadStatus: row.status,
+            advance: row.advanceStatus,
+          }),
+        };
+      }),
     };
   }
 
@@ -200,6 +306,108 @@ export class LsConsoleService {
     };
   }
 
+  /** Open alerts for the Alerts view. A Tracking member sees those on their own Loadsmart loads
+   *  (or on one load they can see); Super Admin sees alerts on every Loadsmart load, claimed or not.
+   *  `onDesk` says whether the load is still on the Tracking desk (it opens there and can be
+   *  closed); a Loadsmart load past the desk (payment, closed) is view-only. */
+  async trackingAlerts(
+    actor: PermissionHolder & { id: string },
+    query: { loadId?: string; status?: string[]; limit?: number } = {},
+  ) {
+    const everyLoad = seesEveryTrackingLoad(actor);
+    const statuses = query.status?.length ? query.status : ['open', 'acknowledged'];
+    const limit = Math.min(query.limit ?? 100, 500);
+    const loadsmartLoads = await this.consoleRepository.allLoads({});
+    const routeOf = new Map(
+      loadsmartLoads.map((row) => [row.loadId, { fromCity: row.fromCity, toCity: row.toCity }]),
+    );
+    const rows = loadsmartLoads.filter(
+      (row) =>
+        onTrackingDesk({
+          sourcingStatus: row.sourcingStatus,
+          loadStatus: row.status,
+          loadRoute: row.route,
+        }) &&
+        (query.loadId
+          ? row.loadId === query.loadId &&
+            (everyLoad || !row.trackingOwnerId || row.trackingOwnerId === actor.id)
+          : everyLoad || row.trackingOwnerId === actor.id),
+    );
+    if (query.loadId && !rows.length) {
+      throw new NotFoundError(`Loadsmart load ${query.loadId} not found on your desk`);
+    }
+    const deskLoad = new Map(rows.map((row) => [row.loadId, row]));
+
+    const found: LoadAlertRow[] =
+      everyLoad && !query.loadId
+        ? await this.consoleRepository.alertsOnLoadsmartLoads(statuses, limit)
+        : (await this.consoleRepository.trackingAlerts([...deskLoad.keys()], statuses, limit)).map(
+            (alert) => {
+              const row = deskLoad.get(alert.tripId!)!;
+              return {
+                alert,
+                load: {
+                  id: row.loadId,
+                  code: row.code,
+                  status: row.status,
+                  route: row.route,
+                  vehicleNumber: row.vehicleNumber,
+                  lrNumber: row.lrNumber,
+                  shipperName: row.shipperName,
+                },
+              };
+            },
+          );
+    return found.map(({ alert, load }) => ({
+      id: alert.id,
+      ruleId: alert.ruleId,
+      severity: alert.severity,
+      status: alert.status,
+      title: alert.title,
+      payload: alert.payload,
+      repeatCount: alert.repeatCount,
+      openedAt: alert.openedAt,
+      closedAt: alert.closedAt,
+      closeRemark: alert.closeReason,
+      load: {
+        ...load,
+        fromCity: routeOf.get(load.id)?.fromCity ?? null,
+        toCity: routeOf.get(load.id)?.toCity ?? null,
+        trackingOwnerId: deskLoad.get(load.id)?.trackingOwnerId ?? null,
+        onDesk: deskLoad.has(load.id),
+      },
+    }));
+  }
+
+  /** Tracking closes an alert with a remark (what the call found) — through the tracking service,
+   *  which owns alerts; a member closes only alerts on loads they can see. */
+  async closeTrackingAlert(
+    actor: PermissionHolder & { id: string },
+    alertId: string,
+    remark: string,
+  ) {
+    const alert = await this.consoleRepository.findTrackingAlert(alertId);
+    if (!alert?.tripId) throw new NotFoundError(`Alert ${alertId} not found`);
+    await this.trackingAlerts(actor, { loadId: alert.tripId, status: [alert.status], limit: 1 });
+    if (alert.status === 'closed') throw new ConflictError('This alert is already closed');
+    const result = await this.trackingClient.closeAlert(alert.tenantId, actor.id, alertId, remark);
+    if (!result.ok) {
+      if (result.status === 404) throw new NotFoundError(result.message);
+      if (result.status === 400 || result.status === 409) throw new ConflictError(result.message);
+      throw new ServiceUnavailableError(result.message, 'TRACKING_UNAVAILABLE');
+    }
+    await this.loadActivityService.record(
+      alert.tenantId,
+      alert.tripId,
+      actor.id,
+      'LOADSMART_STEP',
+      null,
+      'tracking_alert_closed',
+      { alertId, ruleId: alert.ruleId, remark },
+    );
+    return { id: alertId, status: 'closed', closeRemark: remark };
+  }
+
   /** One load's panel: milestones, money on both sides, goods and e-way bill, people, latest
    *  events, and the team holding it. */
   /** "Send consent link": asks tracking to send the driver the SIM-consent SMS again. Tracking
@@ -221,7 +429,18 @@ export class LsConsoleService {
   async loadPanel(actor: PermissionHolder, loadId: string) {
     const sourcing = await this.repository.sourcings.findOne({
       where: { loadId },
-      relations: { load: { posting: true }, partner: true },
+      relations: {
+        load: {
+          posting: {
+            pickupLoadingPoint: true,
+            dropCustomerDeliveryPoint: true,
+            dropLoadingPoint: true,
+          },
+          loadingPoint: true,
+          truckType: true,
+        },
+        partner: true,
+      },
     });
     if (!sourcing) throw new NotFoundError(`Loadsmart load ${loadId} not found`);
     const load = sourcing.load;
@@ -237,10 +456,12 @@ export class LsConsoleService {
       simConsent,
       trip,
       simConsentLive,
+      publicLink,
       lastCallWithLocation,
       lastCallWithEta,
       currentDocuments,
       charges,
+      terms,
     ] = await Promise.all([
       this.history.find({ where: { loadId }, order: { enteredAt: 'ASC' } }),
       this.loadActivityService.listByLoad(sourcing.tenantId, loadId),
@@ -250,10 +471,13 @@ export class LsConsoleService {
       this.repository.findInvoice(sourcing.tenantId, loadId),
       this.repository.originalPods.findOneBy({ loadId }),
       this.consoleRepository.simConsentOf(loadId),
+      // No address here: it is looked up only when someone clicks refresh (it costs money).
       this.trackingClient
-        .getTrip(sourcing.tenantId, loadId)
+        .getTrip(sourcing.tenantId, loadId, { address: false })
         .catch(() => ({ eta: null, position: null })),
       this.trackingClient.getSimConsent(sourcing.tenantId, loadId).catch(() => null),
+      // The public tracking link comes from tracking's share-links (one per trip, reused).
+      this.trackingClient.getShareLinkUrl(sourcing.tenantId, loadId).catch(() => null),
       this.repository.callLogs.findOne({
         where: { loadId, locationSource: Not(IsNull()) },
         order: { calledAt: 'DESC' },
@@ -267,7 +491,15 @@ export class LsConsoleService {
         order: { createdAt: 'ASC' },
       }),
       this.repository.listCharges(sourcing.tenantId, loadId),
+      this.repository.findTerms(sourcing.tenantId),
     ]);
+    const manualEta = manualEtaView(load);
+    // The drop ETA the e-way bill is checked against: tracking's, Tracking's entry, else a call's.
+    const dropEtaAt =
+      trip.eta?.etaAt ??
+      (manualEta?.target === 'unloading' ? manualEta.etaAt : null) ??
+      lastCallWithEta?.etaAt ??
+      null;
     const tonnes = Number(load.plannedCapacityTonnes);
     const shipperTrip = load.freightValue
       ? tripAmount(Number(load.freightValue), load.freightType, tonnes)
@@ -289,7 +521,13 @@ export class LsConsoleService {
     // Who asked about a charge (a shipper user), who answered (a Tracking member) and the
     // Super Admin who decided it.
     const threadPeople = await this.consoleRepository.staffContacts(
-      charges.flatMap((charge) => [charge.queriedBy, charge.repliedBy, charge.adminDecidedBy]),
+      charges.flatMap((charge) => [
+        charge.queriedBy,
+        charge.repliedBy,
+        charge.adminDecidedBy,
+        charge.decidedBy,
+        charge.paidBy,
+      ]),
     );
     const nameOf = (id: string | null) => (id ? (threadPeople.get(id)?.name ?? null) : null);
     const chargeRows = await Promise.all(
@@ -335,17 +573,19 @@ export class LsConsoleService {
                 : null,
             }
           : null,
-        // Super Admin's decision on a charge Tracking raised, once made. Rejected by Super Admin
-        // (no shipper decision), the reason is theirs.
+        // The shipper's approval (theirs, on their behalf, or pre-approved), then Super Admin's.
+        approvals: approvalsView(charge, nameOf),
         adminDecision: charge.adminDecidedAt
           ? {
-              decision: charge.status === 'rejected' && !charge.decidedBy ? 'rejected' : 'approved',
+              decision: chargeApprovals(charge).admin.status,
               by: nameOf(charge.adminDecidedBy),
               at: charge.adminDecidedAt,
               reason:
-                charge.status === 'rejected' && !charge.decidedBy ? charge.rejectionReason : null,
+                chargeApprovals(charge).admin.status === 'rejected' ? charge.rejectionReason : null,
             }
           : null,
+        // A charge paid now: Tracking records the payment once it is approved.
+        payment: paymentView(charge, nameOf),
       })),
     );
     return {
@@ -358,7 +598,29 @@ export class LsConsoleService {
         source: posting?.pickupAddress ?? null,
         destination: posting?.dropAddress ?? null,
         loadingAt: posting?.pickupAt ?? null,
+        // The same two ends as shown on Tracking's page: the full address (copy icon) and the
+        // Google Maps link. A point changed on the load wins over the posting's.
+        pickup: pickupPlace(load, posting ?? null),
+        drop: dropPlace(posting ?? null),
+        reportingAt: posting?.pickupAt ?? null,
+        deliverByAt: posting?.deliverByAt ?? null,
+        // The delivery or appointment slot (Scope of Work change 18).
+        appointment: load.unloadingAppointmentDate
+          ? {
+              id: load.unloadingAppointmentId,
+              date: load.unloadingAppointmentDate,
+              slot: load.unloadingAppointmentSlot,
+            }
+          : null,
+        truckType: truckTypeDisplayLabel(load.truckType?.name) ?? load.feetWheels ?? null,
       },
+      // The loading and unloading charges the shipper agreed at onboarding (shipper terms) —
+      // the only shipper rules the page shows.
+      preapprovedCharges: (terms?.preapprovedCharges ?? []).map((charge) => ({
+        head: charge.head,
+        label: chargeHeadLabel(charge.head),
+        maxAmount: charge.maxAmount ?? null,
+      })),
       team: teamHolding({
         sourcingStatus: sourcing.status,
         loadStatus: load.status,
@@ -371,6 +633,8 @@ export class LsConsoleService {
         stage: row.stage,
         enteredAt: row.enteredAt,
         exitedAt: row.exitedAt,
+        // What moved it: stage-rules.ts StageTrigger (geofence, driver app, marked after a call…).
+        trigger: row.trigger,
         by: row.actorType,
         channel: row.channel,
       })),
@@ -402,10 +666,7 @@ export class LsConsoleService {
         // The validity date typed with the e-way bill; at risk when the truck's ETA (tracking's,
         // else the one Tracking heard on a call) is past it.
         ewayBillExpiresAt: load.ewayBillExpiresAt,
-        ewayBillAtRisk: etaPastExpiry(
-          load.ewayBillExpiresAt,
-          trip.eta?.etaAt ?? lastCallWithEta?.etaAt ?? null,
-        ),
+        ewayBillAtRisk: etaPastExpiry(load.ewayBillExpiresAt, dropEtaAt),
         elrNumber: load.elrNumber,
       },
       // What is on the load's register now, who put it there and where it stands.
@@ -448,6 +709,9 @@ export class LsConsoleService {
         tracking: contactOf(sourcing.trackingOwnerId),
         loadingContact: { name: load.loadingContactName, phone: load.loadingContactPhone },
         receiver: { name: load.unloadingContactName, phone: load.unloadingContactPhone },
+        // The contacts card: the one set on the load first, then the point's own people.
+        loadingContacts: loadingContacts(load, posting ?? null),
+        unloadingContacts: unloadingContacts(load, posting ?? null),
       },
       claim: claim
         ? { status: claim.status, issue: claim.issue, agreedAmount: claim.agreedAmount }
@@ -481,27 +745,56 @@ export class LsConsoleService {
                 suggestion: null,
               }
             : null,
-        position: trip.position
-          ? { source: 'tracking', ...trip.position }
-          : lastCallWithLocation
+        // The newest of: the device position (no address until refresh), Tracking's own entry
+        // (Update location), and a location given on a call.
+        position: latestPosition([
+          trip.position ? { source: 'tracking' as const, ...trip.position, placeName: null } : null,
+          load.manualLocation
             ? {
-                source: 'call',
+                source: 'manual' as const,
+                lat: load.manualLocation.lat,
+                lng: load.manualLocation.lng,
+                placeName: load.manualLocation.label,
+                recordedAt: new Date(load.manualLocation.setAt),
+                setBy: load.manualLocation.setBy,
+              }
+            : null,
+          lastCallWithLocation
+            ? {
+                source: 'call' as const,
                 lat: lastCallWithLocation.latitude ? Number(lastCallWithLocation.latitude) : null,
                 lng: lastCallWithLocation.longitude ? Number(lastCallWithLocation.longitude) : null,
                 placeName: lastCallWithLocation.locationLabel,
                 recordedAt: lastCallWithLocation.calledAt,
               }
             : null,
+        ]),
+        // To the drop: tracking's own ETA once the truck moves, else Tracking's revised entry
+        // (FASTag-only), else one given on a call.
         eta: trip.eta
           ? { source: 'tracking', ...trip.eta }
-          : lastCallWithEta
+          : manualEta?.target === 'unloading'
             ? {
-                source: 'call',
-                etaAt: lastCallWithEta.etaAt,
-                target: lastCallWithEta.etaTarget,
-                recordedAt: lastCallWithEta.calledAt,
+                source: 'manual',
+                etaAt: manualEta.etaAt,
+                target: 'unloading',
+                recordedAt: manualEta.setAt,
               }
+            : lastCallWithEta
+              ? {
+                  source: 'call',
+                  etaAt: lastCallWithEta.etaAt,
+                  target: lastCallWithEta.etaTarget,
+                  recordedAt: lastCallWithEta.calledAt,
+                }
+              : null,
+        // Tracking's ETA to the loading point, entered at Truck assigned (shown on the shipper
+        // portal too), until the truck reaches it.
+        etaToLoading:
+          manualEta?.target === 'loading'
+            ? { etaAt: manualEta.etaAt, setAt: manualEta.setAt, setBy: manualEta.setBy }
             : null,
+        publicLink,
         lastCall: lastCallWithLocation ?? lastCallWithEta ?? null,
       },
       latestEvents: events.slice(-15).reverse(),
@@ -550,7 +843,7 @@ export class LsConsoleService {
           : null,
       });
     }
-    // Charges Tracking raised wait here for Super Admin's decision, before the shipper sees them.
+    // Charges the shipper approved (or Tracking for them, or pre-approved) wait for Super Admin.
     const charges = await this.repository.charges.find({
       where: { raisedByParty: 'loadsmart', status: 'pending_admin' },
       order: { createdAt: 'ASC' },
@@ -564,9 +857,9 @@ export class LsConsoleService {
     };
   }
 
-  /** Charges Tracking raised (with their proof), for Super Admin (platform admin) to approve or
-   *  reject on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision before the shipper sees
-   *  them. Default: the ones waiting (`pending_admin`), oldest first; other statuses for history. */
+  /** Charges Loadsmart raised (with their proof), for Super Admin (platform admin) to check once the
+   *  shipper approved them, on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision. Default:
+   *  the ones waiting (`pending_admin`), oldest first; other statuses for history. */
   async chargeApprovals(query: ChargeApprovalsQuery = {}) {
     const statuses: ChargeStatus[] = query.status?.length ? query.status : ['pending_admin'];
     const limit = Math.min(query.limit ?? 50, 200);
@@ -602,7 +895,7 @@ export class LsConsoleService {
       ),
     );
     const people = await this.consoleRepository.staffContacts(
-      charges.flatMap((charge) => [charge.raisedBy, charge.adminDecidedBy]),
+      charges.flatMap((charge) => [charge.raisedBy, charge.adminDecidedBy, charge.decidedBy]),
     );
     const person = (id: string | null) => (id ? { id, name: people.get(id)?.name ?? null } : null);
     const now = this.now();
@@ -633,13 +926,16 @@ export class LsConsoleService {
             tenantId: charge.tenantId,
           },
           shipper: { name: shippers.get(charge.tenantId) ?? null },
+          paidWith: charge.paidWith,
+          approvals: approvalsView(charge, (id) => person(id)?.name ?? null),
           adminDecision: charge.adminDecidedAt
             ? {
                 by: person(charge.adminDecidedBy),
                 at: charge.adminDecidedAt,
-                // A shipper's rejection after the admin approved carries its own reason.
                 reason:
-                  charge.status === 'rejected' && !charge.decidedBy ? charge.rejectionReason : null,
+                  chargeApprovals(charge).admin.status === 'rejected'
+                    ? charge.rejectionReason
+                    : null,
               }
             : null,
         };
@@ -931,4 +1227,26 @@ export class LsConsoleService {
         : {}),
     };
   }
+}
+
+/** The two approval badges with names (ls-charge-rules chargeApprovals). */
+function approvalsView(charge: LoadChargeEntity, nameOf: (id: string | null) => string | null) {
+  const approvals = chargeApprovals(charge);
+  return {
+    shipper: { ...approvals.shipper, by: nameOf(approvals.shipper.byId) },
+    admin: { ...approvals.admin, by: nameOf(approvals.admin.byId) },
+  };
+}
+
+/** What Tracking recorded paying the carrier for a charge paid now; null until then. */
+function paymentView(charge: LoadChargeEntity, nameOf: (id: string | null) => string | null) {
+  if (!charge.paidAt) return null;
+  return {
+    amount: charge.paidAmount,
+    mode: charge.paymentMode,
+    utrReference: charge.paymentUtr,
+    proofFileKey: charge.paymentProofFileKey,
+    paidBy: nameOf(charge.paidBy),
+    paidAt: charge.paidAt,
+  };
 }

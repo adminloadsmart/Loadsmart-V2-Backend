@@ -245,6 +245,15 @@ const ROWS: Row[] = [
   },
   {
     method: 'post',
+    path: `${OPS}/loads/{loadId}/documents`,
+    op: 'loadsmart.addDocument',
+    permissions: [LS_TRACKING],
+    schema: v.addDocument,
+    description:
+      "Tracking's Add document (Scope of Work §6): `docType` with that type's fields — signed_lr {lrNumber?, defaults to the issued e-LR's}, invoice {invoiceNumber; the first is the load's invoice, any more are added beside it (extracted.additional)}, eway_bill {ewayBillNumber, expiresAt}, loading_slip (needed for the broker advance), weighing_slip {weighingSlipNumber}, loading_photo (added to the set), other {documentName}. `fileKey` from POST /uploads with the matching purpose (trips/lr, loads/invoice, loads/eway-bill, loads/loading-slip, loads/weighing-slip, loads/loading-photo, loads/document). No source field — Tracking's upload counts as approved. Loading papers from Truck assigned until Reached unloading; Others until delivered (409 otherwise). 409 when the shipper's or driver's e-way bill / signed LR is on the load — review that copy. Moves the load to Loaded once a goods invoice, the e-way bill and the signed LR are approved (an issued e-LR alone no longer counts). Returns the documents register.",
+  },
+  {
+    method: 'post',
     path: `${OPS}/loads/{loadId}/documents/{documentId}/review`,
     op: 'loadsmart.reviewDocument',
     permissions: [LS_TRACKING],
@@ -265,10 +274,10 @@ const ROWS: Row[] = [
     method: 'post',
     path: `${OPS}/loads/{loadId}/partner-advance`,
     op: 'loadsmart.payPartnerAdvance',
-    permissions: [LS_PAYABLES],
-    schema: v.partnerPayment,
+    permissions: [LS_TRACKING, LS_PAYABLES],
+    schema: v.partnerAdvancePayment,
     description:
-      'Payables pays the carrier advance Super Admin approved, recording the UTR, the payment advice (`proofFileKey`, purpose loads/payment-proof), or both.',
+      'Tracking (or Payables) records the carrier advance Super Admin approved as paid: the UTR, the payment advice (`proofFileKey`, purpose loads/payment-proof), or both; `amount` actually paid (default: the approved net) and `mode` (neft, upi, rtgs). Opens In transit for unloading, and moves a truck tracking already saw leave.',
   },
   {
     method: 'put',
@@ -601,7 +610,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.raiseCharge,
     description:
-      'Tracking raises a charge (type, amount, optional remark; the proof file is optional). Raised by Tracking, it waits for platform admin (`pending_admin`) to approve or reject it on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision; raised by platform admin, it is admin-approved on creation (`raised`) and goes straight to the shipper. The shipper then approves (final), rejects or queries it.',
+      "Tracking (or Super Admin) raises a charge from Truck assigned until the invoice: head, amount, optional remark and proof, and `paidWith` — `now`, `advance` (only while the carrier advance is not approved yet) or `balance` (only after); see GET /loads/{loadId}/partner-advance/preview `chargePaidWithOptions`. The shipper always approves first: the charge goes to them (`raised`). With `approveOnBehalf` (Tracking spoke to the shipper), or a head the shipper's terms pre-approve within its cap, it is shipper-approved at once (`pending_admin`, `shipperApprovalVia` on_behalf / preapproved) and goes to Super Admin's check.",
   },
   {
     method: 'post',
@@ -653,7 +662,79 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.raiseAdvance,
     description:
-      "Tracking raises the carrier advance once Loaded: the broker's advance % (or the default) of the trip plus approved loading-side charges, less TDS. `chargeIds` picks which approved loading-side charges go with it (default: all not yet sent); the rest are paid with the balance. A rejected advance, or one still waiting (raised / on hold), can be raised again with a different set. Payables and Super Admin get an in-app notice.",
+      "Tracking raises the carrier advance once Loaded and the loading slip is approved: the broker's advance % (or the default) of the carrier freight — or `amount` entered by hand, at most 90% — plus approved charges paid with the advance, less TDS (194C, worked out by the app: declaration on file 0%, individual/HUF PAN 1%, company/firm 2%, no PAN or not Aadhaar-linked 20%). `chargeIds` picks which of those charges go with it (default: all not yet sent). A rejected advance, or one still waiting (raised / on hold), can be raised again. Payables and Super Admin get an in-app notice.",
+  },
+  {
+    method: 'get',
+    path: `${OPS}/loads/{loadId}/partner-advance/preview`,
+    op: 'loadsmart.partnerAdvancePreview',
+    permissions: [LS_TRACKING, LS_MONEY_APPROVE, LS_PAYABLES],
+    schema: v.load,
+    description:
+      'What the advance drawer shows, worked out by the app: `loaded`, `loadingSlipApproved`, `carrierFreight`, `advancePercent`, `defaultAmount`, `maxAmount` (90%), `tdsPercent`, the approved `charges` that would go with it, the current `advance` (if raised), and `chargePaidWithOptions` for the Raise charge form.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/loads/{loadId}/call-log`,
+    op: 'loadsmart.callLog',
+    permissions: [LS_APPROVAL, LS_PLACEMENT, LS_TRACKING, LS_CS, LS_RECEIVABLES, LS_PAYABLES],
+    schema: v.listCalls,
+    description:
+      "One call log for the load, latest first: every team's calls (log them on POST /loads/{loadId}/load-calls with `team` and `parties` — driver, shipper, broker (the carrier), shipper_sales, trucker_sales) and Tracking's older calls (POST /loads/{loadId}/calls). Each item: id, source (load_calls / ls_call_logs), at, team, calledBy, parties, outcome, notes, price, reminderAt.",
+  },
+  {
+    method: 'get',
+    path: `${OPS}/loads/{loadId}/activity`,
+    op: 'loadsmart.loadActivity',
+    permissions: [LS_APPROVAL, LS_PLACEMENT, LS_TRACKING, LS_CS, LS_RECEIVABLES, LS_PAYABLES],
+    schema: v.loadActivity,
+    description:
+      "The load's activity, newest first and paged (`page`, `limit` up to 200): claims, reassigns, releases, stage moves, location and ETA entries, edits, truck and driver changes, document uploads and reviews, charges and their approvals, advances and payments, alerts closed. Each item: id, at, action, step (for Loadsmart steps), from, to, metadata, actor (id, name).",
+  },
+  {
+    method: 'get',
+    path: `${OPS}/tracking/alerts`,
+    op: 'loadsmart.trackingAlerts',
+    permissions: [LS_TRACKING],
+    schema: v.trackingAlerts,
+    description:
+      "Tracking's alerts from the tracking service on the member's loads (Super Admin: every load): Delayed (DELAY-GPS / DELAY-SIM, as soon as the ETA passes the promised time), EWAY-EXPIRY (the e-way bill expires before the ETA), CONSENT-SIM (no SIM consent 2 h after it was asked), halts, deviation, no data… `status` (comma-separated, default open,acknowledged), `limit` (default 100). Each item: id, ruleId, severity, status, title, payload, repeatCount, openedAt, closedAt, closeRemark, and the load (id, code, lrNumber, status, vehicleNumber, trackingOwnerId).",
+  },
+  {
+    method: 'get',
+    path: `${OPS}/loads/{loadId}/tracking/alerts`,
+    op: 'loadsmart.loadTrackingAlerts',
+    permissions: [LS_TRACKING],
+    schema: v.loadTrackingAlerts,
+    description: "One load's alerts, same shape as GET /tracking/alerts.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/tracking/alerts/{alertId}/close`,
+    op: 'loadsmart.closeTrackingAlert',
+    permissions: [LS_TRACKING],
+    schema: v.closeTrackingAlert,
+    description:
+      "Tracking closes an alert with a `remark` (what the call found) — closed in the tracking service as the member, and logged on the load's activity.",
+  },
+
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/ls-charges/{chargeId}/approve-on-behalf`,
+    op: 'loadsmart.approveChargeOnBehalf',
+    permissions: [LS_TRACKING],
+    schema: v.approveChargeOnBehalf,
+    description:
+      "Tracking approves a charge waiting for the shipper (raised or queried) on the shipper's behalf after a call, with an optional note: it goes to Super Admin's check (`pending_admin`, `shipperApprovalVia` on_behalf).",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/ls-charges/{chargeId}/payment`,
+    op: 'loadsmart.recordChargePayment',
+    permissions: [LS_TRACKING, LS_PAYABLES],
+    schema: v.chargePayment,
+    description:
+      'Tracking records paying the carrier for an approved charge paid now (`paidWith` now): `amount`, `mode` (neft, upi, rtgs), and the UTR, the payment advice (purpose loads/payment-proof) or both. Charges paid with the advance or the balance are paid with those.',
   },
   {
     method: 'get',
@@ -720,12 +801,12 @@ const ROWS: Row[] = [
   },
   {
     method: 'post',
-    path: `${OPS}/loads/{loadId}/claim/close`,
-    op: 'loadsmart.closeClaim',
+    path: `${OPS}/loads/{loadId}/claim/resolve`,
+    op: 'loadsmart.resolveClaim',
     permissions: [LS_CS],
-    schema: v.closeClaim,
+    schema: v.resolveClaim,
     description:
-      "Close the claim (agreed amount and who bears it required): Loadsmart's credit note to the shipper (LSCN-nnnn), the carrier's share comes off its balance, and the load moves to Delivered without issues (or settles where it is if already billed).",
+      "Mark the claim resolved (LS_N_0089; agreed amount and who bears it required; the note is the resolution summary the shipper reads). Replaces the old direct close: nothing posts yet. The shipper gets an Accept the resolution card, reminded at 24 and 72 hours, and their accept (POST /loads/{loadId}/claim/accept) closes it: Loadsmart's credit note to the shipper (LSCN-nnnn), the carrier's share comes off its balance, and the load moves to Delivered without issues (or settles where it is if already billed).",
   },
   {
     method: 'get',
@@ -787,7 +868,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.issueInvoice,
     description:
-      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting (on the shipper or Super Admin), and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
+      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. sendWhatsapp (optional) also sends the shipper's users the invoice and POD as one PDF on WhatsApp (LS_N_0090); the in-app card and email always go. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting (on the shipper or Super Admin), and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
   },
   {
     method: 'post',
@@ -797,6 +878,15 @@ const ROWS: Row[] = [
     schema: v.invoice,
     description:
       "Bring an issued invoice in line with the load's approved charges (a charge approved after the invoice went out). Same invoice number, GST treatment and advance; lines, totals and the PDF are redrawn and the open amount re-reconciled. No change when it already matches; refused once settled or while a charge is still undecided.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/invoices/{invoiceId}/remind`,
+    op: 'loadsmart.remindShipper',
+    permissions: [LS_RECEIVABLES],
+    schema: v.invoice,
+    description:
+      'Remind shipper (LS_N_0091) on a due or overdue invoice: the shipper\'s users get an in-app card (P1 once overdue, titled "Invoice X is N days overdue") and a WhatsApp message with the invoice and POD as one PDF and a Record payment button. Sent on every tap, never automatically; the WhatsApp copy is skipped when the PDF cannot be built (whatsappSent false). 409 once the invoice is settled.',
   },
   {
     method: 'patch',
@@ -928,7 +1018,7 @@ const ROWS: Row[] = [
     permissions: ANY_TEAM,
     schema: v.load,
     description:
-      'A load\'s panel: stage milestones, money on both sides (as the caller may see it), shipper and carrier advance status, goods and e-way bill, people with phone numbers, latest events, and the team holding it. On a cancelled load, `cancellation` says who cancelled it (`by`: shipper | loadsmart, `label`: "Cancelled by shipper" / "Cancelled by Loadsmart"), when, from which stage, the reason code and note.',
+      "A load's panel: stage milestones, money on both sides (as the caller may see it), shipper and carrier advance status, goods and e-way bill, people with phone numbers, latest events, and the team holding it. On a cancelled load, `cancellation` says who cancelled it (`by`: shipper | loadsmart, `label`: \"Cancelled by shipper\" / \"Cancelled by Loadsmart\"), when, from which stage, the reason code and note. Tracking's page (Scope of Work §4): `load.pickup` / `load.drop` (label, full address to copy, coordinates, mapsUrl), reportingAt, deliverByAt, appointment {id, date, slot}, truckType; `preapprovedCharges` [{head, label, maxAmount}] from the shipper's terms; each milestone's `trigger`; `people.loadingContacts` / `people.unloadingContacts` (the one set on the load first, then the point's own people; never masked); `goods.ewayBillAtRisk` against the drop ETA. Tracking fields: `position` is the newest of the device (tracking service, no address — use refresh), the hand-entered location (`source` manual, with setBy) and the last call; `eta` is the tracking service's, else Tracking's revised drop ETA, else the last call; `etaToLoading` is Tracking's entry until the truck reaches the loading point; `publicLink` is the load's public tracking link from the tracking service's share-links ({PUBLIC_TRACKING_BASE_URL}/track/{token}), null when tracking can't give one.",
   },
   {
     method: 'get',
@@ -945,7 +1035,7 @@ const ROWS: Row[] = [
     permissions: [LS_MONEY_APPROVE],
     schema: v.chargeApprovals,
     description:
-      "Charges raised by Tracking (POST /loads/{loadId}/ls-charges), for Super Admin to approve or reject before the shipper sees them. Default `status`: pending_admin (waiting), oldest first; pass other statuses (raised, queried, approved, rejected) for history, and `loadId` for one load. Each item: type and label, amount, note, status, how long it has waited, who raised it, the proof file (`proof.url`, a download link), the load (id, code, status), the shipper and, once decided, Super Admin's decision. Paged (`page`, `limit` up to 200). Decide on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision: approved sends it to the shipper; rejected needs a reason.",
+      "Charges Loadsmart raised (POST /loads/{loadId}/ls-charges), for Super Admin to check once the shipper approved them (theirs, on their behalf, or pre-approved). Default `status`: pending_admin (waiting), oldest first; pass other statuses (raised, queried, approved, rejected) for history, and `loadId` for one load. Each item: type and label, amount, note, status, `paidWith`, how long it has waited, who raised it, the proof file (`proof.url`), the load, the shipper, `approvals` (shipper: status waiting/queried/approved/rejected, via shipper/on_behalf/preapproved, by, at; admin: status not_yet/waiting/approved/rejected, by, at) and, once decided, Super Admin's decision. Paged (`page`, `limit` up to 200). Decide on POST /loads/{loadId}/ls-charges/{chargeId}/admin-decision.",
   },
   {
     method: 'get',
@@ -1080,7 +1170,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.updateLoadStatus,
     description:
-      "Tracking marks a Loadsmart load's stage by hand (in transit to loading, reached loading, in transit to unloading, reached unloading) — the shipper's PATCH /loads/loads/{loadId}/status, from the ops console.",
+      "Tracking marks a Loadsmart load's stage by hand after a call (in transit to loading, reached loading, in transit to unloading, reached unloading) — the shipper's PATCH /loads/loads/{loadId}/status, from the ops console. `note` (optional) records what the call confirmed in the load's activity. In transit to unloading is refused (409, missing: carrier advance payment) until the carrier advance is paid. Delivered is never marked here: only by recording the POD outcome.",
   },
   {
     method: 'get',
@@ -1098,6 +1188,24 @@ const ROWS: Row[] = [
     schema: v.claimValue,
     description:
       "Add the amount the shipper claims. Loadsmart's Customer support agrees the amount and issues a credit note.",
+  },
+  {
+    method: 'post',
+    path: `${LOADS}/loads/{loadId}/claim/accept`,
+    op: 'loads.acceptClaimResolution',
+    permissions: [DISPATCH_PLANNING_MANAGE],
+    schema: v.load,
+    description:
+      "Accept what Customer support resolved (LS_N_0089): the claim closes, the credit note goes on the shipper's invoice and the carrier's share comes off its balance. 409 unless CS has marked the claim resolved.",
+  },
+  {
+    method: 'post',
+    path: `${LOADS}/loads/{loadId}/original-pod/received`,
+    op: 'loads.markOriginalPodReceived',
+    permissions: [DISPATCH_PLANNING_MANAGE],
+    schema: v.load,
+    description:
+      "The shipper marks the original POD Loadsmart couriered to them received (LS_N_0092, the card's Mark received): the original POD shows Received by shipper. 409 unless Payables has marked it sent and it is still in transit.",
   },
   {
     method: 'post',
@@ -1140,7 +1248,7 @@ const ROWS: Row[] = [
     permissions: [LS_MONEY_APPROVE],
     schema: v.chargeAdminDecision,
     description:
-      "Super Admin's decision on a charge Tracking raised (status pending_admin), before the shipper sees it: approved (it goes to the shipper as raised; the shipper's approval is final) or rejected (with a reason).",
+      "Super Admin's check on a charge the shipper approved (status pending_admin): approved is final — it goes on the invoice and the carrier's pay (joining a carrier advance still waiting when paid with the advance), rejected needs a reason and goes back to Tracking.",
   },
   {
     method: 'get',
@@ -1194,6 +1302,51 @@ const ROWS: Row[] = [
   },
   {
     method: 'post',
+    path: `${OPS}/loads/{loadId}/tracking/unclaim`,
+    op: 'loadsmart.unclaimTracking',
+    permissions: [LS_TRACKING],
+    schema: v.load,
+    description:
+      '"Mark as unclaimed": the load goes back to New loads. Only its owner or Super Admin; 403 otherwise, 409 when nobody owns it.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/tracking/reassign`,
+    op: 'loadsmart.reassignTracking',
+    permissions: [LS_TRACKING],
+    schema: v.reassignTracking,
+    description:
+      "Hands a claimed load to another Tracking member (notified in-app). Only its owner or Super Admin; 400 when the new owner isn't on the Tracking team.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/tracking/eta`,
+    op: 'loadsmart.setTrackingEta',
+    permissions: [LS_TRACKING],
+    schema: v.setTrackingEta,
+    description:
+      "Tracking's ETA after a call with the driver. `target` loading is open at Truck assigned / In transit for loading; unloading until the truck reaches the drop (it is also the revised ETA of a FASTag-only load). Saved on the load with who and when, logged in the activity, and shown on the shipper portal; the tracking service's own ETA wins once the truck moves. 409 past the stage; 400 when not in the future.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/tracking/location`,
+    op: 'loadsmart.updateTrackingLocation',
+    permissions: [LS_TRACKING],
+    schema: v.updateTrackingLocation,
+    description:
+      'Update location: one Google Places pick (placeId from GET /places/search, with its sessionToken). Saved on the load as { lat, lng, label, placeId, setBy, setAt }, logged in the activity, and plotted on the shipper map. 409 outside Truck assigned to Reached unloading; 400 when the place has no coordinates.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/tracking/location/refresh`,
+    op: 'loadsmart.refreshTrackingAddress',
+    permissions: [LS_TRACKING],
+    schema: v.load,
+    description:
+      'The refresh icon: the latest position with its address — the device position (address looked up now) when newer than the hand-entered location, else the entered place. `source` tracking | manual; null when nothing is known.',
+  },
+  {
+    method: 'post',
     path: `${OPS}/loads/{loadId}/tracking/sim-consent/resend`,
     op: 'loadsmart.resendSimConsent',
     permissions: [LS_TRACKING],
@@ -1208,7 +1361,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.trackingInbox,
     description:
-      "Tracking's dashboard: loads on the road, the same table as All loads, with owners. `mine` and `unclaimed` narrow it; counts give all / mine / unclaimed. Carrier money only, no margin.",
+      "Tracking's desk: Loadsmart-run loads from Truck assigned to the Delivered buckets. `view` = new (unclaimed) | mine | alerts (mine with an open tracking alert), `stage` = one of the eight My loads filters (`mine` / `unclaimed` are older names for the views). A Tracking member sees New loads and their own; Super Admin sees all, and their `mine` is every claimed load. Counts: new, mine, alerts, stages (per stage, my loads). Each row adds lrNumber / reference, paymentStatus (payment_requested | payment_approved | payment_done for the advance), location (destination, deliverByAt, appointment, timing on_time | delayed), trackingTag (gps_active | sim_active | consent_pending | fastag_only | no_tracking), openAlerts and nextAction. Carrier money only, no margin.",
   },
   {
     method: 'post',
@@ -1243,7 +1396,25 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.editLoadDetails,
     description:
-      "Edits a load on Tracking's desk: the reporting time (pickupAt, on the hour or half hour) and the pickup / drop area (address line, locality, PIN, coordinates), or another pickup / drop (`pickup`, `drop`: a saved point or a `newAddress`, as on Post a load) in the same city and state. The city and state stay. Same stage limits as the shipper's edit after a truck is awarded.",
+      "Tracking's Edit load (Scope of Work change 23): only the loading point and its contact, and the unloading point and its contact. Points: the pickup / drop area (address line, locality, PIN, coordinates), or another pickup / drop (`pickup`, `drop`: a saved point or a `newAddress`, as on Post a load) in the same city and state — the same stage limits as the shipper's edit after a truck is awarded. `loadingContact` {name, phone} until the truck reaches the loading point; `unloadingContact` {name, phone} until it reaches the drop (an appointment on the load stays). The reporting time, deliver-by, rate, route and truck requirement are refused (400). The truck and the driver's number have their own actions. Returns { posting, contacts }.",
+  },
+  {
+    method: 'patch',
+    path: `${OPS}/loads/{loadId}/tracking/truck`,
+    op: 'loadsmart.changeTruck',
+    permissions: [LS_TRACKING],
+    schema: v.changeTruck,
+    description:
+      "Change truck on a running Loadsmart load, from Truck assigned until Loaded. The truck must be free (409 when on another active trip) and is checked on VAHAN: a failed check is refused (409, reason vahan_failed, failures); VAHAN unreachable doesn't stop it (truckVerified null; run again later). No new load memo: the shipper's users see the new truck on the load; the broker's won bid shows it. The tracking service moves the trip to the new truck by itself. Returns { vehicleNumber, previousVehicleNumber, vahan, truckVerified }.",
+  },
+  {
+    method: 'patch',
+    path: `${OPS}/loads/{loadId}/tracking/driver`,
+    op: 'loadsmart.changeDriver',
+    permissions: [LS_TRACKING],
+    schema: v.changeDriver,
+    description:
+      "Change the driver's number (and the name, when it is another driver), from Truck assigned until Reached unloading. The load is linked to the driver's app account when the number has exactly one, and its tracking source is worked out again. The SIM consent request goes to the new number (tracking ends the old one's) and the new number gets the trip with the driver app link (LS_N_0128, WhatsApp when not on the app). Returns { driver, trackingSource, simConsent: { requested, consent | reason } } — requested false when the load isn't on SIM or tracking can't be reached.",
   },
   {
     method: 'patch',
@@ -1252,7 +1423,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.uploadPod,
     description:
-      'Records a POD Loadsmart captured itself (front, optional back) with the outcome: delivered_ok, or delivered_with_issues with an issueType (damage, shortage, pilferage) and a remark. No approval step; a driver-app POD still waits for POST /pod/decision.',
+      'Records a POD Loadsmart captured itself in one call (front, optional back) with the outcome: delivered_ok, or delivered_with_issues with an issueType (damage, shortage, pilferage), a remark and optional `issuePhotoKeys` (purpose trips/pod, up to 20; filed as damage_photo documents). With issues, the claim opens for CS and AP / AR pick the load up. No approval step; a driver-app POD still waits for POST /pod/decision.',
   },
   {
     method: 'get',

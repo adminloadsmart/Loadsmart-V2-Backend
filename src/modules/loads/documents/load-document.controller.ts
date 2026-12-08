@@ -18,6 +18,8 @@ export class LoadDocumentController {
         req.user!.role,
         req.params.loadId,
         Boolean(history),
+        // The shipper's own documents list: driver papers on a Loadsmart load once approved.
+        'shipper',
       ),
     );
   };

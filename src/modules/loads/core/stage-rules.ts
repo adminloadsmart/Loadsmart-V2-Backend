@@ -93,6 +93,8 @@ export interface StageRuleLoad {
   advancePercentage: string | null;
   advancePaidAt: Date | null;
   balancePaidAt: Date | null;
+  /** A Loadsmart load: the carrier advance is paid (In transit for unloading waits on it). */
+  partnerAdvancePaidAt: Date | null;
   partnerBalancePaidAt: Date | null;
   cancelledAt: Date | null;
 }
@@ -134,8 +136,10 @@ export function missingLoadingPapers(load: StageRuleLoad): string[] {
   );
 }
 
-/** A Loadsmart load's loading papers: invoice and e-way bill, and the LR — the signed LR
- *  uploaded, or the e-LR Tracking issued from inside the load (either is enough, as at close). */
+/** A Loadsmart load's loading papers: the goods invoice,
+ *  the e-way bill and the **signed** LR. An e-LR Tracking issued is not enough on its own — the
+ *  shipper prints it for the driver to sign, and Loaded waits for the signed copy. (Closing still
+ *  takes either, see missingClosingPapers.) The loading slip is needed only for the advance. */
 export function missingLoadsmartLoadingPapers(
   load: Pick<
     StageRuleLoad,
@@ -152,7 +156,7 @@ export function missingLoadsmartLoadingPapers(
     [!!load.invoiceFileKey, 'invoice'],
     [!!load.ewayBillNumber, 'e-way bill number'],
     [!!load.ewayBillFileKey, 'e-way bill'],
-    [!!load.elrFileKey || !!load.elrDocumentFileKey, 'e-LR or signed LR'],
+    [!!load.elrFileKey, 'signed LR'],
   );
 }
 
@@ -390,8 +394,18 @@ export const STAGE_RULES: readonly StageRule[] = [
     trigger: 'left_loading',
     from: ['loaded'],
     to: 'in_transit_unloading',
-    routes: ALL_ROUTES,
+    routes: NOT_LOADSMART,
     actors: EXECUTION_ACTORS,
+  },
+  {
+    // A Loadsmart truck leaves the loading point only once the carrier
+    // advance is paid — by hand or by the geofence exit (which waits, LoadService.markDepartedPickup).
+    trigger: 'left_loading',
+    from: ['loaded'],
+    to: 'in_transit_unloading',
+    routes: ['loadsmart'],
+    actors: EXECUTION_ACTORS,
+    requires: (load) => need([!!load.partnerAdvancePaidAt, 'carrier advance payment']),
   },
   {
     trigger: 'reached_unloading',

@@ -439,6 +439,22 @@ export type VerificationSource = (typeof VERIFICATION_SOURCES)[number];
 /** How the load's truck is tracked — the client's chain GPS device → driver's mobile (app) → SIM
  *  → FASTag. Saved on the load (LoadEntity.trackingSource) for the tracking service to read and
  *  update; see utils/tracking-source.ts for the starting value. */
+/** Where Tracking's hand-entered ETA points: the loading point, or the drop. */
+export const MANUAL_ETA_TARGETS = ['loading', 'unloading'] as const;
+export type ManualEtaTarget = (typeof MANUAL_ETA_TARGETS)[number];
+
+/** The truck's location as Tracking entered it after a call (loads.manual_location). */
+export interface ManualLocation {
+  lat: number;
+  lng: number;
+  /** The place as picked: its name and town, else Google's address. */
+  label: string;
+  placeId: string;
+  setBy: string;
+  /** ISO time it was entered. */
+  setAt: string;
+}
+
 export const TRACKING_SOURCES = ['gps', 'driver_app', 'sim', 'fastag'] as const;
 export type TrackingSource = (typeof TRACKING_SOURCES)[number];
 

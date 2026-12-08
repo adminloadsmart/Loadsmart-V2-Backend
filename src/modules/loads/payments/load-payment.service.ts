@@ -96,6 +96,23 @@ export class LoadPaymentService {
       if (load.advancePaidAt) {
         throw new ConflictError('Advance has already been recorded for this load');
       }
+      // A Loadsmart load: the shipper's advance goes to Loadsmart, whose Receivables matches it
+      // against the bank (LsReceivablesService confirms it and stamps advancePaidAt). One at a
+      // time: only one Receivables sent back can be reported again.
+      const toLoadsmart = load.route === 'loadsmart';
+      if (toLoadsmart) {
+        const reported = await this.repository.listByLoad(tenantId, loadId);
+        if (
+          reported.some(
+            (payment) =>
+              payment.paymentType === 'advance' && payment.verificationStatus !== 'rejected',
+          )
+        ) {
+          throw new ConflictError(
+            "Your advance is already with Loadsmart — it's being matched against the bank",
+          );
+        }
+      }
       // The balance is what's left after the advance: an advance added after it would pay the
       // transporter twice (or pay what the balance wrote off as a deduction).
       if (load.balancePaidAt && load.route !== 'loadsmart') {
@@ -146,12 +163,16 @@ export class LoadPaymentService {
         paidBy: input.paidBy?.trim() || null,
         paymentDate: input.paymentDate,
         recordedBy: actorId,
+        ...(toLoadsmart ? { verificationStatus: 'pending' as const } : {}),
       });
 
-      const updated = await this.loadRepository.update(tenantId, loadId, {
-        advancePaidAt: new Date(),
-        updatedBy: actorId,
-      });
+      // A Loadsmart advance counts once Receivables confirms it; any other counts at once.
+      const updated = toLoadsmart
+        ? load
+        : await this.loadRepository.update(tenantId, loadId, {
+            advancePaidAt: new Date(),
+            updatedBy: actorId,
+          });
       if (input.proofFileKey && updated)
         await this.fileProof(tenantId, updated, actorId, input.proofFileKey);
 
@@ -162,7 +183,11 @@ export class LoadPaymentService {
         'PAYMENT_RECORDED',
         null,
         'advance',
-        { amount, paymentMode: input.paymentMode },
+        {
+          amount,
+          paymentMode: input.paymentMode,
+          ...(toLoadsmart ? { verification: 'pending' } : {}),
+        },
       );
       await this.auditService.log({
         tenantId,
@@ -378,6 +403,10 @@ export class LoadPaymentService {
         paymentPendingMatch: payments.some(
           (payment) =>
             payment.paymentType === 'balance' && payment.verificationStatus === 'pending',
+        ),
+        advancePendingMatch: payments.some(
+          (payment) =>
+            payment.paymentType === 'advance' && payment.verificationStatus === 'pending',
         ),
         memoWaiting,
       });

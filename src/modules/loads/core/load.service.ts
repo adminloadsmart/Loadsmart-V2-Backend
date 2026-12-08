@@ -5,7 +5,8 @@ import {
   PermissionHolder,
 } from '../../../shared/middleware/require-permission.middleware';
 import { LoadDocumentService } from '../documents/load-document.service';
-import { DocumentActor } from '../documents/load-document.types';
+import { DocumentActor, ExtraDocument, LoadDocumentType } from '../documents/load-document.types';
+import type { UploadPurpose } from '../../storage/storage.constants';
 import { decideStage, StageActorType } from './stage-rules';
 import {
   AuthenticationError,
@@ -143,6 +144,13 @@ export interface TripsDoneResult extends Paginated<TripListRow> {
 }
 
 /** Raw storage keys for a load's documents — `load` carries these same fields as download URLs. */
+/** Files Tracking adds outside the load's columns (loading slip, an extra invoice, "Others"),
+ *  each checked against its upload purpose, and per-type fields for the register. */
+export interface ConsoleDocumentOptions {
+  extras?: (ExtraDocument & { purpose: UploadPurpose })[];
+  extractedByType?: Partial<Record<LoadDocumentType, Record<string, unknown>>>;
+}
+
 export interface LoadDocumentKeys {
   invoiceFileKey: string | null;
   ewayBillFileKey: string | null;
@@ -779,6 +787,7 @@ export class LoadService {
     actorRole: string,
     loadId: string,
     input: ConfirmLoadingInput,
+    options: ConsoleDocumentOptions = {},
   ): Promise<LoadEntity> {
     try {
       const load = await this.assertExists(tenantId, loadId);
@@ -786,11 +795,16 @@ export class LoadService {
         throw new ConflictError('Documents cannot be changed once a load is closed');
       }
       const fields = await this.buildDocumentFields(tenantId, actorId, actorRole, load, input);
+      for (const extra of options.extras ?? []) {
+        await this.assertLoadDocumentUpload(tenantId, actorRole, extra.fileKey, extra.purpose);
+      }
       const updated = await this.documents.save(
         tenantId,
         load,
         fields,
         documentActor(actorId, undefined, true),
+        options.extras ?? [],
+        options.extractedByType,
       );
       await this.recordDocumentUpload(tenantId, loadId, actorId, input);
       await this.notifyEwayBillGenerated(tenantId, loadId, fields, updated);
@@ -1026,11 +1040,56 @@ export class LoadService {
     try {
       const load = await this.repository.findById(tenantId, loadId);
       if (load?.status !== 'loaded') return false;
-      return Boolean(
-        await this.advanceFromTracking(tenantId, load, 'in_transit_unloading', 'inTransitAt', at),
+      const moved = await this.advanceFromTracking(
+        tenantId,
+        load,
+        'in_transit_unloading',
+        'inTransitAt',
+        at,
       );
+      if (moved) return true;
+      // A Loadsmart truck waits for its carrier advance (stage-rules left_loading): remember when
+      // it left, so recording the payment moves it on at that time (resumeHeldDeparture).
+      if (load.route === 'loadsmart' && !load.partnerAdvancePaidAt && !load.departedPickupAt) {
+        await this.repository.update(tenantId, loadId, { departedPickupAt: at });
+        await this.auditService.log({
+          tenantId,
+          userId: null,
+          action: 'LOAD_STATUS_UPDATED_BY_TRACKING',
+          resourceType: 'load',
+          oldData: { id: loadId, departedPickupAt: null },
+          newData: {
+            id: loadId,
+            status: load.status,
+            departedPickupAt: at.toISOString(),
+            heldFor: 'carrier advance payment',
+          },
+        });
+      }
+      return false;
     } catch (error) {
       rethrow(error, 'Failed to mark the load in transit from tracking');
+    }
+  }
+
+  /** The carrier advance of a Loadsmart load was just recorded paid: a truck tracking already saw
+   *  leave the loading point (markDepartedPickup held it) moves to In transit for unloading,
+   *  stamped with when it left. Returns whether it moved. */
+  async resumeHeldDeparture(tenantId: string, loadId: string): Promise<boolean> {
+    try {
+      const load = await this.repository.findById(tenantId, loadId);
+      if (load?.status !== 'loaded' || !load.departedPickupAt) return false;
+      return Boolean(
+        await this.advanceFromTracking(
+          tenantId,
+          load,
+          'in_transit_unloading',
+          'inTransitAt',
+          load.departedPickupAt,
+        ),
+      );
+    } catch (error) {
+      rethrow(error, 'Failed to move the held load in transit');
     }
   }
 
@@ -1784,6 +1843,13 @@ export class LoadService {
   ): Promise<LoadEntity> {
     try {
       const load = await this.assertExists(tenantId, loadId);
+      // Own transporter: the invoice step opens once the transporter's original POD is in
+      // (LS_N_0095, Mark received). Indent is not held.
+      if (load.route === 'own_transporter' && !load.originalPodReceivedAt) {
+        throw new ConflictError('Mark the original POD received before uploading the invoice', {
+          code: 'original_pod_pending',
+        });
+      }
       await this.assertLoadDocumentUpload(tenantId, actorRole, input.fileKey, 'loads/invoice');
       const invoiceFields: UpdateLoadData = {
         transporterInvoiceFileKey: input.fileKey,
@@ -1914,6 +1980,49 @@ export class LoadService {
       return await this.stageService.closeIfReady(tenantId, actorId, settled);
     } catch (error) {
       rethrow(error, 'Failed to settle delivery issue');
+    }
+  }
+
+  /** LS_N_0095 — the shipper marks the transporter's original POD received (own-transporter loads,
+   *  once Delivered without issues). Records the date; nothing else moves. */
+  async markOriginalPodReceived(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+  ): Promise<LoadEntity> {
+    try {
+      const load = await this.assertExists(tenantId, loadId);
+      if (load.route !== 'own_transporter' || load.status !== 'delivered_ok') {
+        throw new ConflictError(
+          'The original POD is marked received on a delivered own-transporter load',
+        );
+      }
+      if (load.originalPodReceivedAt) {
+        throw new ConflictError('The original POD is already marked received');
+      }
+      const receivedAt = new Date();
+      const updated = await this.repository.update(tenantId, loadId, {
+        originalPodReceivedAt: receivedAt,
+        updatedBy: actorId,
+      });
+      if (!updated) throw new ConflictError('Marking the original POD received failed');
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'LOAD_ORIGINAL_POD_RECEIVED',
+        resourceType: 'load',
+        oldData: { id: loadId, originalPodReceivedAt: null },
+        newData: { id: loadId, originalPodReceivedAt: receivedAt.toISOString() },
+      });
+      await this.onLoadEvent?.({
+        kind: 'original_pod_received',
+        tenantId,
+        loadId,
+        at: receivedAt,
+      });
+      return updated;
+    } catch (error) {
+      rethrow(error, 'Failed to mark the original POD received');
     }
   }
 

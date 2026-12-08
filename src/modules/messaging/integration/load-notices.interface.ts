@@ -282,6 +282,21 @@ export interface ReceiverContactGateway {
   ): Promise<unknown>;
 }
 
+/** LS_N_0091 — records what the shipper paid on Loadsmart's invoice, as the in-app Record payment
+ *  does: the balance payment is reported (pending), and Receivables matches it. */
+export interface PaymentReportGateway {
+  reportInvoicePayment(input: {
+    tenantId: string;
+    /** The shipper user who submitted the form. */
+    actorId: string;
+    loadId: string;
+    utrReference: string;
+    /** Rupees the shipper says they paid. */
+    amount: number;
+    proof: { bytes: Uint8Array; mimeType: string; fileName: string } | null;
+  }): Promise<{ amountDue: number | null }>;
+}
+
 /** BID-T9's automatic reminder after LS_N_0121 — one per load. */
 export interface DetailsReminderJob {
   tenantId: string;

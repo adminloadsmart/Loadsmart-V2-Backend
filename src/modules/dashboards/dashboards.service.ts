@@ -188,6 +188,10 @@ export class DashboardsService {
             (payment) =>
               payment.paymentType === 'balance' && payment.verificationStatus === 'pending',
           ),
+          advancePendingMatch: payments.some(
+            (payment) =>
+              payment.paymentType === 'advance' && payment.verificationStatus === 'pending',
+          ),
           // Same as loads/index.ts's memo reader: the latest memo is out and not yet expired.
           memoWaiting: !!memo && memo.status === 'sent' && memo.expiresAt > now,
         });
