@@ -584,6 +584,24 @@ export interface LoadsmartBidAcceptedContext extends LoadSummary {
   acceptedAt: string;
 }
 
+/** LS_N_0067 — Loadsmart's bid to the shipper (in app). */
+export interface LoadsmartBidContext extends LoadSummary {
+  bidId: string;
+  // Filled in by the resolver:
+  price?: string | null;
+  truckType?: string | null;
+}
+
+/** LS_N_0103 — bids received on a load (in app). */
+export interface BidsReceivedContext extends LoadSummary {
+  bidId: string;
+  // Filled in by the resolver:
+  bidCount?: number;
+  bestRate?: string | null;
+  /** Loadsmart's bid is on top (the lowest). */
+  loadsmartOnTop?: boolean;
+}
+
 /** LS_N_0077 — the load moved to Loaded (papers in, or approved by Tracking). */
 export interface VehicleLoadedContext extends LoadSummary {
   /** When the load moved to Loaded (ISO). */
@@ -2819,6 +2837,61 @@ export const NOTIFICATION_CATALOG = {
       };
     },
   },
+  // LS_N_0067 (in app) — Loadsmart's bid: Review bid opens the load, where Accept / Negotiate /
+  // Reject are. A revised bid replaces the card; it is closed once the bid is answered.
+  'load.loadsmart_bid': {
+    label: "Loadsmart's bid",
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Loadsmart sent a bid for your load: accept it, negotiate or reject it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: LoadsmartBidContext) => context.bidId,
+    buildContent: (context: LoadsmartBidContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: "Loadsmart's bid",
+        body: `Truck ${context.vehicleNo ?? '-'}, ${context.price ?? '-'} for ${loadName}${context.route ? ` (${context.route})` : ''}. Accept it and we'll send the load memo with the driver details.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          bid_id: context.bidId,
+          cta_label: 'Review bid',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0103 (in app) — bids received, in real time; Compare bids opens the load's bids.
+  'load.bids_received': {
+    label: 'Bids received',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Transporters bid on your load.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    // One card per bid count and lowest rate: a revised bid shows up only when it changes them.
+    dedupeKey: (context: BidsReceivedContext) =>
+      `${context.loadId}-${context.bidCount ?? 0}-${context.bestRate ?? ''}`,
+    buildContent: (context: BidsReceivedContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: 'Bids received',
+        body: `${context.bidCount ?? 0} bids on ${loadName}. Lowest is ${context.bestRate ?? '-'}.${context.loadsmartOnTop ? " Loadsmart's bid is on top." : ''}`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          bid_id: context.bidId,
+          cta_label: 'Compare bids',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
   // LS_N_0068 — accepting Loadsmart's bid is not the confirmation; the load memo is.
   'load.loadsmart_bid_accepted': {
     label: "Loadsmart's bid accepted",
@@ -2836,7 +2909,7 @@ export const NOTIFICATION_CATALOG = {
       const loadName = context.loadCode ?? 'Your load';
       return {
         title: 'Bid accepted',
-        body: `${loadName}${context.route ? ` (${context.route})` : ''}: we're getting the truck and driver details. The load memo comes next.`,
+        body: `Truck ${context.vehicleNo ?? '-'} is lined up. Check the load memo with the driver details when it comes, and accept it to send the truck to the loading point.`,
         highlights: [loadName],
         metadata: {
           ...loadMetadataOf(context),

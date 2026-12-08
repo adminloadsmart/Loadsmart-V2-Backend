@@ -144,6 +144,13 @@ export function createLoadPostingRoutes(controller: LoadPostingController): Rout
     validate(loadPostingValidators.getPosting),
     asyncHandler(controller.getPosting),
   );
+  // BID-T8 — nudge a transporter who has not answered the rate request.
+  router.post(
+    '/:postingId/recipients/:recipientId/nudge',
+    canPost,
+    validate(loadPostingValidators.nudgeRecipient),
+    asyncHandler(controller.nudgeRecipient),
+  );
   // Edit a posted load: everything until bids come in, then the reporting time and the area.
   router.put(
     '/:postingId',

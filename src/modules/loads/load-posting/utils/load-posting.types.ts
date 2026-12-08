@@ -113,3 +113,8 @@ export type RecipientQuoteStep = (typeof RECIPIENT_QUOTE_STEPS)[number];
 /** An offer delivered or read with no answer for this long → "call them" (catalog LS_N_0105:
  *  unread after 30 minutes goes to the call list). */
 export const QUOTE_NO_ANSWER_CALL_AFTER_MS = 30 * 60 * 1000;
+
+/** BID-T8 — the shipper can nudge a transporter who has not answered a rate request at most this
+ *  many times, at least NUDGE_MIN_GAP_MS apart (10 minutes, decision G14), until bidding closes. */
+export const NUDGE_MAX_COUNT = 3;
+export const NUDGE_MIN_GAP_MS = 10 * 60 * 1000;

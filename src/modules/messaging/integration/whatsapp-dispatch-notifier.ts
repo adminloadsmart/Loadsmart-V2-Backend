@@ -3,7 +3,9 @@ import {
   DispatchOffer,
   DispatchResult,
   LoadDispatchNotifier,
+  NudgeMessage,
 } from '../../loads/load-posting/load-dispatch-notifier';
+import { bidWindowClosesAt } from '../../loads/bids/bid-rules';
 import { MessageStatus } from '../../loads/load-posting/utils/load-posting.types';
 import { OutboundMessageService, OutboundResult } from '../outbound/outbound-message.service';
 import { TemplateKey, renderTemplateBody } from '../templates/template-registry';
@@ -33,8 +35,8 @@ export interface ShipperNameLookup {
 }
 
 /** Which catalog template a posting goes out as (load-flow notifications): a market post with a
- *  price → LS_N_0119 (Accept / Negotiate / Reject); asking for quotes → its variant LS_N_0119_QUOTE
- *  (Give rate / Reject); an indent → LS_N_0120 v2 (truck needed at the agreed freight; Accept
+ *  price → LS_N_0119 (Accept / Negotiate / Reject); asking for quotes → BID-T1 v2 (Give rate form /
+ *  Reject; the approved v1 goes out until v2 is approved, spec C21); an indent → LS_N_0120 v2 (truck needed at the agreed freight; Accept
  *  form / Reject), which goes out as the approved v1 until v2 is approved (spec C21). Own fleet
  *  goes to no transporter. */
 export function offerTemplateFor(
@@ -45,7 +47,7 @@ export function offerTemplateFor(
   if (offer.mode !== 'market_fleet') return null;
   if (offer.priceMode === 'set_target' && offer.rate)
     return { templateKey: 'LS_N_0119', priceVariable: 'price' };
-  return { templateKey: 'LS_N_0119_QUOTE', priceVariable: null };
+  return { templateKey: 'BID_T1_V2', priceVariable: null };
 }
 
 /**
@@ -87,6 +89,47 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
     );
   }
 
+  /** BID-T8 — one reminder per load the transporter has not bid on. A session message when he
+   *  wrote to us in the last 24 hours, else the template (OutboundMessageService decides). */
+  async nudge(message: NudgeMessage): Promise<boolean> {
+    const { recipient, offer } = message;
+    if (!recipient.phone) return false;
+    const closeTime = formatReportingTime(message.biddingClosesAt);
+    let queued = false;
+    for (const load of offer.loads) {
+      const variables: Record<string, string> = {
+        load_ref: load.loadCode,
+        origin: offer.pickupLabel,
+        destination: offer.dropLabel,
+        close_time: closeTime,
+      };
+      try {
+        const result = await this.outbound.sendOffer({
+          tenantId: message.tenantId,
+          loadId: load.loadId,
+          loadRef: load.loadCode,
+          recipient: {
+            kind: 'transporter',
+            refId: recipient.recipientId,
+            name: recipient.name,
+            phone: recipient.phone,
+          },
+          templateKey: 'BID_T8',
+          variables,
+          actor: MESSAGING_ACTORS.loadPosting,
+          sessionBodyText: renderTemplateBody('BID_T8', variables),
+        });
+        if (result.status === 'queued') queued = true;
+      } catch (error) {
+        console.error(
+          `[messaging] nudge ${load.loadCode} to ${recipient.recipientId} failed`,
+          error,
+        );
+      }
+    }
+    return queued;
+  }
+
   private async sendOne(
     message: DispatchMessage,
     offer: DispatchOffer,
@@ -102,11 +145,9 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
       destination: offer.dropLabel,
       truck_type: offer.truckLabel,
       reporting_time: reportingTime,
-      // LS_N_0119_QUOTE (ask for quotes) names these.
-      reporting_datetime: reportingTime,
-      delivery_datetime: formatReportingTime(offer.deliverByAt),
-      goods: offer.goods || TEMPLATE_VALUE_NOT_GIVEN,
     };
+    if (offer.mode === 'market_fleet' && !template.priceVariable)
+      Object.assign(variables, rateRequestVariablesOf(offer, load, shipperName));
     if (template.priceVariable && offer.rate)
       variables[template.priceVariable] = formatRupees(offer.rate);
     if (offer.mode === 'indent') Object.assign(variables, truckNeededVariablesOf(offer));
@@ -126,7 +167,7 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
         variables,
         actor: MESSAGING_ACTORS.loadPosting,
         sessionBodyText:
-          offer.mode === 'indent'
+          offer.mode === 'indent' || !template.priceVariable
             ? renderTemplateBody(template.templateKey, variables)
             : `New load from ${shipperName}: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, reporting ${reportingTime}${priceText}`,
       });
@@ -139,6 +180,33 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
       return 'failed';
     }
   }
+}
+
+/** BID-T1 (v1 and v2): the shipper, the load reference, full addresses, the truck pick, goods,
+ *  ODC, the times and the shipper's note (v1 uses a subset). Bidding closes 1 h before reporting
+ *  (G10). Nothing given shows "Not given" — the template's lines are fixed (user, 8 Dec). */
+export function rateRequestVariablesOf(
+  offer: DispatchOffer,
+  load: { loadCode: string },
+  shipperName: string,
+  sentAt: Date = new Date(),
+): Record<string, string> {
+  return {
+    shipper_name: shipperName,
+    load_ref: load.loadCode,
+    from_address: formatFullAddress(offer.pickupAddress),
+    to_address: formatFullAddress(offer.dropAddress),
+    truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+    commodity: offer.goods || TEMPLATE_VALUE_NOT_GIVEN,
+    packaging: formatPackaging(offer.packaging),
+    odc: formatOdc(offer.isOdc),
+    reporting_time: formatReportingTime(offer.pickupAt),
+    delivery_slot: offer.deliverByAt
+      ? formatReportingTime(offer.deliverByAt)
+      : TEMPLATE_VALUE_NOT_GIVEN,
+    close_time: formatReportingTime(bidWindowClosesAt({ sentAt, reportingAt: offer.pickupAt })),
+    note: formatShipperNote(offer.note),
+  };
 }
 
 /** LS_N_0120 (v1 and v2; the word indent is never shown): the shipper's title for the load, else

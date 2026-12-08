@@ -282,6 +282,7 @@ export const loadPostingValidators = {
     params: z.object({ postingId: uuid }),
     query: z.object({ loadId: uuid.optional() }),
   }),
+  nudgeRecipient: z.object({ params: z.object({ postingId: uuid, recipientId: uuid }) }),
   unloadingPoints: z.object({
     params: z.object({ customerId: uuid }),
     query: z.object({ search: z.string().trim().min(1).optional() }),

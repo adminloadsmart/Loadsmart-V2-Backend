@@ -432,7 +432,7 @@ describe('phoneVariantsOf', () => {
   });
 });
 
-describe('WhatsappDispatchNotifier (catalog LS_N_0119 / 0119 quotes / 0120)', () => {
+describe('WhatsappDispatchNotifier (catalog LS_N_0119 / BID-T1 / 0120)', () => {
   const offer: DispatchOffer = {
     mode: 'market_fleet',
     priceMode: 'set_target',
@@ -481,10 +481,10 @@ describe('WhatsappDispatchNotifier (catalog LS_N_0119 / 0119 quotes / 0120)', ()
     expect(offerTemplateFor(offer)).toEqual({ templateKey: 'LS_N_0119', priceVariable: 'price' });
     expect(
       offerTemplateFor({ ...offer, priceMode: 'ask_for_quotes', rate: null })?.templateKey,
-    ).toBe('LS_N_0119_QUOTE');
+    ).toBe('BID_T1_V2');
     expect(offerTemplateFor({ ...offer, mode: 'indent' })).toEqual({
-      templateKey: 'LS_N_0120',
-      priceVariable: 'rate',
+      templateKey: 'LS_N_0120_V2',
+      priceVariable: 'agreed_freight',
     });
     expect(offerTemplateFor({ ...offer, mode: 'own_fleet' })).toBeNull();
   });

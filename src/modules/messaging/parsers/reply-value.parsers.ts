@@ -6,6 +6,8 @@ import {
   INDIAN_TRUCK_NUMBER_PATTERN,
   LIST_ROW_ID_PREFIX,
   LOAD_CODE_IN_TEXT_PATTERN,
+  BID_ROW_ID_PREFIX,
+  PRICE_FORM_FIELDS,
   RATE_FORM_FIELDS,
   RECEIVER_FORM_FIELDS,
   TRUCK_FORM_FIELDS,
@@ -217,6 +219,19 @@ export function decodeOfferButtonId(buttonId: string | null): OfferButtonId | nu
   return { action: action as OfferAction, loadRef, recipientRef };
 }
 
+export const encodeBidRowId = (bidId: string): string => `${BID_ROW_ID_PREFIX}${bidId}`;
+
+export function decodeBidRowId(rowId: string | null): string | null {
+  return rowId?.startsWith(BID_ROW_ID_PREFIX)
+    ? rowId.slice(BID_ROW_ID_PREFIX.length) || null
+    : null;
+}
+
+/** The bid a Compare bids detail button is about: the 4th part of `action:loadRef:recipientRef:bidId`. */
+export function bidIdOfButton(buttonId: string | null): string | null {
+  return buttonId?.split(BUTTON_ID_SEPARATOR)[3] || null;
+}
+
 export const encodeLoadRowId = (loadRef: string): string => `${LIST_ROW_ID_PREFIX}${loadRef}`;
 
 export function decodeLoadRowId(rowId: string | null): string | null {
@@ -241,6 +256,21 @@ export function parseRateForm(response: Record<string, unknown> | null): RateFor
       ? (findTruckNumber(rawTruck)?.truckNumber ?? null)
       : null;
   return { rate, truckNumber };
+}
+
+/** The price form's answer (WhatsApp Flow ls_price_form, LS_N_0067 Negotiate): whole rupees inside
+ *  TYPED_RATE_RANGE, or null. */
+export function parsePriceForm(response: Record<string, unknown> | null): number | null {
+  for (const field of PRICE_FORM_FIELDS) {
+    const amount = Number(String(response?.[field] ?? '').replace(/[,\s₹]/g, ''));
+    if (
+      Number.isInteger(amount) &&
+      amount >= TYPED_RATE_RANGE.min &&
+      amount <= TYPED_RATE_RANGE.max
+    )
+      return amount;
+  }
+  return null;
 }
 
 /** The truck form's answer (WhatsApp Flow ls_truck_form, field truck_no): the truck number,
