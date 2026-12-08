@@ -23,6 +23,8 @@ export const LOAD_DOCUMENT_TYPES = [
   'rc_copy',
   'claim_evidence', // Customer support's evidence on a Loadsmart claim
   'debit_note', // the shipper's debit note for a deduction on a load delivered with issues
+  'loading_slip', // Loadsmart loads: needed to raise the broker's advance
+  'other', // any other paper, named by `extracted.documentName`
 ] as const;
 export type LoadDocumentType = (typeof LOAD_DOCUMENT_TYPES)[number];
 
@@ -41,6 +43,8 @@ export const WHATSAPP_RESUBMIT_PURPOSES: Partial<Record<LoadDocumentType, Upload
   weighing_slip: 'loads/weighing-slip',
   pod_front: 'trips/pod',
   pod_back: 'trips/pod',
+  loading_slip: 'loads/loading-slip',
+  other: 'loads/document',
 };
 
 /** How the file reached us. */
@@ -92,7 +96,11 @@ export const DOCUMENT_COLUMNS: Partial<
 };
 
 /** Extra files that build up as a set — a new one never supersedes the last. */
-export const SET_DOCUMENT_TYPES: readonly LoadDocumentType[] = ['charge_proof', 'claim_evidence'];
+export const SET_DOCUMENT_TYPES: readonly LoadDocumentType[] = [
+  'charge_proof',
+  'claim_evidence',
+  'other',
+];
 
 /** Decided with the POD (LoadService.reviewPod), never on their own. */
 export const POD_DOCUMENT_TYPES: readonly LoadDocumentType[] = [
@@ -120,6 +128,8 @@ export const LOADSMART_REVIEWED_TYPES: readonly LoadDocumentType[] = [
   'driver_licence_front',
   'driver_licence_back',
   'rc_copy',
+  'loading_slip',
+  'other',
 ];
 
 /** Who uploaded it and how. A driver-app upload carries the driver, not a user. */
@@ -133,6 +143,11 @@ export interface DocumentActor {
 export interface ExtraDocument {
   docType: LoadDocumentType;
   fileKey: string;
+  /** Added beside the current one instead of replacing it — a goods invoice after the first
+   *  (a load may carry any number of invoices; the first stays on the load's columns). */
+  addToSet?: boolean;
+  /** Type-specific fields kept on the register row (invoice number, document name…). */
+  extracted?: Record<string, unknown>;
 }
 
 export interface LoadDocumentView {

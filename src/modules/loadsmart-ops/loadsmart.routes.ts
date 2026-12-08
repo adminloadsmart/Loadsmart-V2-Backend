@@ -170,6 +170,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.uploadPapers),
     asyncHandler(c.uploadPapers),
   );
+  // Tracking's Add document: one file of one type with its fields (Scope of Work §6).
+  router.post(
+    '/loads/:loadId/documents',
+    team(LS_TRACKING),
+    validate(v.addDocument),
+    asyncHandler(c.addDocument),
+  );
   router.patch(
     '/loads/:loadId/pod',
     team(LS_TRACKING),
@@ -186,6 +193,14 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.logCall),
   );
   router.get('/loads/:loadId/calls', anyTeam, validate(v.listCalls), asyncHandler(c.listCalls));
+  // One call log (every team's load_calls + Tracking's older calls) and the load's activity.
+  router.get('/loads/:loadId/call-log', anyTeam, validate(v.listCalls), asyncHandler(c.callLog));
+  router.get(
+    '/loads/:loadId/activity',
+    anyTeam,
+    validate(v.loadActivity),
+    asyncHandler(c.loadActivity),
+  );
   // "Claim this load as mine" — Placement takes an unowned sourcing, Tracking an unowned load.
   router.post(
     '/sourcings/:sourcingId/claim',
@@ -198,6 +213,39 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     team(LS_TRACKING),
     validate(v.load),
     asyncHandler(c.claimTracking),
+  );
+  // After a call with the driver: the ETA (to the loading point, or a revised one to the drop),
+  // the truck's location as one Google Places pick, and the address on refresh only.
+  router.post(
+    '/loads/:loadId/tracking/eta',
+    team(LS_TRACKING),
+    validate(v.setTrackingEta),
+    asyncHandler(c.setTrackingEta),
+  );
+  router.post(
+    '/loads/:loadId/tracking/location',
+    team(LS_TRACKING),
+    validate(v.updateTrackingLocation),
+    asyncHandler(c.updateTrackingLocation),
+  );
+  router.post(
+    '/loads/:loadId/tracking/location/refresh',
+    team(LS_TRACKING),
+    validate(v.load),
+    asyncHandler(c.refreshTrackingAddress),
+  );
+  // "Mark as unclaimed" (back to New loads) and "Reassign" — the load's owner or Super Admin.
+  router.post(
+    '/loads/:loadId/tracking/unclaim',
+    team(LS_TRACKING),
+    validate(v.load),
+    asyncHandler(c.unclaimTracking),
+  );
+  router.post(
+    '/loads/:loadId/tracking/reassign',
+    team(LS_TRACKING),
+    validate(v.reassignTracking),
+    asyncHandler(c.reassignTracking),
   );
   // "Send consent link" on the Tracking load page — the driver's SIM-tracking SMS, again.
   router.post(
@@ -441,6 +489,25 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.trackingInbox),
   );
   router.get('/tracking-queue', team(LS_TRACKING), asyncHandler(c.trackingQueue));
+  // Tracking's alerts (tracking service): the member's loads; close with a remark.
+  router.get(
+    '/tracking/alerts',
+    team(LS_TRACKING),
+    validate(v.trackingAlerts),
+    asyncHandler(c.trackingAlerts),
+  );
+  router.get(
+    '/loads/:loadId/tracking/alerts',
+    team(LS_TRACKING),
+    validate(v.loadTrackingAlerts),
+    asyncHandler(c.loadTrackingAlerts),
+  );
+  router.post(
+    '/tracking/alerts/:alertId/close',
+    team(LS_TRACKING),
+    validate(v.closeTrackingAlert),
+    asyncHandler(c.closeTrackingAlert),
+  );
   router.put(
     '/loads/:loadId/unloading-details',
     team(LS_TRACKING),
@@ -480,7 +547,21 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.raiseCharge),
     asyncHandler(c.raiseCharge),
   );
-  // The first approval: Super Admin, before the charge goes to the shipper.
+  // Tracking approves a charge for the shipper after a call — it goes to Super Admin.
+  router.post(
+    '/loads/:loadId/ls-charges/:chargeId/approve-on-behalf',
+    team(LS_TRACKING),
+    validate(v.approveChargeOnBehalf),
+    asyncHandler(c.approveChargeOnBehalf),
+  );
+  // Tracking records paying the carrier for an approved charge paid now.
+  router.post(
+    '/loads/:loadId/ls-charges/:chargeId/payment',
+    team(LS_TRACKING, LS_PAYABLES),
+    validate(v.chargePayment),
+    asyncHandler(c.recordChargePayment),
+  );
+  // Super Admin's check, after the shipper's approval — approving it emails accounts.
   router.post(
     '/loads/:loadId/ls-charges/:chargeId/admin-decision',
     team(LS_MONEY_APPROVE),
@@ -493,11 +574,26 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.replyToChargeQuery),
     asyncHandler(c.replyToChargeQuery),
   );
+  // Tracking's Edit load: the loading / unloading point and their contacts only.
   router.patch(
     '/loads/:loadId/details',
     team(LS_TRACKING),
     validate(v.editLoadDetails),
     asyncHandler(c.editLoadDetails),
+  );
+  // A new truck on a running load (VAHAN checked, no new memo; the shipper is told).
+  router.patch(
+    '/loads/:loadId/tracking/truck',
+    team(LS_TRACKING),
+    validate(v.changeTruck),
+    asyncHandler(c.changeTruck),
+  );
+  // A new driver number: SIM consent and the driver app link go to it.
+  router.patch(
+    '/loads/:loadId/tracking/driver',
+    team(LS_TRACKING),
+    validate(v.changeDriver),
+    asyncHandler(c.changeDriver),
   );
   router.post(
     '/loads/:loadId/elr',
@@ -522,6 +618,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     anyTeam,
     validate(v.load),
     asyncHandler(c.elrRevisions),
+  );
+  // What the advance drawer shows: default and capped amount, TDS %, charges, loading slip.
+  router.get(
+    '/loads/:loadId/partner-advance/preview',
+    team(LS_TRACKING, LS_MONEY_APPROVE, LS_PAYABLES),
+    validate(v.load),
+    asyncHandler(c.partnerAdvancePreview),
   );
   router.post(
     '/loads/:loadId/partner-advance/raise',
@@ -548,10 +651,11 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.decidePartnerPayment),
     asyncHandler(c.decidePartnerPayment),
   );
+  // Tracking records the approved advance paid (Payables still can).
   router.post(
     '/loads/:loadId/partner-advance',
-    team(LS_PAYABLES),
-    validate(v.partnerPayment),
+    team(LS_TRACKING, LS_PAYABLES),
+    validate(v.partnerAdvancePayment),
     asyncHandler(c.partnerAdvance),
   );
 

@@ -4,8 +4,11 @@ import {
   CHARGE_RAISERS,
   CHARGE_STATUSES,
   ChargeHead,
+  ChargePaidWith,
   ChargeRaiser,
   ChargeStatus,
+  PaymentMode,
+  ShipperApprovalVia,
 } from './charge.types';
 
 /** A charge on a load, under one of the heads (charge.types.ts).
@@ -105,6 +108,34 @@ export class LoadChargeEntity {
   /** Proof Tracking sent with the answer (purpose loads/charge-proof). */
   @Column({ name: 'reply_file_key', type: 'text', nullable: true })
   replyFileKey!: string | null;
+
+  /** Loadsmart loads: how the carrier is paid for it — null on charges raised before 8 Dec 2026
+   *  (loading-side heads then went with the advance, the rest with the balance). */
+  @Column({ name: 'paid_with', type: 'varchar', length: 10, nullable: true })
+  paidWith!: ChargePaidWith | null;
+
+  /** Loadsmart loads: how the shipper's approval came (decidedBy/decidedAt say who and when). */
+  @Column({ name: 'shipper_approval_via', type: 'varchar', length: 20, nullable: true })
+  shipperApprovalVia!: ShipperApprovalVia | null;
+
+  /** A charge paid now: what Tracking paid the carrier, how, the UTR and the proof. */
+  @Column({ name: 'paid_amount', type: 'numeric', precision: 12, scale: 2, nullable: true })
+  paidAmount!: string | null;
+
+  @Column({ name: 'payment_mode', type: 'varchar', length: 10, nullable: true })
+  paymentMode!: PaymentMode | null;
+
+  @Column({ name: 'payment_utr', type: 'varchar', length: 60, nullable: true })
+  paymentUtr!: string | null;
+
+  @Column({ name: 'payment_proof_file_key', type: 'text', nullable: true })
+  paymentProofFileKey!: string | null;
+
+  @Column({ name: 'paid_by', type: 'uuid', nullable: true })
+  paidBy!: string | null;
+
+  @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
+  paidAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

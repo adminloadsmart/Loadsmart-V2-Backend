@@ -21,6 +21,8 @@ import type { GstTreatment } from './receivables-rules';
 import { LsPayablesService, OriginalPodFilter } from './ls-payables.service';
 import { AllLoadsQuery, ChargeApprovalsQuery, LsConsoleService } from './ls-console.service';
 import { LsStaffNotifier } from './ls-staff-notifier';
+import { LsTrackingLocationService } from './ls-tracking-location.service';
+import { LsTrackingEditService } from './ls-tracking-edit.service';
 import { LsCallLogService } from './ls-call-log.service';
 import type { LiveStatus } from './console-rules';
 import { LoadsmartActor, LoadsmartRouteParams, PartnerInput } from './loadsmart.interface';
@@ -45,6 +47,8 @@ export class LoadsmartOpsController {
     private readonly callLogs: LsCallLogService,
     private readonly placementBoard: LsPlacementBoardService,
     private readonly shipperDirectory: LsShipperDirectoryService,
+    private readonly trackingLocation: LsTrackingLocationService,
+    private readonly trackingEdit: LsTrackingEditService,
   ) {}
 
   // --- Placement work queue and load page ---
@@ -119,6 +123,8 @@ export class LoadsmartOpsController {
     );
 
   // --- Tracking: papers, POD, documents page ---
+  addDocument = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    respond(res, await this.settlement.uploadDocument(actorOf(req), req.params.loadId, req.body));
   uploadPapers = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(res, await this.settlement.uploadPapers(actorOf(req), req.params.loadId, req.body));
   uploadPod = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -135,6 +141,18 @@ export class LoadsmartOpsController {
   // --- Tracking's call log ---
   logCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(res, await this.callLogs.logCall(req.user!.id, req.params.loadId, req.body), 201);
+  callLog = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    respond(
+      res,
+      await this.callLogs.callLog(
+        req.params.loadId,
+        ((req.validatedQuery ?? {}) as { limit?: number }).limit,
+      ),
+    );
+  loadActivity = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const query = (req.validatedQuery ?? {}) as { page?: number; limit?: number };
+    respond(res, await this.callLogs.activity(req.params.loadId, query.page, query.limit));
+  };
   listCalls = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(
       res,
@@ -249,6 +267,31 @@ export class LoadsmartOpsController {
         req.body,
       ),
     );
+  approveChargeOnBehalf = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.tracking.approveChargeOnBehalf(
+        req.user!.id,
+        req.params.loadId,
+        req.params.chargeId!,
+        req.body,
+      ),
+    );
+  recordChargePayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.tracking.recordChargePayment(
+        req.user!.id,
+        req.params.loadId,
+        req.params.chargeId!,
+        req.body,
+      ),
+      201,
+    );
+  partnerAdvancePreview = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.tracking.partnerAdvancePreview(req.params.loadId));
   replyToChargeQuery = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -260,12 +303,20 @@ export class LoadsmartOpsController {
         req.body,
       ),
     );
-  editLoadDetails = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+  changeTruck = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
       res,
-      await this.tracking.editLoadDetails(req.user!.id, req.params.loadId, req.body),
+      await this.trackingEdit.changeTruck(req.user!.id, req.params.loadId, req.body.vehicleNumber),
     );
+  changeDriver = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.trackingEdit.changeDriver(req.user!.id, req.params.loadId, req.body),
+    );
+  editLoadDetails = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.trackingEdit.editLoad(req.user!.id, req.params.loadId, req.body));
   issueElr = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -356,6 +407,59 @@ export class LoadsmartOpsController {
     this.out(req, res, await this.placementService.claim(req.user!.id, req.params.sourcingId));
   claimTracking = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.tracking.claimLoad(req.user!.id, req.params.loadId));
+  setTrackingEta = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.trackingLocation.setEta(req.user!.id, req.params.loadId, req.body),
+    );
+  updateTrackingLocation = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.trackingLocation.updateLocation(req.user!.id, req.params.loadId, req.body),
+    );
+  refreshTrackingAddress = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.trackingLocation.refreshAddress(req.params.loadId));
+  unclaimTracking = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.tracking.unclaimLoad(req.user!, req.params.loadId));
+  reassignTracking = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.tracking.reassignLoad(req.user!, req.params.loadId, req.body.ownerId),
+    );
+  trackingAlerts = async (req: Request, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.consoleViews.trackingAlerts(
+        { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions },
+        (req.validatedQuery ?? {}) as { status?: string[]; limit?: number },
+      ),
+    );
+  loadTrackingAlerts = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.consoleViews.trackingAlerts(
+        { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions },
+        {
+          ...((req.validatedQuery ?? {}) as { status?: string[] }),
+          loadId: req.params.loadId,
+        },
+      ),
+    );
+  closeTrackingAlert = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.consoleViews.closeTrackingAlert(
+        { id: req.user!.id, role: req.user!.role, permissions: req.user!.permissions },
+        req.params.alertId,
+        req.body.remark,
+      ),
+    );
   resendSimConsent = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.consoleViews.resendSimConsent(req.params.loadId));
   markLost = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -628,6 +732,7 @@ export class LoadsmartOpsController {
         req.user!.id,
         req.params.loadId,
         (req.body as { toStatus: ManualTrackingStatus }).toStatus,
+        (req.body as { note?: string }).note,
       ),
     );
   listDocuments = async (req: Request<LoadsmartRouteParams>, res: Response) => {

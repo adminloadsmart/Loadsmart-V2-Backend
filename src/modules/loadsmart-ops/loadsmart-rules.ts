@@ -84,10 +84,17 @@ export function partnerAdvanceWithCharges(
   advancePercent: number,
   charges: { head: string; amount: number }[],
   tdsPercent: number,
+  amount?: number,
 ): PartnerPaymentAmounts & { lines: { label: string; amount: number }[] } {
-  const base = round2((partnerTrip * advancePercent) / 100);
+  const base = round2(amount ?? (partnerTrip * advancePercent) / 100);
   const lines = [
-    { label: `Advance at ${advancePercent}% of ${round2(partnerTrip)}`, amount: base },
+    {
+      label:
+        amount !== undefined
+          ? `Advance of ${base} (${advancePercent}% of ${round2(partnerTrip)})`
+          : `Advance at ${advancePercent}% of ${round2(partnerTrip)}`,
+      amount: base,
+    },
     ...charges.map((charge) => ({
       label: `${charge.head.replace(/_/g, ' ')} charge`,
       amount: round2(charge.amount),

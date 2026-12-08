@@ -1,4 +1,5 @@
-import type { ChargeReplyTag } from '../loads/money/charge.types';
+import type { PlacesService } from '../places/places.service';
+import type { ChargeReplyTag, PaymentMode } from '../loads/money/charge.types';
 import type {
   BrokerResponse,
   BrokerResponseChannel,
@@ -74,6 +75,16 @@ export interface BundleDocument {
 }
 
 /** The loading papers Tracking attaches itself (the shipper's copy always takes precedence). */
+/** Tracking's Add document (Scope of Work §6): one file of one type, with that type's fields. */
+export type TrackingDocumentInput =
+  | { docType: 'signed_lr'; fileKey: string; lrNumber?: string }
+  | { docType: 'invoice'; fileKey: string; invoiceNumber: string }
+  | { docType: 'eway_bill'; fileKey: string; ewayBillNumber: string; expiresAt: Date }
+  | { docType: 'loading_slip'; fileKey: string }
+  | { docType: 'weighing_slip'; fileKey: string; weighingSlipNumber: string }
+  | { docType: 'loading_photo'; fileKey: string }
+  | { docType: 'other'; fileKey: string; documentName: string };
+
 export interface PapersInput {
   invoiceNumber?: string;
   invoiceFileKey?: string;
@@ -96,6 +107,8 @@ export interface ConsolePodInput {
   receiverName?: string;
   quantityReceived?: number;
   numberOfTonnesShort?: number;
+  /** Photos of the damage, shortage or pilferage (purpose trips/pod) — as many as needed. */
+  issuePhotoKeys?: string[];
 }
 
 export interface DocumentsPageQuery {
@@ -117,6 +130,8 @@ export interface PartnerInput {
   partnerType: PartnerType;
   status?: PartnerStatus;
   tdsPercent?: number;
+  /** A no-TDS declaration is on file — the carrier advance takes 0% TDS. */
+  tdsDeclarationOnFile?: boolean;
   bankAccountNumber?: string;
   bankIfsc?: string;
   upiId?: string;
@@ -379,7 +394,19 @@ export interface UtrInput {
 /** What Payables records when it pays a carrier: the UTR, the payment advice, or both. */
 export interface PartnerPayInput {
   utrReference?: string;
-  /** Uploaded by the Payables member for purpose loads/payment-proof. */
+  /** Uploaded by the member recording it, for purpose loads/payment-proof. */
+  proofFileKey?: string;
+  /** What was actually paid; defaults to the approved net amount. */
+  amount?: number;
+  mode?: PaymentMode;
+}
+
+/** Tracking records paying the carrier for an approved charge paid now. */
+export interface ChargePaymentInput {
+  amount: number;
+  mode: PaymentMode;
+  utrReference?: string;
+  /** Uploaded by the Tracking member for purpose loads/payment-proof. */
   proofFileKey?: string;
 }
 
@@ -497,6 +524,8 @@ export interface LoadsmartOpsModuleDeps {
   loadPostingService: LoadPostingService;
   loadPostingLookupService: LoadPostingLookupService;
   elrService: ElrService;
+  /** Tracking's Update location: a Google Places pick turned into a point. */
+  placesService: Pick<PlacesService, 'getDetails'>;
   /** The live map reads each trip's last position and ETA from the tracking service. */
   trackingClient: TrackingClient;
   /** Super Admin approves or rejects a shipper's cancellation of a load Loadsmart has won. */

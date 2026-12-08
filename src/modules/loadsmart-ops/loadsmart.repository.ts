@@ -10,6 +10,8 @@ import {
   Repository,
 } from 'typeorm';
 import { UserEntity } from '../auth/entities/user.entity';
+import { LoadCallEntity } from '../loads/calls/load-call.entity';
+import { LoadActivityEntity } from '../loads/entities/load-activity.entity';
 import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import { TruckTypeEntity } from '../masters/truck-type/entities/truck-type.entity';
 import { OrganizationDocumentEntity } from '../organization/entities/organization-document.entity';
@@ -227,6 +229,45 @@ export class LoadsmartRepository {
     return new Map(users.filter((user) => user.role).map((user) => [user.id, user.role.name]));
   }
 
+  /** Every team's calls on a load (loads.load_calls — the universal log), newest first. */
+  loadCalls(loadId: string, limit: number): Promise<LoadCallEntity[]> {
+    return this.dataSource.getRepository(LoadCallEntity).find({
+      where: { loadId },
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  /** Tracking's older call log (ls_call_logs), newest first — read beside load_calls. */
+  legacyCallLogs(loadId: string, limit: number): Promise<LsCallLogEntity[]> {
+    return this.callLogs.find({ where: { loadId }, order: { calledAt: 'DESC' }, take: limit });
+  }
+
+  /** A page of the load's activity (loads.load_activities), newest first, with the total. */
+  loadActivityPage(
+    tenantId: string,
+    loadId: string,
+    page: number,
+    limit: number,
+  ): Promise<[LoadActivityEntity[], number]> {
+    return this.dataSource.getRepository(LoadActivityEntity).findAndCount({
+      where: { tenantId, loadId },
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+  }
+
+  /** A user's name (or phone) for a notice or an email; null when unknown. */
+  async userName(userId: string | null): Promise<string | null> {
+    if (!userId) return null;
+    const user = await this.dataSource.getRepository(UserEntity).findOne({
+      where: { id: userId },
+      select: { id: true, fullName: true, phoneNumber: true },
+    });
+    return user?.fullName ?? user?.phoneNumber ?? null;
+  }
+
   /** Does this staff user's role carry the permission key? */
   async userHasPermission(userId: string, key: string): Promise<boolean> {
     return this.dataSource
@@ -272,6 +313,50 @@ export class LoadsmartRepository {
     return this.sourcings.findOne({ where: { loadId }, relations: { load: true, partner: true } });
   }
 
+  /** A load's current register rows, oldest first — what the shipper's documents bundle lists. */
+  currentLoadDocuments(tenantId: string, loadId: string): Promise<LoadDocumentEntity[]> {
+    return this.loadDocuments.find({
+      where: { tenantId, loadId, supersededAt: IsNull() },
+      select: {
+        docType: true,
+        fileKey: true,
+        source: true,
+        reviewStatus: true,
+        extracted: true,
+      },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  /** A shipper's commercial terms (advance, credit, pre-approved charges…); null when none. */
+  findTerms(tenantId: string): Promise<LsCommercialTermsEntity | null> {
+    return this.terms.findOneBy({ tenantId });
+  }
+
+  /** Moves Tracking's ownership of a sourcing from `fromOwnerId` to `toOwnerId` (null: back to
+   *  New loads). Only while `fromOwnerId` still holds it — false when someone moved it first. */
+  async moveTrackingOwner(
+    sourcingId: string,
+    fromOwnerId: string,
+    toOwnerId: string | null,
+    at: Date,
+  ): Promise<boolean> {
+    const result = await this.sourcings.update(
+      { id: sourcingId, trackingOwnerId: fromOwnerId },
+      { trackingOwnerId: toOwnerId, trackingClaimedAt: toOwnerId ? at : null },
+    );
+    return !!result.affected;
+  }
+
+  /** The truck on the broker's won bid, after Tracking changed it on the load. */
+  async setPartnerBidTruck(
+    partnerBidId: string,
+    vehicleNumber: string,
+    truckVerified: boolean | null,
+  ): Promise<void> {
+    await this.partnerBids.update({ id: partnerBidId }, { vehicleNumber, truckVerified });
+  }
+
   /** A console queue: sourcings in these states, optionally only those whose load is at one of
    *  these stages, oldest first. */
   listSourcings(
@@ -310,9 +395,69 @@ export class LoadsmartRepository {
     return this.charges.find({ where: { tenantId, loadId }, order: { createdAt: 'ASC' } });
   }
 
+  /** Approved charges the carrier's balance carries: all but those paid on their own (`now`).
+   *  Those that went with the advance are in its gross, which the balance takes off. */
   async approvedChargesTotal(tenantId: string, loadId: string): Promise<number> {
-    const charges = await this.charges.findBy({ tenantId, loadId, status: 'approved' });
+    const charges = await this.charges.find({
+      where: [
+        { tenantId, loadId, status: 'approved', paidWith: IsNull() },
+        { tenantId, loadId, status: 'approved', paidWith: In(['advance', 'balance']) },
+      ],
+      select: { id: true, amount: true },
+    });
     return charges.reduce((sum, charge) => sum + Number(charge.amount), 0);
+  }
+
+  /** A charge on a load (Loadsmart loads), or null. */
+  findCharge(tenantId: string, loadId: string, chargeId: string): Promise<LoadChargeEntity | null> {
+    return this.charges.findOneBy({ id: chargeId, tenantId, loadId });
+  }
+
+  /** Updates a charge only while it is still in `status` — false when it moved first. */
+  async updateChargeIf(
+    chargeId: string,
+    status: LoadChargeEntity['status'],
+    data: QueryDeepPartialEntity<LoadChargeEntity>,
+  ): Promise<boolean> {
+    const result = await this.charges.update({ id: chargeId, status }, data);
+    return !!result.affected;
+  }
+
+  /** Approved charges the carrier advance can carry: those Tracking marked "with the advance", and
+   *  (raised before that choice existed) loading-side heads with no choice — not yet sent with an
+   *  advance, or sent with this one. */
+  advanceChargeCandidates(
+    tenantId: string,
+    loadId: string,
+    loadingSideHeads: readonly string[],
+    advanceId: string | null,
+  ): Promise<LoadChargeEntity[]> {
+    const attached = advanceId ? [IsNull(), advanceId] : [IsNull()];
+    return this.charges.find({
+      where: attached.flatMap((partnerPaymentId) => [
+        {
+          tenantId,
+          loadId,
+          status: 'approved' as const,
+          paidWith: 'advance' as const,
+          partnerPaymentId,
+        },
+        {
+          tenantId,
+          loadId,
+          status: 'approved' as const,
+          paidWith: IsNull(),
+          chargeType: In([...loadingSideHeads]) as never,
+          partnerPaymentId,
+        },
+      ]),
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  /** The partner with its broker's PAN facts — what the TDS rate is worked out from. */
+  findPartnerWithBroker(partnerId: string): Promise<LsPartnerEntity | null> {
+    return this.partners.findOne({ where: { id: partnerId }, relations: { broker: true } });
   }
 
   findPartnerPayment(sourcingId: string, paymentType: PartnerPaymentType) {

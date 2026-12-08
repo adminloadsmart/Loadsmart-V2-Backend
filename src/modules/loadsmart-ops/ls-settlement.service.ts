@@ -22,10 +22,124 @@ import {
   LoadsmartActor,
   PapersInput,
   RateLoadInput,
+  TrackingDocumentInput,
 } from './loadsmart.interface';
+import type { ConsoleDocumentOptions } from '../loads/core/load.service';
+import type { ConfirmLoadingInput } from '../loads/utils/load.interface';
+import type { UploadPurpose } from '../storage/storage.constants';
 
 /** The three papers that move a Loadsmart load to Loaded once approved. */
 const LOADING_PAPER_TYPES: string[] = ['invoice', 'eway_bill', 'signed_lr'];
+
+/** Where each kind of file Tracking adds was uploaded (POST /uploads purpose). */
+const TRACKING_DOCUMENT_PURPOSES: Record<TrackingDocumentInput['docType'], UploadPurpose> = {
+  signed_lr: 'trips/lr',
+  invoice: 'loads/invoice',
+  eway_bill: 'loads/eway-bill',
+  loading_slip: 'loads/loading-slip',
+  weighing_slip: 'loads/weighing-slip',
+  loading_photo: 'loads/loading-photo',
+  other: 'loads/document',
+};
+
+/** Loading-side papers go on from Truck assigned until the truck unloads… */
+const PAPER_STAGES: readonly LoadStatus[] = [
+  'truck_assigned',
+  'in_transit_loading',
+  'reached_loading',
+  'loaded',
+  'in_transit_unloading',
+  'reached_unloading',
+];
+/** … and "Others" after delivery too. */
+const OTHER_DOCUMENT_STAGES: readonly LoadStatus[] = [
+  ...PAPER_STAGES,
+  'delivered_ok',
+  'delivered_with_issues',
+];
+
+/** What one Add document writes: the load's columns (ConfirmLoadingInput) and the register. */
+function trackingDocumentWrite(
+  input: TrackingDocumentInput,
+  load: Pick<LoadEntity, 'elrNumber' | 'loadingPhotoFileKeys'>,
+  firstInvoice: boolean,
+): { papers: ConfirmLoadingInput; options: ConsoleDocumentOptions } {
+  const purpose = TRACKING_DOCUMENT_PURPOSES[input.docType];
+  switch (input.docType) {
+    case 'signed_lr':
+      return {
+        papers: {
+          elrFileKey: input.fileKey,
+          // The e-LR's number when Tracking issued one and the field was left empty.
+          ...((input.lrNumber ?? load.elrNumber)
+            ? { elrNumber: input.lrNumber ?? load.elrNumber! }
+            : {}),
+        },
+        options: {},
+      };
+    case 'invoice':
+      // The first goods invoice is the load's own; any more are kept beside it.
+      return firstInvoice
+        ? {
+            papers: { invoiceFileKey: input.fileKey, invoiceNumber: input.invoiceNumber },
+            options: {},
+          }
+        : {
+            papers: {},
+            options: {
+              extras: [
+                {
+                  docType: 'invoice',
+                  fileKey: input.fileKey,
+                  purpose,
+                  addToSet: true,
+                  extracted: { number: input.invoiceNumber },
+                },
+              ],
+            },
+          };
+    case 'eway_bill':
+      return {
+        papers: {
+          ewayBillFileKey: input.fileKey,
+          ewayBillNumber: input.ewayBillNumber,
+          ewayBillExpiresAt: input.expiresAt,
+        },
+        options: { extractedByType: { eway_bill: { expiresAt: input.expiresAt.toISOString() } } },
+      };
+    case 'weighing_slip':
+      return {
+        papers: { weighingSlipFileKey: input.fileKey },
+        options: { extractedByType: { weighing_slip: { number: input.weighingSlipNumber } } },
+      };
+    case 'loading_photo':
+      return {
+        papers: {
+          loadingPhotoFileKeys: [...new Set([...(load.loadingPhotoFileKeys ?? []), input.fileKey])],
+        },
+        options: {},
+      };
+    case 'loading_slip':
+      return {
+        papers: {},
+        options: { extras: [{ docType: 'loading_slip', fileKey: input.fileKey, purpose }] },
+      };
+    case 'other':
+      return {
+        papers: {},
+        options: {
+          extras: [
+            {
+              docType: 'other',
+              fileKey: input.fileKey,
+              purpose,
+              extracted: { documentName: input.documentName },
+            },
+          ],
+        },
+      };
+  }
+}
 
 /**
  * Loadsmart load, delivery side: Tracking decides the POD (clean → Delivered, an issue →
@@ -126,9 +240,14 @@ export class LsSettlementService extends LsServiceBase {
 
   /** Tracking (or Super Admin / platform_admin) marks a Loadsmart load's manual stage — the same
    *  step the shipper takes on PATCH /loads/loads/:loadId/status, recorded as the Loadsmart team. */
-  async updateLoadStatus(actorId: string, loadId: string, toStatus: ManualTrackingStatus) {
+  async updateLoadStatus(
+    actorId: string,
+    loadId: string,
+    toStatus: ManualTrackingStatus,
+    note?: string,
+  ) {
     const sourcing = await this.assertWonLoad(loadId);
-    return this.loadService.updateStatus(
+    const updated = await this.loadService.updateStatus(
       sourcing.tenantId,
       actorId,
       loadId,
@@ -136,6 +255,14 @@ export class LsSettlementService extends LsServiceBase {
       undefined,
       'ls_team',
     );
+    // What the driver call confirmed, next to the stage in the load's activity.
+    if (note) {
+      await this.step(sourcing, actorId, 'tracking_stage_marked', 'LOAD_STATUS_UPDATED', {
+        to: toStatus,
+        note,
+      });
+    }
+    return updated;
   }
 
   /** A Loadsmart load's documents register, for the console. */
@@ -244,8 +371,100 @@ export class LsSettlementService extends LsServiceBase {
   }
 
   /**
-   * Tracking records the POD Loadsmart's own team captured, with the delivery outcome: delivered
-   * without issues, or with issues (damage, shortage or pilferage, and a remark). There is no
+   * Tracking's Add document (Scope of Work §6, changes 25–26): one file of one type with that
+   * type's fields — signed LR (LR number), goods invoice (number; any number of invoices),
+   * e-way bill (number and expiry), loading slip, weighing slip (number), a loaded-truck photo, or
+   * "Others" (a name). No source field: what Tracking uploads is from Tracking, and it counts as
+   * approved. The shipper's or driver's e-way bill / signed LR still takes precedence — review
+   * that copy instead. The load moves to Loaded when this completes its papers.
+   */
+  async uploadDocument(actor: LoadsmartActor, loadId: string, input: TrackingDocumentInput) {
+    try {
+      const sourcing = await this.assertWonLoad(loadId);
+      const { tenantId, load } = sourcing;
+      const stages = input.docType === 'other' ? OTHER_DOCUMENT_STAGES : PAPER_STAGES;
+      if (!stages.includes(load.status)) {
+        throw new ConflictError(
+          input.docType === 'other'
+            ? 'Documents are added from truck assignment until delivery'
+            : 'Loading papers are added from truck assignment until the truck unloads',
+        );
+      }
+      const current = (await this.documents.list(tenantId, actor.role, loadId)).filter(
+        (doc) => doc.current,
+      );
+      if (input.docType === 'eway_bill' || input.docType === 'signed_lr') {
+        const theirs = current.find(
+          (doc) =>
+            doc.docType === input.docType &&
+            doc.source !== 'console' &&
+            doc.reviewStatus !== 'rejected',
+        );
+        if (theirs) {
+          throw new ConflictError(
+            `The ${input.docType === 'eway_bill' ? 'e-way bill' : 'signed LR'} was already uploaded by the ${theirs.source === 'driver_app' ? 'driver' : 'shipper'} — review that copy instead`,
+          );
+        }
+      }
+      await this.storageService.attachStaffUpload(
+        actor.id,
+        input.fileKey,
+        TRACKING_DOCUMENT_PURPOSES[input.docType],
+        tenantId,
+      );
+      const firstInvoice = !current.some(
+        (doc) =>
+          doc.docType === 'invoice' &&
+          !doc.extracted?.additional &&
+          doc.reviewStatus !== 'rejected',
+      );
+      const { papers, options } = trackingDocumentWrite(input, load, firstInvoice);
+      await this.loadService.saveConsoleDocuments(
+        tenantId,
+        actor.id,
+        actor.role,
+        loadId,
+        papers,
+        options,
+      );
+      // Tracking's own upload needs no one else to approve it.
+      const fresh = await this.documents.list(tenantId, actor.role, loadId);
+      for (const doc of fresh) {
+        if (
+          doc.current &&
+          doc.source === 'console' &&
+          doc.reviewStatus === 'pending' &&
+          doc.fileKey === input.fileKey
+        ) {
+          await this.documents.review(
+            tenantId,
+            actor.id,
+            actor.role,
+            loadId,
+            doc.id,
+            'approved',
+            undefined,
+            'ls_team',
+          );
+        }
+      }
+      await this.moveIfPapersApproved(tenantId, actor, loadId);
+      const { fileKey: _fileKey, ...fields } = input;
+      await this.step(sourcing, actor.id, 'document_added_by_tracking', 'LS_PAPERS_UPLOADED', {
+        ...fields,
+        additionalInvoice: input.docType === 'invoice' && !firstInvoice,
+      });
+      return this.documents.list(tenantId, actor.role, loadId);
+    } catch (error) {
+      rethrow(error, 'Failed to add the document');
+    }
+  }
+
+  /**
+   * Tracking records the POD Loadsmart's own team captured, with the delivery outcome — one call
+   * for the POD front and back, the outcome and the issue: delivered without issues, or with issues
+   * (damage, shortage or pilferage, a remark and any number of photos). With issues, CS gets the
+   * claim (the delivered-with-issues stage hook opens it) and AP / AR pick the load up. There is no
    * approval step for these — only a POD that came through the driver app waits for a decision
    * (decidePod). Receiver name and quantity default to "recorded by Loadsmart" and the planned
    * tonnes when Tracking doesn't have them.
@@ -258,7 +477,8 @@ export class LsSettlementService extends LsServiceBase {
       if (withIssues && (!input.issueType || !input.remark)) {
         throw new ValidationError('Give the issue type and a remark when delivered with issues');
       }
-      for (const fileKey of [input.podFileKey, input.podBackFileKey]) {
+      const photos = withIssues ? (input.issuePhotoKeys ?? []) : [];
+      for (const fileKey of [input.podFileKey, input.podBackFileKey, ...photos]) {
         if (fileKey)
           await this.storageService.attachStaffUpload(actor.id, fileKey, 'trips/pod', tenantId);
       }
@@ -276,11 +496,22 @@ export class LsSettlementService extends LsServiceBase {
             input.quantityReceived ?? Number(sourcing.load.plannedCapacityTonnes),
           shortageOrDamage: issue,
           numberOfTonnesShort: input.numberOfTonnesShort,
+          // The first photo goes on the load; the rest join it in the documents register.
+          damagePhotoKey: photos[0],
           podRemarks: input.remark,
         },
         undefined,
         true,
       );
+      if (photos.length > 1) {
+        await this.documents.save(
+          tenantId,
+          sourcing.load,
+          { updatedBy: actor.id },
+          { userId: actor.id, source: 'console' },
+          photos.slice(1).map((fileKey) => ({ docType: 'damage_photo', fileKey, addToSet: true })),
+        );
+      }
       return await this.loadService.reviewPod(
         tenantId,
         actor.id,
@@ -326,9 +557,9 @@ export class LsSettlementService extends LsServiceBase {
     return { total, page, limit, items };
   }
 
-  /** "Truck waits for approval": the load moves to Loaded once its invoice and e-way bill are
-   *  approved and it has its LR — the signed LR approved, or the e-LR Tracking issued itself
-   *  (Tracking made it, so nobody approves it). Run after every approval, upload and e-LR issue. */
+  /** "Truck waits for approval": the load moves to Loaded once a goods invoice, the e-way bill
+   *  and the signed LR are approved (Scope of Work change 27 — an issued e-LR alone doesn't do;
+   *  the driver's signed copy is needed). Run after every approval and upload. */
   async moveIfPapersApproved(tenantId: string, actor: LoadsmartActor, loadId: string) {
     const load = await this.loadRepository.findById(tenantId, loadId);
     if (!load || load.status !== 'reached_loading') return;
@@ -336,9 +567,7 @@ export class LsSettlementService extends LsServiceBase {
     const docs = await this.documents.list(tenantId, actor.role, loadId);
     const approved = (docType: string) =>
       docs.some((doc) => doc.docType === docType && doc.current && doc.reviewStatus === 'approved');
-    const issuedElr = Boolean(load.elrNumber && load.elrDocumentFileKey);
-    const papers = LOADING_PAPER_TYPES.filter((type) => !(type === 'signed_lr' && issuedElr));
-    if (!papers.every(approved)) return;
+    if (!LOADING_PAPER_TYPES.every(approved)) return;
     const now = this.now();
     await this.stageService.transition({
       tenantId,

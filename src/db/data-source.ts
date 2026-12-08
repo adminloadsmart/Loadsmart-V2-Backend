@@ -114,6 +114,11 @@ import { BrokerNoteEntity } from '../modules/brokers/broker-note.entity';
 import { BrokerDriverEntity } from '../modules/brokers/broker-driver.entity';
 import { GeoPlaceEntity } from '../modules/lane-matching/geo-place.entity';
 import { DemoRequestEntity } from '../modules/demo-requests/demo-request.entity';
+import {
+  TrackingAlertEntity,
+  TrackingLocationPointEntity,
+  TrackingSimConsentEntity,
+} from '../modules/tracking/tracking-read.entities';
 
 export const AppDataSource = new DataSource({
   type: 'postgres',
@@ -134,6 +139,10 @@ export const AppDataSource = new DataSource({
     PermissionEntity,
     UserPermissionEntity,
     TrackingEventEntity,
+    // Read-only: the tracking service's own tables (tracking-read.entities.ts).
+    TrackingLocationPointEntity,
+    TrackingSimConsentEntity,
+    TrackingAlertEntity,
     // geofences module
     GeofenceEntity,
     GeofenceVehicleEntity,

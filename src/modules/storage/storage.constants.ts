@@ -35,6 +35,8 @@ export const UPLOAD_PURPOSES = [
   'loads/posting-request',
   'loads/claim-evidence',
   'loads/debit-note',
+  'loads/loading-slip',
+  'loads/document',
 ] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
@@ -164,6 +166,18 @@ export const UPLOAD_POLICIES: Record<UploadPurpose, UploadPolicy> = {
     maxSizeBytes: 5 * 1024 * 1024,
     allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
     keyPrefix: 'loads/weighing-slip',
+  },
+  // The loading slip Tracking needs to raise the broker's advance.
+  'loads/loading-slip': {
+    maxSizeBytes: 5 * 1024 * 1024,
+    allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+    keyPrefix: 'loads/loading-slip',
+  },
+  // "Others": any other paper on a load, named when it is uploaded.
+  'loads/document': {
+    maxSizeBytes: 10 * 1024 * 1024,
+    allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+    keyPrefix: 'loads/document',
   },
 };
 

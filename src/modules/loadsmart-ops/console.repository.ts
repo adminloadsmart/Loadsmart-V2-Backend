@@ -1,18 +1,26 @@
-import { DataSource, In, IsNull, SelectQueryBuilder } from 'typeorm';
+import { DataSource, In, IsNull, MoreThan, Or, SelectQueryBuilder } from 'typeorm';
+import {
+  TrackingAlertEntity,
+  TrackingLocationPointEntity,
+  TrackingSimConsentEntity,
+} from '../tracking/tracking-read.entities';
 import { ORG_ADMIN_ROLE } from '../../shared/constants/roles';
+import { normalizePhoneNumber } from '../../shared/utils/phone-number';
 import { UserEntity } from '../auth/entities/user.entity';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadDocumentEntity } from '../loads/documents/load-document.entity';
 import type { StageActorType } from '../loads/core/stage-rules';
 import { LoadStageHistoryEntity } from '../loads/entities/load-stage-history.entity';
 import { LoadEntity } from '../loads/entities/load.entity';
-import { LoadRoute, LoadStatus } from '../loads/utils/loads.types';
+import type { PostAddress } from '../loads/load-posting/utils/load-posting.types';
+import { FreightType, LoadRoute, LoadStatus, TrackingSource } from '../loads/utils/loads.types';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { LoadClaimEntity } from './entities/load-claim.entity';
 import { LsInvoiceEntity } from './entities/ls-invoice.entity';
 import { LsOriginalPodEntity } from './entities/ls-original-pod.entity';
 import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
+import { tripAmount } from './loadsmart-rules';
 import { InvoiceStatus, PartnerPaymentStatus, SourcingStatus } from './loadsmart.types';
 
 /** A trip amount: per-ton rates times the planned tonnes, flat rates as they are. `rate` is a
@@ -51,8 +59,8 @@ export interface AllLoadsRow {
   toCity: string | null;
   pickupAt: Date | null;
   partnerName: string | null;
-  shipperTrip: string | null;
-  carrierTrip: string | null;
+  shipperTrip: number | null;
+  carrierTrip: number | null;
   claimStatus: string | null;
   invoiceStatus: InvoiceStatus | null;
   advanceStatus: PartnerPaymentStatus | null;
@@ -61,7 +69,39 @@ export interface AllLoadsRow {
   /** Who moved the load to Cancelled (stage history actor), when it is cancelled. */
   cancelledByActor: StageActorType | null;
   updatedAt: Date;
+  /** The LR (signed or e-LR) number; the Tracking list's main reference once it exists. */
+  lrNumber: string | null;
+  /** The drop as the posting form has it (the Tracking list's Location column). */
+  dropLabel: string | null;
+  deliverByAt: Date | null;
+  appointmentDate: string | null;
+  appointmentSlot: string | null;
+  trackingSource: TrackingSource | null;
 }
+
+/** allLoads' row as read, before the cities, drop label and trip amounts are worked out. */
+type AllLoadsRawRow = Omit<
+  AllLoadsRow,
+  'fromCity' | 'toCity' | 'dropLabel' | 'shipperTrip' | 'carrierTrip'
+> & {
+  partnerRate: string | null;
+  freightValue: string | null;
+  freightType: FreightType | null;
+  plannedCapacityTonnes: string;
+  pickupAddress: PostAddress | null;
+  dropAddress: PostAddress | null;
+};
+
+/** What the tracking service knows about one load's trip, read straight from its schema. */
+export interface TrackingSignals {
+  lastPointAt: Date | null;
+  simConsentValid: boolean;
+  openAlerts: number;
+  delayAlertOpen: boolean;
+}
+
+/** Tracking's delay rules (Loadsmart-tracking rules/rule.types.ts). */
+const DELAY_RULES: readonly string[] = ['DELAY-GPS', 'DELAY-SIM'];
 
 /** Driver SIM-tracking consent as the tracking service holds it. `consentStatus` is the operator's
  *  answer (pending, allowed, not_registered, denied, unsupported); `state` is the trip's. */
@@ -77,6 +117,20 @@ export interface SimConsent {
 }
 
 /** A team member as shown beside a load. */
+/** An alert on a Loadsmart load (any shipper), with the load it is on — Super Admin's list. */
+export interface LoadAlertRow {
+  alert: TrackingAlertEntity;
+  load: {
+    id: string;
+    code: string;
+    status: LoadStatus;
+    route: LoadRoute | null;
+    vehicleNumber: string | null;
+    lrNumber: string | null;
+    shipperName: string | null;
+  };
+}
+
 export interface StaffContact {
   id: string;
   name: string | null;
@@ -129,7 +183,8 @@ export class ConsoleRepository {
       .innerJoin(LsSourcingEntity, 's', 's.loadId = l.id');
   }
 
-  /** L01, newest activity first, at most `cap` rows (the team filter runs after). */
+  /** L01, newest activity first, at most `cap` rows (the team filter runs after). Plain columns
+   *  only; the cities, drop label and trip amounts are worked out from them here. */
   async allLoads(filter: AllLoadsFilter, cap = 2000): Promise<AllLoadsRow[]> {
     const query = this.sourcedLoads()
       .leftJoin('l.posting', 'p')
@@ -140,39 +195,46 @@ export class ConsoleRepository {
       .leftJoin(
         LsPartnerPaymentEntity,
         'adv',
-        "adv.sourcingId = s.id AND adv.paymentType = 'advance'",
+        'adv.sourcingId = s.id AND adv.paymentType = :advanceType',
+        { advanceType: 'advance' },
       )
       .leftJoin(
         LsPartnerPaymentEntity,
         'bal',
-        "bal.sourcingId = s.id AND bal.paymentType = 'balance'",
+        'bal.sourcingId = s.id AND bal.paymentType = :balanceType',
+        { balanceType: 'balance' },
       )
-      .select([
-        's.id AS "sourcingId"',
-        's.status AS "sourcingStatus"',
-        's.tenantId AS "tenantId"',
-        's.trackingOwnerId AS "trackingOwnerId"',
-        's.placementOwnerId AS "placementOwnerId"',
-        'o.name AS "shipperName"',
-        'l.id AS "loadId"',
-        'l.code AS "code"',
-        'l.status AS "status"',
-        'l.route AS "route"',
-        'l.vehicleNumber AS "vehicleNumber"',
-        'l.driverName AS "driverName"',
-        'l.driverNumber AS "driverNumber"',
-        `p.pickupAddress ->> 'city' AS "fromCity"`,
-        `p.dropAddress ->> 'city' AS "toCity"`,
-        'p.pickupAt AS "pickupAt"',
-        'pa.name AS "partnerName"',
-        `ROUND(${trip('l.freightValue')}, 2) AS "shipperTrip"`,
-        `ROUND(${trip('s.partnerRate')}, 2) AS "carrierTrip"`,
-        'c.status AS "claimStatus"',
-        'i.status AS "invoiceStatus"',
-        'adv.status AS "advanceStatus"',
-        'bal.status AS "balanceStatus"',
-        'l.updatedAt AS "updatedAt"',
-      ])
+      .select('s.id', 'sourcingId')
+      .addSelect('s.status', 'sourcingStatus')
+      .addSelect('s.tenantId', 'tenantId')
+      .addSelect('s.trackingOwnerId', 'trackingOwnerId')
+      .addSelect('s.placementOwnerId', 'placementOwnerId')
+      .addSelect('s.partnerRate', 'partnerRate')
+      .addSelect('o.name', 'shipperName')
+      .addSelect('l.id', 'loadId')
+      .addSelect('l.code', 'code')
+      .addSelect('l.status', 'status')
+      .addSelect('l.route', 'route')
+      .addSelect('l.vehicleNumber', 'vehicleNumber')
+      .addSelect('l.driverName', 'driverName')
+      .addSelect('l.driverNumber', 'driverNumber')
+      .addSelect('l.freightValue', 'freightValue')
+      .addSelect('l.freightType', 'freightType')
+      .addSelect('l.plannedCapacityTonnes', 'plannedCapacityTonnes')
+      .addSelect('l.updatedAt', 'updatedAt')
+      .addSelect('l.elrNumber', 'lrNumber')
+      .addSelect('l.unloadingAppointmentDate', 'appointmentDate')
+      .addSelect('l.unloadingAppointmentSlot', 'appointmentSlot')
+      .addSelect('l.trackingSource', 'trackingSource')
+      .addSelect('p.pickupAddress', 'pickupAddress')
+      .addSelect('p.dropAddress', 'dropAddress')
+      .addSelect('p.pickupAt', 'pickupAt')
+      .addSelect('p.deliverByAt', 'deliverByAt')
+      .addSelect('pa.name', 'partnerName')
+      .addSelect('c.status', 'claimStatus')
+      .addSelect('i.status', 'invoiceStatus')
+      .addSelect('adv.status', 'advanceStatus')
+      .addSelect('bal.status', 'balanceStatus')
       .addSelect(
         (sub) =>
           sub.select('MAX(h.enteredAt)').from(LoadStageHistoryEntity, 'h').where('h.loadId = l.id'),
@@ -183,7 +245,9 @@ export class ConsoleRepository {
           sub
             .select('hc.actorType')
             .from(LoadStageHistoryEntity, 'hc')
-            .where("hc.loadId = l.id AND hc.stage = 'cancelled'")
+            .where('hc.loadId = l.id AND hc.stage = :cancelledStage', {
+              cancelledStage: 'cancelled',
+            })
             .orderBy('hc.enteredAt', 'DESC')
             .limit(1),
         'cancelledByActor',
@@ -201,7 +265,92 @@ export class ConsoleRepository {
         q: `%${filter.q.replace(/[%_]/g, '')}%`,
       });
     }
-    return query.getRawMany<AllLoadsRow>();
+    const rows = await query.getRawMany<AllLoadsRawRow>();
+    return rows.map(
+      ({
+        partnerRate,
+        freightValue,
+        freightType,
+        plannedCapacityTonnes,
+        pickupAddress,
+        dropAddress,
+        ...row
+      }) => {
+        const tonnes = Number(plannedCapacityTonnes);
+        const trip = (rate: string | null) =>
+          rate === null ? null : tripAmount(Number(rate), freightType, tonnes);
+        return {
+          ...row,
+          fromCity: pickupAddress?.city ?? null,
+          toCity: dropAddress?.city ?? null,
+          dropLabel: dropAddress?.label || dropAddress?.city || null,
+          shipperTrip: trip(freightValue),
+          carrierTrip: trip(partnerRate),
+        };
+      },
+    );
+  }
+
+  /** The tracking service's view of these loads' trips (trip id = load id): the latest location
+   *  point, whether the driver's SIM consent is valid, and open alerts. Read from the shared
+   *  database's `tracking` schema in three grouped queries, never one call per load. */
+  async trackingSignals(
+    loads: ReadonlyArray<{ loadId: string; driverNumber: string | null }>,
+    now: Date,
+  ): Promise<Map<string, TrackingSignals>> {
+    const signals = new Map<string, TrackingSignals>();
+    if (!loads.length) return signals;
+    const loadIds = loads.map((load) => load.loadId);
+    const phoneOf = (raw: string | null) => (raw ? normalizePhoneNumber(raw).slice(-10) : null);
+    const phones = [...new Set(loads.map((load) => phoneOf(load.driverNumber)).filter(Boolean))];
+
+    const [points, consents, alerts] = await Promise.all([
+      this.dataSource
+        .getRepository(TrackingLocationPointEntity)
+        .createQueryBuilder('point')
+        .setFindOptions({ where: { tripId: In(loadIds) } })
+        .select('point.tripId', 'tripId')
+        .addSelect('MAX(point.recordedAt)', 'lastPointAt')
+        .groupBy('point.tripId')
+        .getRawMany<{ tripId: string; lastPointAt: Date | null }>(),
+      phones.length
+        ? this.dataSource.getRepository(TrackingSimConsentEntity).find({
+            select: { phone: true },
+            where: {
+              phone: In(phones),
+              status: 'allowed',
+              withdrawnAt: IsNull(),
+              validUntil: Or(IsNull(), MoreThan(now)),
+            },
+          })
+        : Promise.resolve([]),
+      this.dataSource.getRepository(TrackingAlertEntity).find({
+        select: { tripId: true, ruleId: true },
+        where: { tripId: In(loadIds), status: In(['open', 'acknowledged']) },
+      }),
+    ]);
+    const lastPoint = new Map(points.map((row) => [row.tripId, row.lastPointAt]));
+    const consented = new Set(consents.map((row) => row.phone));
+    const alertsOf = new Map<string, { open: number; delay: boolean }>();
+    for (const alert of alerts) {
+      if (!alert.tripId) continue;
+      const tally = alertsOf.get(alert.tripId) ?? { open: 0, delay: false };
+      tally.open += 1;
+      tally.delay ||= DELAY_RULES.includes(alert.ruleId);
+      alertsOf.set(alert.tripId, tally);
+    }
+    for (const load of loads) {
+      const phone = phoneOf(load.driverNumber);
+      const alert = alertsOf.get(load.loadId);
+      const at = lastPoint.get(load.loadId);
+      signals.set(load.loadId, {
+        lastPointAt: at ? new Date(at) : null,
+        simConsentValid: !!phone && consented.has(phone),
+        openAlerts: Number(alert?.open ?? 0),
+        delayAlertOpen: Boolean(alert?.delay),
+      });
+    }
+    return signals;
   }
 
   /** The shipper organisation as the Tracking screen shows it, with the sales member whose
@@ -231,6 +380,79 @@ export class ConsoleRepository {
   }
 
   /** Team members by id, for naming the people on a load: owners, sales contacts. */
+  /** Tracking's alerts on these loads (tracking.alerts, read-only), newest first. */
+  trackingAlerts(
+    loadIds: string[],
+    statuses: string[],
+    limit: number,
+  ): Promise<TrackingAlertEntity[]> {
+    if (!loadIds.length) return Promise.resolve([]);
+    return this.dataSource.getRepository(TrackingAlertEntity).find({
+      where: { tripId: In(loadIds), status: In(statuses) },
+      order: { openedAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  /** Alerts on every Loadsmart load (trip id = load id), newest first, with the load and its
+   *  shipper. */
+  async alertsOnLoadsmartLoads(statuses: string[], limit: number): Promise<LoadAlertRow[]> {
+    const { entities, raw } = await this.alertsOnLoads(statuses)
+      .addSelect('l.code', 'loadCode')
+      .addSelect('l.status', 'loadStatus')
+      .addSelect('l.route', 'loadRoute')
+      .addSelect('l.vehicleNumber', 'loadVehicleNumber')
+      .addSelect('l.elrNumber', 'loadLrNumber')
+      .addSelect('o.name', 'shipperName')
+      .leftJoin(OrganizationEntity, 'o', 'o.id = l.tenantId')
+      .orderBy('a.openedAt', 'DESC')
+      .limit(limit)
+      .getRawAndEntities<{
+        loadCode: string;
+        loadStatus: LoadStatus;
+        loadRoute: LoadRoute | null;
+        loadVehicleNumber: string | null;
+        loadLrNumber: string | null;
+        shipperName: string | null;
+      }>();
+    return entities.map((alert, index) => ({
+      alert,
+      load: {
+        id: alert.tripId!,
+        code: raw[index].loadCode,
+        status: raw[index].loadStatus,
+        route: raw[index].loadRoute,
+        vehicleNumber: raw[index].loadVehicleNumber,
+        lrNumber: raw[index].loadLrNumber,
+        shipperName: raw[index].shipperName,
+      },
+    }));
+  }
+
+  /** How many alerts in these statuses are on a Loadsmart load. */
+  countAlertsOnLoadsmartLoads(statuses: string[]): Promise<number> {
+    return this.alertsOnLoads(statuses).getCount();
+  }
+
+  private alertsOnLoads(statuses: string[]) {
+    return (
+      this.dataSource
+        .getRepository(TrackingAlertEntity)
+        .createQueryBuilder('a')
+        .innerJoin(LoadEntity, 'l', 'l.id = a.tripId AND l.route = :route', {
+          route: 'loadsmart' satisfies LoadRoute,
+        })
+        // Sourced through the console (as the desk and the load page need): a load only marked
+        // route=loadsmart, with no sourcing, has no page to open.
+        .innerJoin(LsSourcingEntity, 's', 's.loadId = l.id')
+        .where('a.status IN (:...statuses)', { statuses })
+    );
+  }
+
+  findTrackingAlert(alertId: string): Promise<TrackingAlertEntity | null> {
+    return this.dataSource.getRepository(TrackingAlertEntity).findOneBy({ id: alertId });
+  }
+
   async staffContacts(userIds: (string | null)[]) {
     const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
     if (!ids.length) return new Map<string, StaffContact>();

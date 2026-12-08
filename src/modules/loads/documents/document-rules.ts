@@ -15,13 +15,19 @@ export interface CurrentDocument {
   id: string;
   docType: LoadDocumentType;
   fileKey: string;
+  extracted?: Record<string, unknown> | null;
 }
+
+/** A goods invoice added after the first one: kept beside it, never the load's own column. */
+export const isAdditional = (doc: { extracted?: Record<string, unknown> | null }) =>
+  doc.extracted?.additional === true;
 
 export interface NewDocument {
   docType: LoadDocumentType;
   fileKey: string;
   version: number;
   supersedesId: string | null;
+  extracted?: Record<string, unknown>;
 }
 
 export interface DocumentPlan {
@@ -48,8 +54,12 @@ export function planDocumentChanges(
     return version;
   };
 
-  const single = (docType: LoadDocumentType, fileKey: string | null) => {
-    const existing = current.find((doc) => doc.docType === docType);
+  const single = (
+    docType: LoadDocumentType,
+    fileKey: string | null,
+    extracted?: Record<string, unknown>,
+  ) => {
+    const existing = current.find((doc) => doc.docType === docType && !isAdditional(doc));
     if (existing?.fileKey === fileKey) return;
     if (existing) plan.supersede.push(existing.id);
     if (fileKey) {
@@ -58,6 +68,7 @@ export function planDocumentChanges(
         fileKey,
         version: nextVersion(docType),
         supersedesId: existing?.id ?? null,
+        ...(extracted ? { extracted } : {}),
       });
     }
   };
@@ -83,8 +94,8 @@ export function planDocumentChanges(
     }
   }
   for (const extra of extras) {
-    if (!SET_DOCUMENT_TYPES.includes(extra.docType)) {
-      single(extra.docType, extra.fileKey);
+    if (!SET_DOCUMENT_TYPES.includes(extra.docType) && !extra.addToSet) {
+      single(extra.docType, extra.fileKey, extra.extracted);
       continue;
     }
     // A set: add the file unless it is already there.
@@ -97,6 +108,7 @@ export function planDocumentChanges(
         fileKey: extra.fileKey,
         version: nextVersion(extra.docType),
         supersedesId: null,
+        extracted: extra.addToSet ? { ...extra.extracted, additional: true } : extra.extracted,
       });
     }
   }

@@ -30,7 +30,7 @@ const dateTime = z.string().datetime({ offset: true });
 /** The IST calendar day of a moment, YYYY-MM-DD. */
 const istDate = (at: Date) => new Date(at.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
 /** Area-level parts of an address — the city and state stay as posted. */
-const addressArea = z
+export const addressArea = z
   .object({
     addressLine1: z.string().trim().min(1).max(255).optional(),
     areaLocality: z.string().trim().min(1).max(255).optional(),
@@ -65,12 +65,12 @@ function exactlyOne(values: unknown[]): boolean {
   return values.filter((value) => value !== undefined).length === 1;
 }
 
-const pickup = z
+export const pickup = z
   .object({ loadingPointId: uuid.optional(), newAddress: newAddress.optional() })
   .strict()
   .refine((p) => exactlyOne([p.loadingPointId, p.newAddress]), 'Pick a loading point or add one');
 
-const drop = z
+export const drop = z
   .object({
     customerDeliveryPointId: uuid.optional(),
     loadingPointId: uuid.optional(),

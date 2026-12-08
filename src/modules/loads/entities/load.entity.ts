@@ -37,6 +37,8 @@ import {
   SealStatus,
   SHORTAGE_OR_DAMAGE_STATUSES,
   ShortageOrDamageStatus,
+  ManualEtaTarget,
+  ManualLocation,
   TRACKING_SOURCES,
   TrackingSource,
 } from '../utils/loads.types';
@@ -520,6 +522,30 @@ export class LoadEntity {
 
   @Column({ name: 'partner_balance_paid_at', type: 'timestamptz', nullable: true })
   partnerBalancePaidAt!: Date | null;
+
+  @Column({ name: 'partner_advance_paid_at', type: 'timestamptz', nullable: true })
+  partnerAdvancePaidAt!: Date | null;
+
+  /** The truck left the loading point's geofence while the advance was unpaid: the load stayed
+   *  Loaded, and moves on (stamped with this time) once the advance is paid. */
+  @Column({ name: 'departed_pickup_at', type: 'timestamptz', nullable: true })
+  departedPickupAt!: Date | null;
+
+  @Column({ name: 'manual_eta_at', type: 'timestamptz', nullable: true })
+  manualEtaAt!: Date | null;
+
+  @Column({ name: 'manual_eta_target', type: 'varchar', length: 12, nullable: true })
+  manualEtaTarget!: ManualEtaTarget | null;
+
+  @Column({ name: 'manual_eta_set_by', type: 'uuid', nullable: true })
+  manualEtaSetBy!: string | null;
+
+  @Column({ name: 'manual_eta_set_at', type: 'timestamptz', nullable: true })
+  manualEtaSetAt!: Date | null;
+
+  /** The truck's location as Tracking last entered it (one Google Places pick). */
+  @Column({ name: 'manual_location', type: 'jsonb', nullable: true })
+  manualLocation!: ManualLocation | null;
 
   /** This load's own loading point, when the shipper changed it on the load page — null means the
    *  requisition's or posting's applies. See utils/load-origin.ts. */

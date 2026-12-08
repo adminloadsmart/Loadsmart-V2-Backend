@@ -747,7 +747,9 @@ describe('ops console access by team', () => {
           sourcing as never,
           settlement as never,
           // placement, approval, tracking, cs, receivables, payables, console, staff inbox, call log,
-          // placement board, shipper directory — unused here
+          // placement board, shipper directory, tracking location, tracking edit — unused here
+          {} as never,
+          {} as never,
           {} as never,
           {} as never,
           {} as never,
