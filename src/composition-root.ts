@@ -74,7 +74,11 @@ import { createDigests, digestJobs, scheduleDigests } from './modules/notificati
 import { createJobQueue } from './jobs/queue-registry';
 import { createGstVerificationWorker } from './modules/masters/gst/workers/gst-verification.worker';
 import { createVehicleVahanVerificationWorker } from './modules/masters/vehicle/workers/vehicle-vahan-verification.worker';
-import { VahanIpRateGate } from './modules/masters/vehicle/vahan-ip-rate-gate';
+import {
+  SARATHI_SLOT_KEY_PREFIX,
+  VahanIpRateGate,
+} from './modules/masters/vehicle/vahan-ip-rate-gate';
+import { createDriverSarathiVerificationWorker } from './modules/driver/workers/driver-sarathi-verification.worker';
 import {
   GstBackgroundVerification,
   GstTargetRecord,
@@ -1005,6 +1009,14 @@ export function buildContainer(dataSource: DataSource): Container {
       createVehicleVahanVerificationWorker(
         masters.vehicleVahanVerification,
         new VahanIpRateGate(redisManager),
+      ),
+      createDriverSarathiVerificationWorker(
+        driver.sarathiVerification,
+        new VahanIpRateGate(
+          redisManager,
+          env.sarathiVerificationRateLimitMs,
+          SARATHI_SLOT_KEY_PREFIX,
+        ),
       ),
       loads.loadRemindersWorker,
     ],

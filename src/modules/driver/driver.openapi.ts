@@ -649,9 +649,10 @@ export function registerDriverOpenApi(registry: OpenAPIRegistry): void {
         'aliases are accepted: Monthly Salary/Salary/Pay → salaryAmount, Bhatta/Daily Bhatta → ' +
         'bhattaPerDay, Health Insurance/Life Insurance, Blood → bloodGroup, Notes/Remarks/Comment ' +
         '→ note. Validates every row, checks for ' +
-        'drivers that already exist, and runs the Sarathi lookup for each valid row. Nothing is ' +
-        'saved. Each row comes back as ready | needs_review | invalid with errors, warnings, the ' +
-        'Sarathi result and, unless invalid, `data` — the onboardDriver body to send to ' +
+        'drivers that already exist, and makes no Sarathi call (licences are checked in the ' +
+        'background after import). Nothing is saved. Each row comes back as ready | invalid ' +
+        'with errors, warnings, `licenceCheck.status = pending` and, unless invalid, `data` — ' +
+        'the onboardDriver body to send to ' +
         'POST /drivers/import once the admin approves it.',
     ),
     request: {
@@ -689,8 +690,9 @@ export function registerDriverOpenApi(registry: OpenAPIRegistry): void {
       'Bulk upload, step 2. Saves the rows the admin approved on the preview — `drivers` is an ' +
         'array of onboardDriver bodies (the `data` of each preview row). Each driver is onboarded ' +
         'on its own, exactly like POST /drivers/onboard, so a bad row never blocks the others. ' +
-        'Sarathi results from the preview are reused for up to an hour instead of being paid for ' +
-        'again.',
+        'The licence is not looked up inline: each created driver is saved with a `pending` ' +
+        'licence check, which a background worker resolves against Sarathi (ULIP) at a ' +
+        'rate-limited pace — `licenceCheckQueued` counts them.',
     ),
     request: { body: json(driverValidators.importDrivers.shape.body) },
     responses: {

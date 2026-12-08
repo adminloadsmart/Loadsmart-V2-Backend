@@ -68,7 +68,6 @@ import { toIstDateString } from '../../shared/utils/ist-time';
 import { DEFAULT_LOCALE } from '../../shared/i18n/locales';
 import { buildDriverWorkbook } from './driver-export.mapper';
 import { DriverError } from './driver.errors';
-import { getCachedLicenceLookup, setCachedLicenceLookup } from './driver-licence-lookup-cache';
 import {
   BankAccountVerificationResult,
   IdfyClient,
@@ -825,22 +824,6 @@ export class DriverService {
     } catch (error) {
       rethrow(error, 'Failed to look up driving licence');
     }
-  }
-
-  /**
-   * checkDrivingLicence for the bulk-import preview. A genuine registry answer (one carrying
-   * `rawResponse`) is cached so onboardDriver can reuse it when the admin saves the approved rows;
-   * the "IDfy unusable" fallback is not, so the save retries a real lookup.
-   */
-  async checkDrivingLicenceForImport(
-    tenantId: string,
-    licenseNumber: string,
-    dateOfBirth: string,
-  ): Promise<SarathiDrivingLicenceResult> {
-    const result = await this.checkDrivingLicence(licenseNumber, dateOfBirth);
-    if (result.rawResponse)
-      await setCachedLicenceLookup(tenantId, licenseNumber, dateOfBirth, result);
-    return result;
   }
 
   /**
@@ -1800,6 +1783,7 @@ export class DriverService {
     actorId: string,
     actor: PermissionHolder,
     input: OnboardDriverInput,
+    options?: { queueLicenceVerification?: boolean },
   ): Promise<(DriverWithRelation | LimitedPendingDriver) & { profileReused: boolean }> {
     try {
       const {
@@ -1812,22 +1796,23 @@ export class DriverService {
       } = input;
 
       // The licence lookup runs here, server-side, rather than trusting a result the client sends —
-      // same as the bank check below and DriverIdentityService.completeRegistration. A result the
-      // bulk-import preview fetched (and cached) a moment ago is reused instead of paying for a
-      // second lookup. Outside the transaction, since the licence lookup can be slow and shouldn't
-      // hold it open.
-      const licenceLookup =
-        (await getCachedLicenceLookup(
-          tenantId,
-          driverInput.licenseNumber,
-          driverInput.dateOfBirth,
-        )) ??
-        (await this.dlVerificationClient.lookupDrivingLicence(
-          driverInput.licenseNumber,
-          driverInput.dateOfBirth,
-        ));
-      const licenceVerification: RecordVerificationInput =
-        licenceLookup.status === 'manual_review' && verification
+      // same as the bank check below and DriverIdentityService.completeRegistration. Outside the
+      // transaction, since the licence lookup can be slow and shouldn't hold it open. A bulk import
+      // skips it: the licence is saved `pending` and the 'sarathi-verification' worker checks it
+      // at the ULIP rate limit.
+      const licenceLookup = options?.queueLicenceVerification
+        ? null
+        : await this.dlVerificationClient.lookupDrivingLicence(
+            driverInput.licenseNumber,
+            driverInput.dateOfBirth,
+          );
+      const licenceVerification: RecordVerificationInput = !licenceLookup
+        ? {
+            verificationType: 'sarathi_dl',
+            verificationStatus: 'pending',
+            licenseNumber: driverInput.licenseNumber,
+          }
+        : licenceLookup.status === 'manual_review' && verification
           ? // Registry couldn't confirm it — keep the details staff typed in for manual review.
             { ...verification, licenseNumber: driverInput.licenseNumber }
           : toLicenceVerificationInput(licenceLookup, driverInput.licenseNumber);
@@ -1856,7 +1841,7 @@ export class DriverService {
           {
             ...driverInput,
             // Sarathi's name wins over a typed one; the typed one only covers a nameless lookup.
-            fullName: licenceLookup.holderName ?? driverInput.fullName,
+            fullName: licenceLookup?.holderName ?? driverInput.fullName,
             onboardingStep: appReady ? 'completed' : undefined,
           },
           manager,

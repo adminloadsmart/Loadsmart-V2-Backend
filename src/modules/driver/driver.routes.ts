@@ -24,7 +24,7 @@ export function createDriverRoutes(
   const canApprove = requirePermission(MASTERS_APPROVE);
   // Driver bank accounts — read and verified only by whoever pays drivers.
   const canPay = requirePermission(PAYMENTS_MANAGE);
-  // Throttles POST /drivers/verify-dl — it fans out to IDfy's paid Sarathi lookup. Same
+  // Throttles POST /drivers/verify-dl — it fans out to a ULIP SARATHI lookup. Same
   // createIpRateLimit + env-driven limit/window pattern as auth.routes.ts.
   const verifyDriverDlRateLimit = createIpRateLimit({
     keyPrefix: 'verify-dl',
