@@ -10,6 +10,7 @@ import {
   PRICE_FORM_FIELDS,
   RATE_FORM_FIELDS,
   RECEIVER_FORM_FIELDS,
+  PAYMENT_FORM_FIELDS,
   TRUCK_FORM_FIELDS,
   RATE_SUFFIX_MULTIPLIER,
   TYPED_RATE_RANGE,
@@ -18,6 +19,7 @@ import {
   OFFER_ACTIONS,
   OfferAction,
   RateFormReply,
+  PaymentFormReply,
   ReceiverFormReply,
   ReplyValueKind,
 } from '../messaging.types';
@@ -291,4 +293,42 @@ export function parseReceiverForm(response: Record<string, unknown> | null): Rec
       ? onlyDigits(String(rawPhone)).slice(-INDIAN_MOBILE_DIGITS)
       : '';
   return { name, phone: INDIAN_MOBILE_PATTERN.test(digits) ? digits : null };
+}
+
+/** The first download link in a Flow media answer: a link itself, or a media object / list of them
+ *  carrying `url`, `cdn_url`, `link` or `media_url`. */
+function mediaRefOf(value: unknown): string | null {
+  if (typeof value === 'string') return /^https?:\/\//i.test(value.trim()) ? value.trim() : null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const ref = mediaRefOf(item);
+      if (ref) return ref;
+    }
+    return null;
+  }
+  if (value && typeof value === 'object') {
+    for (const key of ['url', 'cdn_url', 'link', 'media_url']) {
+      const ref = mediaRefOf((value as Record<string, unknown>)[key]);
+      if (ref) return ref;
+    }
+  }
+  return null;
+}
+
+/** The payment form's answer (WhatsApp Flow ls_payment_form, LS_N_0091): the amount in rupees
+ *  ("1,25,000", "₹ 5000.50"), the UTR or reference, and the link to the proof when there is one. */
+export function parsePaymentForm(response: Record<string, unknown> | null): PaymentFormReply {
+  const rawAmount = response?.[PAYMENT_FORM_FIELDS.amount];
+  const rawUtr = response?.[PAYMENT_FORM_FIELDS.utr];
+  const amount =
+    typeof rawAmount === 'number'
+      ? rawAmount
+      : typeof rawAmount === 'string'
+        ? Number(rawAmount.replace(/[₹,\s]/g, ''))
+        : NaN;
+  return {
+    amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+    utr: typeof rawUtr === 'string' && rawUtr.trim() ? rawUtr.trim() : null,
+    proofRef: mediaRefOf(response?.[PAYMENT_FORM_FIELDS.proof]),
+  };
 }

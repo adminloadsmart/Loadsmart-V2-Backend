@@ -93,6 +93,19 @@ export class S3Adapter {
     }
   }
 
+  /** The object's bytes — for server-side work on a file (merging PDFs). */
+  async getObjectBytes(key: string): Promise<Uint8Array> {
+    try {
+      const result = await this.client.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      if (!result.Body) throw new Error('empty body');
+      return await result.Body.transformToByteArray();
+    } catch (error) {
+      this.wrapError(`Failed to read S3 object at key "${key}"`, error);
+    }
+  }
+
   // S3's DeleteObject is already idempotent (204 whether or not the key exists), so a caught
   // error here is a real infra failure (permissions, network), not a missing-key case — callers
   // that want a best-effort delete (purgeStalePending) catch this themselves rather than have it

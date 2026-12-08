@@ -33,7 +33,6 @@ import {
   ORIGINAL_POD_PENALTY_REPEAT_DAYS,
   ORIGINAL_POD_REMINDER_DAYS_BEFORE_DUE,
   PARTNER_PAYMENT_HEADS,
-  POD_ISSUE_LABELS,
   DOCUMENT_ID_VARIABLE,
   DRIVER_DOCUMENT_NAMES,
   EWB_CHECK_VARIABLE,
@@ -813,7 +812,13 @@ export class LoadPartyWhatsapp {
         notice,
         'LS_N_0114',
         recipient,
-        { load_id: load.code, issue_type: POD_ISSUE_LABELS[issue] ?? issue },
+        {
+          lr_no: valueOr(load.elrNumber),
+          from_area: notice.origin,
+          to_area: notice.destination,
+          vehicle_no: valueOr(load.vehicleNumber),
+          issue_type: ISSUE_TYPE_LABELS[issue] ?? issue,
+        },
         { once: true },
       );
     }
@@ -847,6 +852,10 @@ export class LoadPartyWhatsapp {
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
+      case 'invoice_issued':
+        return this.invoiceIssued(notice);
+      case 'payment_reminder':
+        return this.paymentReminder(notice);
       case 'delivery_point':
         return this.deliveryPoint(notice.tenantId, notice.loadId, notice.details);
       case 'eway_bill_at_risk':
@@ -861,6 +870,8 @@ export class LoadPartyWhatsapp {
           notice.docType,
           notice.reason,
         );
+      case 'original_pod_sent':
+        return this.originalPodSent(notice);
       case 'original_pod_received':
         return this.originalPodReceived(notice.tenantId, notice.loadId);
       case 'bid_received':
@@ -869,6 +880,82 @@ export class LoadPartyWhatsapp {
         return this.loadsmartBidSent(notice.tenantId, notice.loadId, notice.bidId);
       case 'check_failed':
         return this.checkFailed(notice.tenantId, notice.loadId, notice.failures);
+    }
+  }
+
+  /** LS_N_0090: Receivables issued the invoice and ticked WhatsApp — every shipper user gets the
+   *  invoice and the POD as one PDF, once each. */
+  private async invoiceIssued(
+    notice: Extract<LoadPartyNotice, { kind: 'invoice_issued' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    const headerDocument = {
+      link: await this.linkFile(notice.mergedFileKey),
+      filename: `Invoice ${notice.invoiceNumber}.pdf`,
+    };
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(
+        loadNotice,
+        'LS_N_0090',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(loadNotice.load.elrNumber),
+          invoice_no: notice.invoiceNumber,
+          amount: formatRupees(notice.amount),
+          due_date: notice.dueDate ? formatDueDate(new Date(notice.dueDate)) : '-',
+        },
+        { once: true, headerDocument },
+      );
+    }
+  }
+
+  /** LS_N_0091: Receivables tapped Remind shipper — every shipper user gets the invoice and the
+   *  POD as one PDF with a Record payment button. Not once-only: each tap is a reminder. */
+  /** LS_N_0092: Payables couriered the original POD to the shipper who needs the hard copy — to
+   *  the account's users with a phone, once each per load. */
+  private async originalPodSent(
+    notice: Extract<LoadPartyNotice, { kind: 'original_pod_sent' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(
+        loadNotice,
+        'LS_N_0092',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(loadNotice.load.elrNumber),
+          courier_name: valueOr(notice.courierName),
+          docket_no: valueOr(notice.docketNumber),
+        },
+        { once: true },
+      );
+    }
+  }
+
+  private async paymentReminder(
+    notice: Extract<LoadPartyNotice, { kind: 'payment_reminder' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    const headerDocument = {
+      link: await this.linkFile(notice.mergedFileKey),
+      filename: `Invoice ${notice.invoiceNumber}.pdf`,
+    };
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(
+        loadNotice,
+        'LS_N_0091',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(loadNotice.load.elrNumber),
+          invoice_no: notice.invoiceNumber,
+          amount: formatRupees(notice.amount),
+          due_date: notice.dueDate ? formatDueDate(new Date(notice.dueDate)) : '-',
+        },
+        { headerDocument },
+      );
     }
   }
 

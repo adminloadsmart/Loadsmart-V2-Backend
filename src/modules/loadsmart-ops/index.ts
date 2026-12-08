@@ -148,9 +148,16 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.storageService,
     deps.loadDocumentService,
   );
+  receivables.setNotificationTriggers(deps.notificationTriggers);
+  cs.setNotificationTriggers(deps.notificationTriggers);
+  shipper.setClaimAcceptor((tenantId, actorId, loadId) => cs.accept(tenantId, actorId, loadId));
+  shipper.setOriginalPodReceiver((tenantId, actorId, loadId) =>
+    receivables.markOwnOriginalPodReceived(tenantId, actorId, loadId),
+  );
   if (deps.partyNotifier) {
     tracking.setPartyNotifier(deps.partyNotifier);
     payables.setPartyNotifier(deps.partyNotifier);
+    receivables.setPartyNotifier(deps.partyNotifier);
   }
 
   // Cross-team read views: All loads, Super Admin approvals, analytics, live map.

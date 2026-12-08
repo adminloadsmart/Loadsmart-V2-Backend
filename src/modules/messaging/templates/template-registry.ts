@@ -451,6 +451,47 @@ export const TEMPLATE_REGISTRY = {
       '🔗 Track it live below, no login needed.',
     buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
+  // LS_N_0090 — Receivables issued the invoice and ticked WhatsApp: every shipper user gets the
+  // invoice and the POD as one PDF (the document header, "Invoice {{invoice_no}}.pdf"; MSG91
+  // ls_n_0090_invoice_ready, named parameters; replaces the old ls_n_0090 — it must not be sent).
+  // No button: the PDF is the message. `action` like LS_N_0080: the artifact sends it on WhatsApp.
+  LS_N_0090: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'invoice_no', 'amount', 'due_date'],
+    catalogParameterNames: true,
+    body:
+      '🧾 *Invoice ready*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🧾 Invoice: {{invoice_no}}\n' +
+      '💰 Amount: ₹{{amount}}\n' +
+      '⏰ Due on: {{due_date}}\n\n' +
+      'The invoice and the POD are attached as one PDF.',
+    headerDocument: true,
+  },
+  // LS_N_0091 — Receivables tapped Remind shipper on a due or overdue invoice: every shipper user
+  // gets the payment reminder with the invoice and POD as one PDF header ("Invoice {{invoice_no}}.pdf";
+  // MSG91 ls_n_0091_payment_reminder, named parameters; replaces the old ls_n_0091 — it must not be
+  // sent). Record payment opens ls_payment_form (amount, UTR, proof). Sent only on that tap.
+  LS_N_0091: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'invoice_no', 'amount', 'due_date'],
+    catalogParameterNames: true,
+    body:
+      '🔔 *Payment reminder*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🧾 Invoice: {{invoice_no}}\n' +
+      '💰 Amount: ₹{{amount}}\n' +
+      '⏰ Due on: {{due_date}}\n\n' +
+      "The invoice and POD are attached. If you've paid, share the UTR so we can match it.",
+    headerDocument: true,
+    buttons: [{ title: 'Record payment', flow: true }],
+  },
   // LS_N_0081 — In-transit for unloading with no unloading contact or appointment: every shipper
   // user is asked for the receiver (MSG91 ls_n_0081_add_receiver, named parameters; replaces the
   // old ls_n_0081). Add contact opens ls_receiver_form (receiver_name, receiver_phone); its submit
@@ -920,13 +961,37 @@ export const TEMPLATE_REGISTRY = {
     variables: ['from_area', 'to_area'],
     body: "The load {{from_area}} to {{to_area}} is now filled. Thanks for your rate. We'll send you more loads on this route.",
   },
+  LS_N_0092: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'courier_name', 'docket_no'],
+    catalogParameterNames: true,
+    body:
+      '📬 *Original POD on its way*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '🚚 Courier: {{courier_name}}\n' +
+      '🔢 Docket: {{docket_no}}\n\n' +
+      'Tap Mark received once you have it.',
+    // Not handled on WhatsApp yet: a tap gets "the team will check". Mark received works in the app.
+    buttons: [{ title: 'Mark received' }],
+  },
   LS_N_0114: {
     audience: BROKER,
     intent: 'update',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'issue_type'],
-    body: "Load {{load_id}} was delivered with {{issue_type}} noted on the POD. Your balance is on hold until it's settled. Our team will call you.",
+    // No load ID in the text: brokers know a load by its route and truck. The load id travels in
+    // the message metadata only.
+    variables: ['lr_no', 'from_area', 'to_area', 'vehicle_no', 'issue_type'],
+    body:
+      '⚠️ *Issue noted on delivery*\n\n' +
+      '🧾 LR: *{{lr_no}}*\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '🔎 Issue: {{issue_type}}\n\n' +
+      "Your balance is on hold until it's settled. Our team will call you.",
   },
 } as const satisfies Record<string, TemplateDefinition>;
 

@@ -88,6 +88,11 @@ export const REPLY_TEXTS = {
   // The receiver form came without a name or a 10-digit mobile.
   receiverFormNotReadable:
     "Sorry, we couldn't save that. Tap Add contact again and enter the receiver's name and 10-digit mobile.",
+  // LS_N_0091's payment form (artifact wording): saved, waiting to be matched.
+  paymentSaved: "Thanks, we've recorded your payment. We'll match it and confirm shortly.",
+  // The payment form came without an amount or a UTR.
+  paymentFormNotReadable:
+    "Sorry, we couldn't record that. Tap Record payment again and enter the amount and the UTR or reference.",
   // The truck form (ls_truck_form) on LS_N_0120 came without a truck number we can read.
   truckFormNotReadable:
     "Sorry, we couldn't read that truck number. Tap Accept again and enter it, for example MH12AB1234.",

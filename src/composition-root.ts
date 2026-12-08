@@ -1,4 +1,9 @@
-import { WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS } from './modules/storage/storage.constants';
+import { ORG_ADMIN_ROLE } from './shared/constants/roles';
+import { istDateOf } from './modules/loads/verification/verification-rules';
+import {
+  EMAIL_ATTACHMENT_LINK_EXPIRY_SECONDS,
+  WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS,
+} from './modules/storage/storage.constants';
 import { TemplatesRepository } from './modules/notifications/templates/templates.repository';
 import { Router, RequestHandler } from 'express';
 import { DataSource } from 'typeorm';
@@ -188,6 +193,9 @@ export function buildContainer(dataSource: DataSource): Container {
   // Standalone — built before auth because the post-submission organization photo endpoint
   // validates an already-confirmed tenant-owned upload through storage.service.
   const storage = createStorageModule(dataSource);
+  // LS_N_0090 — emails carry files (the invoice and POD PDFs) as signed links MSG91 fetches.
+  notifications.emailAttachmentLinks.link = (fileKey) =>
+    storage.service.getPresignedDownloadUrlForKey(fileKey, EMAIL_ATTACHMENT_LINK_EXPIRY_SECONDS);
 
   // No cross-module deps of its own — owns the organization/organization-document/referral-code
   // schema. Built before auth: auth.service.ts orchestrates org onboarding on top of these
@@ -527,6 +535,22 @@ export function buildContainer(dataSource: DataSource): Container {
       // Generic in-app card for stage moves without a type of their own (spec p.30).
       'load.stage_changed': loadAlertResolvers.stageChanged,
       'load.closed': loadAlertResolvers.loadClosed,
+      // LS_N_0090 — Receivables issued the invoice on a Loadsmart load.
+      'load.invoice_ready': loadAlertResolvers.invoiceReady,
+      // LS_N_0089 — CS marked the claim resolved: the shipper accepts (and 24 h / 72 h reminders).
+      'load.accept_resolution': loadAlertResolvers.acceptResolution,
+      'load.accept_resolution_reminder': loadAlertResolvers.acceptResolution,
+      // LS_N_0088 — Tracking approved the POD with an issue noted (Loadsmart loads).
+      'load.delivered': loadAlertResolvers.delivered,
+      'load.waiting_original_pod': loadAlertResolvers.waitingOriginalPod,
+      'load.original_pod_sent': loadAlertResolvers.originalPodSent,
+      'load.original_pod_sent_reminder': loadAlertResolvers.originalPodSent,
+      'load.delivery_issue': loadAlertResolvers.deliveryIssue,
+      // LS_N_0091 — Receivables tapped Remind shipper on a due or overdue invoice.
+      'load.payment_reminder': loadAlertResolvers.paymentReminder,
+      'load.payment_overdue_reminder': loadAlertResolvers.paymentReminder,
+      // LS_N_0093 — Receivables matched a payment (advance or invoice) on a Loadsmart load.
+      'load.payment_matched': loadAlertResolvers.paymentMatched,
       'load.upload_pod': loadAlertResolvers.uploadPod,
       'load.upload_pod_reminder': loadAlertResolvers.uploadPod,
       'load.upload_transporter_invoice': loadAlertResolvers.uploadTransporterInvoice,
@@ -718,6 +742,37 @@ export function buildContainer(dataSource: DataSource): Container {
     shipperBids: loads.loadBidService,
     driverDocuments: loads.whatsappResubmissionService,
     receiverContacts: loads.loadService,
+    // LS_N_0091 — the WhatsApp payment form reports the payment like the app's Record payment.
+    paymentReports: {
+      reportInvoicePayment: async (input) => {
+        const proofFile = input.proof
+          ? await storage.service.uploadTenantFile(
+              input.tenantId,
+              input.actorId,
+              {
+                purpose: 'loads/payment-proof',
+                fileName: input.proof.fileName,
+                mimeType: input.proof.mimeType,
+                sizeBytes: input.proof.bytes.length,
+              },
+              input.proof.bytes,
+            )
+          : null;
+        const payment = await loads.loadPaymentService.recordBalance(
+          input.tenantId,
+          input.actorId,
+          ORG_ADMIN_ROLE,
+          input.loadId,
+          {
+            utrReference: input.utrReference,
+            proofFileKey: proofFile?.key,
+            paymentDate: istDateOf(new Date()),
+          },
+        );
+        // The payment is for what is open on the invoice; the form's amount is only compared.
+        return { amountDue: Number(payment.amount) };
+      },
+    },
   });
   // LS_N_0081 — the in-app reminder goes with the WhatsApp one, 4 h before the ETA.
   loadNotices.setReceiverReminderHook((tenantId, loadId) =>
