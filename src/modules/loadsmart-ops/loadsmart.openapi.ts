@@ -387,12 +387,21 @@ const ROWS: Row[] = [
   },
   {
     method: 'post',
-    path: `${OPS}/placement/loads/{sourcingId}/shipper-bid/accept-price`,
-    op: 'loadsmart.placementAcceptShipperPrice',
+    path: `${OPS}/placement/loads/{sourcingId}/shipper-bid/ask-broker`,
+    op: 'loadsmart.placementAskBroker',
     permissions: [LS_PLACEMENT],
-    schema: v.sourcing,
+    schema: v.placementAskBroker,
     description:
-      'Accept ₹X: accepts the price the shipper asked with Negotiate, the same as his own Accept — the load moves to Truck and driver and the broker gets LS_N_0107. Below the floor: 409 `below_floor` until Super Admin approves (kind shipper_price).',
+      "Ask the broker, on the shipper's Negotiate price: offers the broker behind Loadsmart's bid a lower `rate` (trip total; default the shipper's price less the central margin, rounded down to ₹100) on WhatsApp (PLC-05, Accept / Decline). Must be below his bid. Placement never accepts the shipper's price for him: once the broker agrees, Send to shipper sends the revised bid and only the shipper's own Accept moves the load on. Returns { rate, currentRate, shipperPrice, sentAt, whatsapp }.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/shipper-bid/broker-answer`,
+    op: 'loadsmart.placementBrokerAnswer',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementBrokerAnswer,
+    description:
+      "The broker's answer to Ask the broker, recorded after a call (`agreed`). Agreed moves his bid to the offered rate (in his history); declined leaves it. His PLC-05 tap on WhatsApp records the same by itself. 409 when no offer waits on him.",
   },
   {
     method: 'post',

@@ -66,6 +66,14 @@ export class LsPartnerBidEntity {
   @Column({ name: 'broker_counter_sent_by', type: 'uuid', nullable: true })
   brokerCounterSentBy!: string | null;
 
+  /** The broker's answer to Placement's offer: agreed (his bid moved to the offered rate) or
+   *  declined. Null while it waits. */
+  @Column({ name: 'broker_counter_answer', type: 'varchar', length: 10, nullable: true })
+  brokerCounterAnswer!: 'agreed' | 'declined' | null;
+
+  @Column({ name: 'broker_counter_answered_at', type: 'timestamptz', nullable: true })
+  brokerCounterAnsweredAt!: Date | null;
+
   @Column({ name: 'entered_by', type: 'uuid', nullable: true })
   enteredBy!: string | null;
 

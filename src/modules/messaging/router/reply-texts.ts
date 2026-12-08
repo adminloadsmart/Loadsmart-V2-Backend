@@ -84,6 +84,10 @@ export const REPLY_TEXTS = {
   bidLocked:
     "You've used all 3 changes to your bid on WhatsApp, so it's locked. Loadsmart will call you to discuss.",
   /** BID-T7 — No, keep my bid. */
+  // PLC-05 (Ask the broker): his answer to Placement's lower rate.
+  brokerCounterAgreed: (rate: number) =>
+    `Thanks. Your rate for this load is now ₹${Math.round(rate).toLocaleString('en-IN')}. We'll confirm once the shipper accepts.`,
+  brokerCounterDeclined: "Okay, we'll keep your bid as it is.",
   bidKept:
     "Okay, we'll keep your bid as it is. We won't send you more position updates for this load.",
   rateRequestRejected: 'Noted. Thanks for letting us know.',

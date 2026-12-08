@@ -28,6 +28,12 @@ import {
 } from './placement-offer';
 import { lowestPriceAllowed, marginPercent, marginView, MarginSettings } from './placement-pricing';
 
+/** "Ask the broker": the rate offered him by default — the shipper's price less the central
+ *  margin, rounded down to ₹100 (₹39,000 at 5% → ₹37,050 → ₹37,000), so the margin holds. */
+export function brokerAskDefault(shipperPrice: number, settings: MarginSettings): number {
+  return Math.floor((shipperPrice * (1 - settings.centralMarginPercent / 100)) / 100) * 100;
+}
+
 /** Statuses where Loadsmart's bid may be sent (a broker has bid; nothing accepted yet). */
 const OFFER_STATUSES = [
   'collecting_bids',
@@ -80,7 +86,7 @@ export type CallRateNotifier = (event: {
  * Placement console v2 — everything between a broker's rate and the shipper's acceptance (spec
  * steps 6–7, ADM-PLC-011 send bar, 012, 023, 028): sending Loadsmart's bid (one at a time, a
  * Vahan-cleared truck, a reason when not P1, the margin floor), Super Admin's floor approvals,
- * accepting the shipper's Negotiate price, Log shipper call (a revised rate is his acceptance and
+ * Ask the broker on the shipper's Negotiate price, Log shipper call (a revised rate is his acceptance and
  * sends LS_N_0137), his dispute of it, and the bid thread.
  */
 export class LsPlacementOfferService extends LsServiceBase {
@@ -175,6 +181,13 @@ export class LsPlacementOfferService extends LsServiceBase {
         { floorChecked: true },
       );
       if (check.approvalId) await this.useApproval(check.approvalId);
+      // The broker's answer to Ask the broker is spent on this version.
+      if (bid.brokerCounterSentAt) {
+        await this.repository.partnerBids.update(
+          { id: bid.id },
+          LsSourcingService.NO_BROKER_COUNTER,
+        );
+      }
       // A new bid starts a new conversation: an earlier call rate no longer stands.
       await this.repository.updateSourcing(sourcingId, {
         callRate: null,
@@ -380,44 +393,83 @@ export class LsPlacementOfferService extends LsServiceBase {
 
   // --- The shipper's Negotiate price (ADM-PLC-012) ---------------------------------------------
 
-  /** "Accept ₹X (accepts his price; same as his own Accept)". Below the floor it needs Super
-   *  Admin's approval first. */
-  async acceptShipperPrice(actorId: string, sourcingId: string) {
+  /** "Ask the broker" (the shipper's Negotiate price): Placement doesn't accept the shipper's
+   *  price for him — only his own Accept moves the load on. Instead Placement offers the broker
+   *  behind Loadsmart's bid a lower rate (by default the shipper's price less the margin) on
+   *  WhatsApp (PLC-05). His answer comes back on his bid; then Placement sends the revised bid
+   *  at the shipper's price and the shipper accepts it in his app. */
+  async askBroker(actorId: string, sourcingId: string, input: { rate?: number }) {
     try {
       const sourcing = await this.assertSourcing(sourcingId);
       const live = await this.liveLoadsmartBid(sourcing);
       if (live.counterStatus !== 'pending' || !live.counterRate) {
         throw new ConflictError("The shipper hasn't asked for a price on Loadsmart's bid");
       }
-      const partnerBid = await this.partnerBidWithShipper(sourcing);
-      const price = this.tripOf(live.counterRate, sourcing.load);
-      const check = await this.checkFloor(
-        sourcing,
-        price,
-        this.tripOf(partnerBid.rate, sourcing.load),
+      const partnerBid = await this.partnerBidOn(sourcingId, live.lsPartnerBidId ?? '');
+      const asked = this.tripOf(live.counterRate, sourcing.load);
+      const currentRate = this.tripOf(partnerBid.rate, sourcing.load);
+      const margins = await this.marginsOf(sourcing.load);
+      const rate = input.rate ?? brokerAskDefault(asked, margins);
+      if (!(rate > 0)) throw new ValidationError('Enter the rate to offer the broker');
+      if (rate >= currentRate) {
+        throw new ConflictError(
+          `${partnerBid.partner.name} is already at ₹${currentRate.toLocaleString('en-IN')} — offer him less than that`,
+        );
+      }
+      const now = this.now();
+      await this.repository.partnerBids.update(
+        { id: partnerBid.id },
         {
-          kind: 'shipper_price',
-          partnerBidId: partnerBid.id,
+          brokerCounterRate: String(rate),
+          brokerCounterSentAt: now,
+          brokerCounterSentBy: actorId,
+          brokerCounterAnswer: null,
+          brokerCounterAnsweredAt: null,
         },
       );
-      await this.bids.answerCounter(
-        sourcing.tenantId,
-        actorId,
-        sourcing.loadId,
-        live.id,
-        { accepted: true },
-        true,
-      );
-      await this.acceptForShipper(sourcing, actorId, live.id);
-      if (check.approvalId) await this.useApproval(check.approvalId);
-      await this.step(sourcing, actorId, 'offer.accepted', 'LS_BID_WON', {
-        by: 'placement',
-        price,
-        floorApprovalId: check.approvalId ?? null,
+      const whatsapp = await this.bidding.sendBrokerCounter(sourcingId, partnerBid, {
+        rate,
+        currentRate,
       });
-      return { price, accepted: true };
+      await this.step(sourcing, actorId, 'broker.counter_asked', 'LS_BID_SENT', {
+        partnerId: partnerBid.partnerId,
+        partnerName: partnerBid.partner.name,
+        shipperPrice: asked,
+        currentRate,
+        rate,
+        marginPercent: marginPercent(asked, rate),
+        whatsapp: whatsapp.status,
+      });
+      return { rate, currentRate, shipperPrice: asked, sentAt: now, whatsapp };
     } catch (error) {
-      rethrow(error, "Failed to accept the shipper's price");
+      rethrow(error, 'Failed to ask the broker');
+    }
+  }
+
+  /** The broker's answer to "Ask the broker", recorded by Placement after a call (his WhatsApp
+   *  tap records it by itself). Agreed moves his bid to the offered rate. */
+  async recordBrokerAnswer(actorId: string, sourcingId: string, input: { agreed: boolean }) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      const live = await this.liveLoadsmartBid(sourcing);
+      const partnerBid = await this.partnerBidOn(sourcingId, live.lsPartnerBidId ?? '');
+      const answered = await this.sourcingService.answerBrokerCounter(
+        sourcingId,
+        partnerBid.partnerId,
+        input.agreed,
+        actorId,
+        'phone',
+      );
+      if (!answered) {
+        throw new ConflictError(
+          partnerBid.brokerCounterAnswer
+            ? 'The broker has already answered'
+            : "Ask the broker first — there's no offer waiting on him",
+        );
+      }
+      return answered;
+    } catch (error) {
+      rethrow(error, "Failed to record the broker's answer");
     }
   }
 
@@ -660,9 +712,44 @@ export class LsPlacementOfferService extends LsServiceBase {
           id: In(bids.map((bid) => bid.lsPartnerBidId).filter(Boolean) as string[]),
         })
       : [];
+    // Each version keeps the broker rate it was priced on: his rate history up to when it went
+    // (Ask the broker can move his bid lower afterwards); his bid now when there is no history.
+    const history = partnerBids.length
+      ? await this.repository.partnerBidResponses.find({
+          where: {
+            sourcingId,
+            partnerId: In([...new Set(partnerBids.map((row) => row.partnerId))]),
+            response: 'bid',
+          },
+          order: { createdAt: 'ASC' },
+        })
+      : [];
     const brokerRateOf = (bid: LoadBidEntity) => {
       const partnerBid = partnerBids.find((row) => row.id === bid.lsPartnerBidId);
-      return partnerBid ? this.tripOf(partnerBid.rate, load) : null;
+      if (!partnerBid) return null;
+      const then = history.filter(
+        (row) =>
+          row.partnerId === partnerBid.partnerId &&
+          row.rate !== null &&
+          row.createdAt.getTime() <= bid.createdAt.getTime() + 1000,
+      );
+      const rate = then.length ? then[then.length - 1].rate! : partnerBid.rate;
+      return this.tripOf(rate, load);
+    };
+    const brokerAskOf = (bid: LoadBidEntity) => {
+      const partnerBid = partnerBids.find((row) => row.id === bid.lsPartnerBidId);
+      if (!partnerBid?.brokerCounterRate || !partnerBid.brokerCounterSentAt) return null;
+      if (bid.counterStatus !== 'pending') return null;
+      const rate = Number(partnerBid.brokerCounterRate);
+      const asked = bid.counterRate ? this.tripOf(bid.counterRate, load) : null;
+      return {
+        rate,
+        sentAt: partnerBid.brokerCounterSentAt,
+        answer: partnerBid.brokerCounterAnswer ?? 'pending',
+        answeredAt: partnerBid.brokerCounterAnsweredAt,
+        // The margin at the shipper's price once the broker is at this rate.
+        margin: asked === null ? null : marginOf(asked, rate, margins),
+      };
     };
     const versions = bids.length;
     return {
@@ -676,6 +763,13 @@ export class LsPlacementOfferService extends LsServiceBase {
           price,
           // The broker behind this version: "Send revised bid" and "Call the broker".
           partnerId: partnerBids.find((row) => row.id === bid.lsPartnerBidId)?.partnerId ?? null,
+          partnerBidId: bid.lsPartnerBidId,
+          // His bid now — lower than `brokerRate` once he agreed to Ask the broker.
+          brokerRateNow: (() => {
+            const partnerBid = partnerBids.find((row) => row.id === bid.lsPartnerBidId);
+            return partnerBid ? this.tripOf(partnerBid.rate, load) : null;
+          })(),
+          brokerAsk: brokerAskOf(bid),
           brokerRate,
           vehicleNumber: bid.vehicleNumber,
           status:
@@ -699,6 +793,8 @@ export class LsPlacementOfferService extends LsServiceBase {
                   margin: brokerRate === null ? null : marginOf(asked, brokerRate, margins),
                   lowestAllowed:
                     brokerRate === null ? null : lowestPriceAllowed(brokerRate, margins),
+                  // What Ask the broker offers him by default.
+                  brokerAskDefault: brokerAskDefault(asked, margins),
                 },
         };
       }),

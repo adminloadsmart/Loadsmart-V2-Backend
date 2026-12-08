@@ -951,10 +951,12 @@ export class LsSourcingService extends LsServiceBase {
   }
 
   /** The broker-counter fields on a partner bid, cleared. */
-  private static readonly NO_BROKER_COUNTER = {
+  static readonly NO_BROKER_COUNTER = {
     brokerCounterRate: null,
     brokerCounterSentAt: null,
     brokerCounterSentBy: null,
+    brokerCounterAnswer: null,
+    brokerCounterAnsweredAt: null,
   };
 
   /** The shipper countered one of Loadsmart's bids — the step goes on the timeline for
@@ -1189,7 +1191,8 @@ export class LsSourcingService extends LsServiceBase {
     sourcing: LsSourcingEntity,
     partnerBid: LsPartnerBidEntity,
     tripRate: number,
-    actorId: string,
+    actorId: string | null,
+    channel: 'manual_entry' | 'phone' | 'whatsapp' = 'manual_entry',
   ): Promise<LsPartnerBidEntity> {
     const rate = tripToLoadRate(
       tripRate,
@@ -1206,13 +1209,71 @@ export class LsSourcingService extends LsServiceBase {
         partnerId: partnerBid.partnerId,
         response: 'bid',
         rate: String(rate),
-        channel: 'manual_entry',
+        channel,
         note: "Agreed to the shipper's counter",
         vehicleNumber: null,
         enteredBy: actorId,
       }),
     );
     return saved;
+  }
+
+  /** "Ask the broker" answered (Placement console v2): the broker behind Loadsmart's bid agreed
+   *  to Placement's lower rate — his bid moves to it, with the change in his history — or
+   *  declined. From his PLC-05 tap (`channel` whatsapp, no actor) or Placement after a call.
+   *  Null when no offer of Placement's waits on him. */
+  async answerBrokerCounter(
+    sourcingId: string,
+    partnerId: string,
+    agreed: boolean,
+    actorId: string | null,
+    channel: 'phone' | 'whatsapp',
+  ): Promise<{ rate: number; agreed: boolean } | null> {
+    const sourcing = await this.assertSourcing(sourcingId);
+    const partnerBid = await this.repository.partnerBids.findOne({
+      where: { sourcingId, partnerId, status: In(['received', 'sent']) },
+      relations: { partner: true },
+    });
+    if (!partnerBid?.brokerCounterRate || !partnerBid.brokerCounterSentAt) return null;
+    if (partnerBid.brokerCounterAnswer) return null;
+    const rate = Number(partnerBid.brokerCounterRate);
+    const now = this.now();
+    const current = agreed
+      ? await this.reviseBrokerRateForCounter(sourcing, partnerBid, rate, actorId, channel)
+      : partnerBid;
+    await this.repository.partnerBids.update(
+      { id: current.id },
+      { brokerCounterAnswer: agreed ? 'agreed' : 'declined', brokerCounterAnsweredAt: now },
+    );
+    await this.step(
+      sourcing,
+      actorId,
+      agreed ? 'broker.counter_agreed' : 'broker.counter_declined',
+      'LS_PARTNER_BID_RECORDED',
+      { partnerId, partnerName: partnerBid.partner?.name ?? null, rate, channel },
+    );
+    return { rate, agreed };
+  }
+
+  /** PLC-05's Accept / Decline from WhatsApp, by load: null when no offer waits on him. */
+  async answerBrokerCounterFromWhatsapp(
+    loadId: string,
+    partnerId: string,
+    agreed: boolean,
+  ): Promise<{ rate: number; agreed: boolean; loadCode: string } | null> {
+    const sourcing = await this.repository.sourcings.findOne({
+      where: { loadId },
+      relations: { load: true },
+    });
+    if (!sourcing) return null;
+    const answered = await this.answerBrokerCounter(
+      sourcing.id,
+      partnerId,
+      agreed,
+      null,
+      'whatsapp',
+    );
+    return answered ? { ...answered, loadCode: sourcing.load.code } : null;
   }
 
   /** "Send to shipper" for several broker bids at once — each goes as its own Loadsmart bid,

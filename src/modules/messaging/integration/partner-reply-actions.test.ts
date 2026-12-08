@@ -69,6 +69,9 @@ class FakeBoard implements PartnerBoardGateway {
   async openBoardLoads() {
     return this.loads;
   }
+  async answerBrokerCounterFromWhatsapp() {
+    return null;
+  }
   async findLivePartnerBid(sourcingId: string, partnerId: string) {
     return this.live.get(`${sourcingId}|${partnerId}`) ?? null;
   }

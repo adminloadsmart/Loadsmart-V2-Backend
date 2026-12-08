@@ -376,6 +376,21 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
     }
   }
 
+  // --- Ask the broker (PLC-05) ---------------------------------------------------------------
+
+  /** Sends PLC-05 — Placement's lower rate — to the broker behind Loadsmart's bid. Never throws
+   *  on a WhatsApp failure: the result says whether it went. */
+  async sendBrokerCounter(
+    sourcingId: string,
+    bid: LsPartnerBidEntity,
+    values: { rate: number; currentRate: number },
+  ): Promise<{ status: 'sent' | 'failed'; failReason: string | null }> {
+    if (!this.messenger) return { status: 'failed', failReason: 'WhatsApp is not set up' };
+    const offer = await this.sourcingService.boardOfferFor(sourcingId);
+    const sent = await this.messenger.counterToBroker(offer, partnerOf(bid), values);
+    return { status: sent.status, failReason: sent.failReason };
+  }
+
   // --- Verify a bid's truck by hand (doc: "When Vahan is down, Verified by hand") ------------
 
   /** "When Vahan or Sarathi is down or has no record, Placement can mark Verified by hand with a

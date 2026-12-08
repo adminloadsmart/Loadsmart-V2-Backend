@@ -144,12 +144,20 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.sourcing),
     asyncHandler(c.placementShipperBid),
   );
+  // Ask the broker on the shipper's Negotiate price (Placement never accepts it for him).
   router.post(
-    '/placement/loads/:sourcingId/shipper-bid/accept-price',
+    '/placement/loads/:sourcingId/shipper-bid/ask-broker',
     team(LS_PLACEMENT),
-    validate(v.sourcing),
+    validate(v.placementAskBroker),
     c.placementOwner('sourcing'),
-    asyncHandler(c.placementAcceptShipperPrice),
+    asyncHandler(c.placementAskBroker),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-bid/broker-answer',
+    team(LS_PLACEMENT),
+    validate(v.placementBrokerAnswer),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementBrokerAnswer),
   );
   router.post(
     '/placement/loads/:sourcingId/shipper-bid/reject-price',

@@ -277,6 +277,14 @@ export const loadsmartValidators = {
         }
       }),
   }),
+  placementAskBroker: z.object({
+    params: sourcingParams,
+    body: z.object({ rate: money.positive().max(10_000_000).optional() }).strict(),
+  }),
+  placementBrokerAnswer: z.object({
+    params: sourcingParams,
+    body: z.object({ agreed: z.boolean() }).strict(),
+  }),
   placementMinCut: z.object({
     params: sourcingParams,
     body: z.object({ amount: money.positive().max(100_000).nullable() }).strict(),

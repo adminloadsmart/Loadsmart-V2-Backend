@@ -12,7 +12,7 @@ import { formatFullAddress, formatReportingTime, formatTruckType } from './offer
 const rupees = (amount: number) => Math.round(amount).toLocaleString('en-IN');
 
 /**
- * Placement console v2's WhatsApp to brokers (BID-T5, BID-T8, PLC-01, PLC-03, PLC-04). Each goes
+ * Placement console v2's WhatsApp to brokers (BID-T5, BID-T8, PLC-01, PLC-03, PLC-04, PLC-05). Each goes
  * against the load and the broker, so a tap or form reply routes back to his bid. While a template
  * has no approved MSG91 name the send is logged as not configured (release is not held — Q12);
  * one with buttons goes as session buttons inside the 24-h window. Never throws.
@@ -45,6 +45,20 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
     return this.send(offer, partner, 'BID_T8', false, {
       origin: offer.pickupLabel,
       destination: offer.dropLabel,
+      rate: rupees(values.rate),
+    });
+  }
+
+  counterToBroker(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: { rate: number; currentRate: number },
+  ): Promise<RequirementSendResult> {
+    return this.send(offer, partner, 'PLC_05', true, {
+      origin: offer.pickupLabel,
+      destination: offer.dropLabel,
+      reporting_time: formatReportingTime(offer.pickupAt),
+      current_rate: rupees(values.currentRate),
       rate: rupees(values.rate),
     });
   }

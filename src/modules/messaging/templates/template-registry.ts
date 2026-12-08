@@ -1045,6 +1045,28 @@ export const TEMPLATE_REGISTRY = {
       'You can give or update your rate.',
     buttons: [{ title: 'Give or update rate', action: 'give_rate', flow: true }],
   },
+  // PLC-05 — "Ask the broker": the shipper asked a lower price, so Placement offers the broker
+  // behind Loadsmart's bid a lower rate (the shipper's price less the margin). Never the shipper's
+  // price. Accept moves his bid to this rate; Decline keeps his bid as it is.
+  PLC_05: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'reporting_time', 'current_rate', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '🤝 *Can you do this rate?*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Your bid: ₹{{current_rate}}\n' +
+      '✅ Our offer: *₹{{rate}}*\n\n' +
+      'The load is yours at this rate. Tap Accept to take it, or Decline to keep your bid.',
+    buttons: [
+      { title: 'Accept', action: 'accept' },
+      { title: 'Decline', action: 'reject' },
+    ],
+  },
 } as const satisfies Record<string, TemplateDefinition>;
 
 export type TemplateKey = keyof typeof TEMPLATE_REGISTRY;

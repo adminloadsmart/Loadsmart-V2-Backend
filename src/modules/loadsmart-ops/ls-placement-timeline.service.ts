@@ -45,6 +45,11 @@ const BID_STEPS = new Set([
   'min_cut.set',
   'broker_added',
   'broker_removed',
+  // Ask the broker on the shipper's Negotiate price, and a bid truck verified by hand.
+  'broker.counter_asked',
+  'broker.counter_agreed',
+  'broker.counter_declined',
+  'truck.verified_by_hand',
 ]);
 const WHATSAPP_STEPS = new Set([
   'requirement_sent',

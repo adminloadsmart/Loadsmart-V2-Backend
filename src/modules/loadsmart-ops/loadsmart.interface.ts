@@ -364,6 +364,13 @@ export interface PlacementBrokerMessenger {
     partner: BoardPartner,
     values: { rate: number },
   ): Promise<RequirementSendResult>;
+  /** PLC-05 — "Ask the broker": Placement offers him a lower rate for the load (the shipper's
+   *  price less Loadsmart's margin — the shipper's price is never shown); Accept / Decline. */
+  counterToBroker(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: { rate: number; currentRate: number },
+  ): Promise<RequirementSendResult>;
   /** PLC-01 — "Add truck number" for his bid. */
   askTruckNumber(offer: LoadBoardOffer, partner: BoardPartner): Promise<RequirementSendResult>;
   /** PLC-03 — bidding extended: the new close (and reporting time); Give or update rate. */

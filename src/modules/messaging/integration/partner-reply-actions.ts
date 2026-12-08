@@ -36,6 +36,12 @@ export interface PartnerBoardGateway {
     sourcingId: string,
     input: { partnerId: string; rate?: number; vehicleNumber?: string },
   ): Promise<{ cutsLeft?: number } | unknown>;
+  /** PLC-05's Accept / Decline (Ask the broker): null when no offer of Placement's waits on him. */
+  answerBrokerCounterFromWhatsapp(
+    loadId: string,
+    partnerId: string,
+    agreed: boolean,
+  ): Promise<{ rate: number; agreed: boolean; loadCode: string } | null>;
   /** "No, keep my bid" on BID-T5: no more position messages to him on this load. */
   keepPartnerBid(sourcingId: string, partnerId: string): Promise<boolean>;
   /** Where the load stands for this partner — the reply to a message it can't take. */
@@ -163,6 +169,28 @@ export class PartnerReplyActions implements ReplyActions {
     action: OfferAction,
     _inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome> {
+    // PLC-05 (Ask the broker): the load is with the shipper, so it is off the board — an offer of
+    // Placement's waiting on this broker takes his Accept / Decline first.
+    if ((action === 'accept' || action === 'reject') && context.loadId) {
+      const answered = await this.board.answerBrokerCounterFromWhatsapp(
+        context.loadId,
+        context.recipientRefId,
+        action === 'accept',
+      );
+      if (answered) {
+        return answered.agreed
+          ? {
+              resolution: 'accepted',
+              note: `agreed to Placement's rate ${answered.rate}`,
+              confirmationText: REPLY_TEXTS.brokerCounterAgreed(answered.rate),
+            }
+          : {
+              resolution: 'rejected',
+              note: `declined Placement's rate ${answered.rate}`,
+              confirmationText: REPLY_TEXTS.brokerCounterDeclined,
+            };
+      }
+    }
     const boardLoad = await this.boardLoadFor(context);
     if (!boardLoad || (await this.stageFor(boardLoad, context.recipientRefId)) === 'closed')
       return this.closedOutcomeFor(context);

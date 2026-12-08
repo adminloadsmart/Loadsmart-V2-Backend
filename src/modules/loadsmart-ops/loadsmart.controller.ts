@@ -136,11 +136,17 @@ export class LoadsmartOpsController {
     );
   placementShipperBid = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementOffer.thread(req.params.sourcingId));
-  placementAcceptShipperPrice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+  placementAskBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
       res,
-      await this.placementOffer.acceptShipperPrice(req.user!.id, req.params.sourcingId),
+      await this.placementOffer.askBroker(req.user!.id, req.params.sourcingId, req.body),
+    );
+  placementBrokerAnswer = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementOffer.recordBrokerAnswer(req.user!.id, req.params.sourcingId, req.body),
     );
   placementShipperCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
