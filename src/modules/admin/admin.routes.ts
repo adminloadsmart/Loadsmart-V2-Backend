@@ -195,6 +195,14 @@ export function createAdminRoutes(controller: AdminController): Router {
     asyncHandler(controller.updateStaff),
   );
 
+  // Super Admin only (adminOnly is held by platform_admin alone): no OTP step.
+  router.post(
+    '/staff/:staffId/reset-password',
+    requirePermission(...adminOnly),
+    validate(adminValidators.resetStaffPassword),
+    asyncHandler(controller.resetStaffPassword),
+  );
+
   router.delete(
     '/staff/:staffId',
     requirePermission(...adminOnly),

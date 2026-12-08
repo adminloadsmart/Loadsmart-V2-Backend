@@ -1556,6 +1556,11 @@ function boardOfferOf(
           extraMinutes: posting.bidWindowExtraMinutes,
         })
       : null,
+    goods: posting?.commodityName ?? null,
+    packaging: posting?.packaging ?? null,
+    isOdc: posting?.isOdc ?? false,
+    deliverByAt: posting?.deliverByAt ?? null,
+    note: posting?.note ?? null,
     partners: [],
   };
 }

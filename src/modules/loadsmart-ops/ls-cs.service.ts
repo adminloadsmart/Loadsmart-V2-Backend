@@ -8,6 +8,7 @@ import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.rep
 import { LoadRepository } from '../loads/core/load.repository';
 import { LoadStageService } from '../loads/core/load-stage.service';
 import { LoadDocumentService } from '../loads/documents/load-document.service';
+import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadClaimEntity } from './entities/load-claim.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { ClaimRecoveryMode, LOADSMART_SEQUENCE_SCOPE } from './loadsmart.types';
@@ -15,6 +16,7 @@ import { claimShares } from './billing-rules';
 import { LsServiceBase } from './ls-base';
 import type { LsReceivablesService } from './ls-receivables.service';
 import { LoadsmartActor } from './loadsmart.interface';
+import type { NotificationTriggers } from '../notifications/notifications.interface';
 import { LS_CS } from '../../shared/constants/permissions';
 
 export interface UpdateClaimInput {
@@ -30,6 +32,8 @@ export interface UpdateClaimInput {
 }
 
 const CREDIT_NOTE_OFFSET = 1000;
+/** LS_N_0089 — the shipper is reminded this many hours after CS resolved the claim. */
+const CLAIM_REMINDER_HOURS = [24, 72];
 
 /**
  * Customer support's claims (C01) on Loadsmart loads delivered with issues. A claim opens when
@@ -37,7 +41,8 @@ const CREDIT_NOTE_OFFSET = 1000;
  * adds evidence, agrees an amount and says who bears it. Closing it issues Loadsmart's credit
  * note to the shipper, passes the carrier's share to Payables (it comes off the carrier's
  * balance) and moves the load to Delivered without issues — or, if Receivables has already
- * billed, settles the issue where the load is. Tickets (C02) are not in this build.
+ * billed, settles the issue where the load is. CS does not close it: CS marks it resolved
+ * (`resolve`) and the shipper's accept (`accept`) closes it (LS_N_0089). Tickets (C02) are not in this build.
  */
 export class LsCsService extends LsServiceBase {
   constructor(
@@ -203,88 +208,156 @@ export class LsCsService extends LsServiceBase {
     }
   }
 
-  /** "Closing the claim passes the deduction to Receivables and Payables, and moves the load to
-   *  Delivered without issues." */
-  async close(actorId: string, loadId: string, note: string) {
+  /** CS marks the claim resolved (LS_N_0089): the agreed amount and who bears it are required, and
+   *  the summary is what the shipper reads. Nothing posts yet — the claim waits for the shipper to
+   *  accept (`accept`), and the shipper's "Accept the resolution" card goes out, with reminders at
+   *  24 and 72 hours. */
+  async resolve(actorId: string, loadId: string, note: string) {
     try {
       const sourcing = await this.assertWonLoad(loadId);
       const claim = await this.openClaim(loadId);
       if (claim.agreedAmount === null || !claim.recoveryMode) {
-        throw new ValidationError('Agree the amount and who bears it before closing the claim');
+        throw new ValidationError('Agree the amount and who bears it before resolving the claim');
       }
-      const agreed = Number(claim.agreedAmount);
       const now = this.now();
-      const creditNote =
-        agreed > 0
-          ? await this.dataSource.transaction(async (manager) => {
-              const sequence = await this.codeSequenceRepository.next(
-                'ls_credit_note',
-                LOADSMART_SEQUENCE_SCOPE,
-                manager,
-              );
-              return manager.save(
-                this.repository.creditNotes.create({
-                  tenantId: sourcing.tenantId,
-                  loadId,
-                  claimId: claim.id,
-                  creditNoteNumber: `LSCN-${CREDIT_NOTE_OFFSET + sequence}`,
-                  amount: claim.agreedAmount!,
-                  reason: `Claim on ${sourcing.load.code}: ${claim.issue ?? 'delivery issue'}`,
-                  shipperDebitNoteRef: claim.shipperDebitNoteRef,
-                  issuedBy: actorId,
-                }),
-              );
-            })
-          : null;
-      const closed = await this.patchClaim(
+      const resolved = await this.patchClaim(
         { id: claim.id, status: 'open' },
         {
-          status: 'settled',
+          status: 'resolved',
           resolutionNote: note,
-          settledBy: actorId,
-          settledAt: now,
-          history: [
-            ...claim.history,
-            this.entry(actorId, 'closed', { note, creditNote: creditNote?.creditNoteNumber }),
-          ],
+          resolvedAt: now,
+          history: [...claim.history, this.entry(actorId, 'resolved', { note })],
         },
       );
-      if (!closed.affected) throw new ConflictError('The claim changed — reload it');
-
-      const fields = {
-        deliveryIssueSettledAt: now,
-        deliveryIssueSettledBy: actorId,
-        deliveryIssueSettlementNote: note,
-        updatedBy: actorId,
-      };
-      let load = sourcing.load;
-      if (load.status === 'delivered_with_issues') {
-        load = await this.stageService.transition({
-          tenantId: sourcing.tenantId,
-          loadId,
-          trigger: 'issue_resolved',
-          actorType: 'ls_team',
-          actorId,
-          load,
-          auditAction: 'LOAD_DELIVERY_ISSUE_SETTLED',
-          fields,
-        });
-      } else {
-        // Already billed: the issue settles where the load is; the credit note comes off what
-        // the shipper owes.
-        load = (await this.loadRepository.update(sourcing.tenantId, loadId, fields)) ?? load;
-      }
-      if (creditNote) await this.receivables.refreshForLoad(actorId, sourcing.tenantId, loadId);
-      await this.step(sourcing, actorId, 'claim_closed', 'LS_CLAIM_UPDATED', {
-        agreedAmount: agreed,
-        carrierShare: claim.partnerRecovery,
-        loadsmartShare: claim.loadsmartShare,
-        creditNote: creditNote?.creditNoteNumber ?? null,
+      if (!resolved.affected) throw new ConflictError('The claim changed — reload it');
+      await this.step(sourcing, actorId, 'claim_resolved', 'LS_CLAIM_UPDATED', {
+        agreedAmount: Number(claim.agreedAmount),
       });
-      return { claim: await this.repository.claims.findOneBy({ id: claim.id }), creditNote, load };
+      await this.notifyResolution(sourcing.tenantId, loadId, claim.id, now);
+      return { claim: await this.repository.claims.findOneBy({ id: claim.id }) };
     } catch (error) {
-      rethrow(error, 'Failed to close the claim');
+      rethrow(error, 'Failed to resolve the claim');
     }
+  }
+
+  /** LS_N_0089 — "Accept the resolution" now, and again 24 and 72 hours later while still waiting
+   *  (the resolver drops them once accepted). Best-effort: never undoes the resolution. */
+  private async notifyResolution(tenantId: string, loadId: string, claimId: string, at: Date) {
+    if (!this.notificationTriggers) return;
+    const context = { loadId, claimId, resolvedAt: at.toISOString() };
+    await Promise.all([
+      this.notificationTriggers.enqueue('load.accept_resolution', tenantId, context),
+      ...CLAIM_REMINDER_HOURS.map((hours) =>
+        this.notificationTriggers!.enqueue(
+          'load.accept_resolution_reminder',
+          tenantId,
+          { ...context, hours },
+          { delayMs: hours * 3_600_000 },
+        ),
+      ),
+    ]).catch((error) => console.warn('Accept resolution notification failed', error));
+  }
+
+  private notificationTriggers?: NotificationTriggers;
+  setNotificationTriggers(triggers: NotificationTriggers | undefined): void {
+    this.notificationTriggers = triggers;
+  }
+
+  /** The shipper accepts CS's resolution (LS_N_0089): "Closing the claim passes the deduction to
+   *  Receivables and Payables, and moves the load to Delivered without issues." The claim is
+   *  settled with CS's summary, Loadsmart's credit note goes to the shipper and the carrier's share
+   *  comes off its balance. */
+  async accept(tenantId: string, actorId: string, loadId: string) {
+    try {
+      const sourcing = await this.assertWonLoad(loadId, tenantId);
+      const claim = await this.repository.findClaim(loadId);
+      if (!claim || claim.status !== 'resolved') {
+        throw new ConflictError('This load has no resolution waiting for you');
+      }
+      return await this.settle(sourcing, claim, actorId, 'shipper', claim.resolutionNote ?? '');
+    } catch (error) {
+      rethrow(error, 'Failed to accept the resolution');
+    }
+  }
+
+  private async settle(
+    sourcing: LsSourcingEntity,
+    claim: LoadClaimEntity,
+    actorId: string,
+    actorType: 'shipper' | 'ls_team',
+    note: string,
+  ) {
+    const loadId = claim.loadId;
+    const agreed = Number(claim.agreedAmount);
+    const now = this.now();
+    const creditNote =
+      agreed > 0
+        ? await this.dataSource.transaction(async (manager) => {
+            const sequence = await this.codeSequenceRepository.next(
+              'ls_credit_note',
+              LOADSMART_SEQUENCE_SCOPE,
+              manager,
+            );
+            return manager.save(
+              this.repository.creditNotes.create({
+                tenantId: sourcing.tenantId,
+                loadId,
+                claimId: claim.id,
+                creditNoteNumber: `LSCN-${CREDIT_NOTE_OFFSET + sequence}`,
+                amount: claim.agreedAmount!,
+                reason: `Claim on ${sourcing.load.code}: ${claim.issue ?? 'delivery issue'}`,
+                shipperDebitNoteRef: claim.shipperDebitNoteRef,
+                issuedBy: actorId,
+              }),
+            );
+          })
+        : null;
+    const closed = await this.patchClaim(
+      { id: claim.id, status: claim.status },
+      {
+        status: 'settled',
+        resolutionNote: note,
+        settledBy: actorId,
+        settledAt: now,
+        history: [
+          ...claim.history,
+          this.entry(actorId, 'closed', { note, creditNote: creditNote?.creditNoteNumber }),
+        ],
+      },
+    );
+    if (!closed.affected) throw new ConflictError('The claim changed — reload it');
+
+    const fields = {
+      deliveryIssueSettledAt: now,
+      deliveryIssueSettledBy: actorId,
+      deliveryIssueSettlementNote: note,
+      updatedBy: actorId,
+    };
+    let load = sourcing.load;
+    if (load.status === 'delivered_with_issues') {
+      load = await this.stageService.transition({
+        tenantId: sourcing.tenantId,
+        loadId,
+        trigger: 'issue_resolved',
+        actorType,
+        actorId,
+        load,
+        auditAction: 'LOAD_DELIVERY_ISSUE_SETTLED',
+        fields,
+      });
+    } else {
+      // Already billed: the issue settles where the load is; the credit note comes off what
+      // the shipper owes.
+      load = (await this.loadRepository.update(sourcing.tenantId, loadId, fields)) ?? load;
+    }
+    if (creditNote) await this.receivables.refreshForLoad(actorId, sourcing.tenantId, loadId);
+    await this.step(sourcing, actorId, 'claim_closed', 'LS_CLAIM_UPDATED', {
+      agreedAmount: agreed,
+      carrierShare: claim.partnerRecovery,
+      loadsmartShare: claim.loadsmartShare,
+      creditNote: creditNote?.creditNoteNumber ?? null,
+    });
+    return { claim: await this.repository.claims.findOneBy({ id: claim.id }), creditNote, load };
   }
 
   /** jsonb history defeats TypeORM's deep-partial typing; the shape is the entity's own. */

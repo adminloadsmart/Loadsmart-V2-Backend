@@ -1843,6 +1843,13 @@ export class LoadService {
   ): Promise<LoadEntity> {
     try {
       const load = await this.assertExists(tenantId, loadId);
+      // Own transporter: the invoice step opens once the transporter's original POD is in
+      // (LS_N_0095, Mark received). Indent is not held.
+      if (load.route === 'own_transporter' && !load.originalPodReceivedAt) {
+        throw new ConflictError('Mark the original POD received before uploading the invoice', {
+          code: 'original_pod_pending',
+        });
+      }
       await this.assertLoadDocumentUpload(tenantId, actorRole, input.fileKey, 'loads/invoice');
       const invoiceFields: UpdateLoadData = {
         transporterInvoiceFileKey: input.fileKey,
@@ -1973,6 +1980,49 @@ export class LoadService {
       return await this.stageService.closeIfReady(tenantId, actorId, settled);
     } catch (error) {
       rethrow(error, 'Failed to settle delivery issue');
+    }
+  }
+
+  /** LS_N_0095 — the shipper marks the transporter's original POD received (own-transporter loads,
+   *  once Delivered without issues). Records the date; nothing else moves. */
+  async markOriginalPodReceived(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+  ): Promise<LoadEntity> {
+    try {
+      const load = await this.assertExists(tenantId, loadId);
+      if (load.route !== 'own_transporter' || load.status !== 'delivered_ok') {
+        throw new ConflictError(
+          'The original POD is marked received on a delivered own-transporter load',
+        );
+      }
+      if (load.originalPodReceivedAt) {
+        throw new ConflictError('The original POD is already marked received');
+      }
+      const receivedAt = new Date();
+      const updated = await this.repository.update(tenantId, loadId, {
+        originalPodReceivedAt: receivedAt,
+        updatedBy: actorId,
+      });
+      if (!updated) throw new ConflictError('Marking the original POD received failed');
+      await this.auditService.log({
+        tenantId,
+        userId: actorId,
+        action: 'LOAD_ORIGINAL_POD_RECEIVED',
+        resourceType: 'load',
+        oldData: { id: loadId, originalPodReceivedAt: null },
+        newData: { id: loadId, originalPodReceivedAt: receivedAt.toISOString() },
+      });
+      await this.onLoadEvent?.({
+        kind: 'original_pod_received',
+        tenantId,
+        loadId,
+        at: receivedAt,
+      });
+      return updated;
+    } catch (error) {
+      rethrow(error, 'Failed to mark the original POD received');
     }
   }
 

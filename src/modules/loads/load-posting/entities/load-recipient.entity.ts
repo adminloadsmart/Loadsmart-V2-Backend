@@ -72,6 +72,13 @@ export class LoadRecipientEntity {
   @Column({ name: 'replied_at', type: 'timestamptz', nullable: true })
   repliedAt!: Date | null;
 
+  /** BID-T8: how many times the shipper nudged this transporter (up to NUDGE_MAX_COUNT). */
+  @Column({ name: 'nudge_count', type: 'int', default: 0 })
+  nudgeCount!: number;
+
+  @Column({ name: 'last_nudged_at', type: 'timestamptz', nullable: true })
+  lastNudgedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

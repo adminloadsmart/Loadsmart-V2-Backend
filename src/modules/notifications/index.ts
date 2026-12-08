@@ -16,7 +16,7 @@ import { NotificationPreferencesController } from './notification-preferences.co
 import { createNotificationPreferencesRoutes } from './notification-preferences.routes';
 import { createNotificationDispatchWorker } from './workers/notification-dispatch.worker';
 import { NotificationChannel } from './channels/notification-channel.interface';
-import { EmailChannel } from './channels/email.channel';
+import { EmailChannel, EmailAttachmentLinks } from './channels/email.channel';
 import { SmsChannel } from './channels/sms.channel';
 import { PushChannel } from './channels/push.channel';
 import { WhatsappChannel } from './channels/whatsapp.channel';
@@ -43,6 +43,8 @@ export interface NotificationsModule {
   // The same queue `triggers` writes to — handed to the trigger worker (built in
   // composition-root.ts) so it can schedule reminders.
   triggersQueue: JobQueue;
+  // Set `link` to let emails carry files (LS_N_0090): storage is built after this module.
+  emailAttachmentLinks: EmailAttachmentLinks;
 }
 
 /** No cross-module deps — a "producer" module, same build-order bucket as tracking/payments in
@@ -73,10 +75,11 @@ export function createNotificationsModule(dataSource: DataSource): Notifications
   router.use(notificationsRouter);
 
   const templateIds = new TemplatesRepository(dataSource);
+  const emailAttachmentLinks: EmailAttachmentLinks = {};
   const msg91Client = new Msg91Client(); // per-module adapter instance, same pattern
   // masters/index.ts uses for SarathiClient.
   const channels: Record<NotificationChannelName, NotificationChannel> = {
-    email: new EmailChannel(msg91Client, templateIds),
+    email: new EmailChannel(msg91Client, templateIds, emailAttachmentLinks),
     sms: new SmsChannel(msg91Client, templateIds),
     push: new PushChannel(),
     whatsapp: new WhatsappChannel(msg91Client, templateIds),
@@ -98,5 +101,6 @@ export function createNotificationsModule(dataSource: DataSource): Notifications
     scheduledAlertRepository,
     triggers,
     triggersQueue,
+    emailAttachmentLinks,
   };
 }

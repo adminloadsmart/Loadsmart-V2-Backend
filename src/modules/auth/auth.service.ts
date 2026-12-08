@@ -3,10 +3,12 @@ import { DataSource, IsNull } from 'typeorm';
 import bcrypt from 'bcryptjs';
 import { env } from '../../config/env';
 import {
+  AppError,
   AuthenticationError,
   AuthorizationError,
   ConflictError,
   NotFoundError,
+  ServiceUnavailableError,
   ValidationError,
   rethrow,
 } from '../../shared/errors';
@@ -53,6 +55,7 @@ import {
   type StaffTeam,
 } from '../../shared/constants/roles';
 import { StaffInviteSender } from './staff-invite.sender';
+import { generateStaffPassword } from './staff-password';
 import {
   SignupInput,
   RequestLoginOtpInput,
@@ -144,7 +147,7 @@ function staffPasswordError() {
 const STAFF_UNIQUE_INDEX_MESSAGES: Record<string, string> = {
   users_phone_active_unique: 'A user with this phone number already exists',
   users_email_active_unique: 'A user with this email already exists',
-  users_employee_id_team_active_unique: 'This employee ID is already used on this team',
+  users_employee_id_team_active_unique: 'This Employee ID is already used',
 };
 function rethrowStaffUniqueViolation(error: unknown): never {
   const failure = error as {
@@ -437,10 +440,10 @@ export class AuthService {
 
   /** Platform admin adds a team member (POST /admin/staff — the "Team members" form, notes §4).
    *  The only user-creation path that isn't self-service, so phone and email are pre-checked for
-   *  collisions (the DB unique indexes stay the final word on a race), and the employee ID is
-   *  issued here (LS0001, …) once everything else checks out. No password:
-   *  team members sign in with their mobile number and an OTP (POST /auth/login/otp/request), and
-   *  are told so by an SMS/email invite. Access comes from the team (roleId) alone — no per-user
+   *  collisions (the DB unique indexes stay the final word on a race), and the admin-typed employee ID
+   *  (LS5678) is unique among active users too. The admin sets the password:
+   *  team members sign in with it (POST /auth/login) or a mobile number and an OTP
+   *  (POST /auth/login/otp/request), and are told so by an SMS/email invite. Access comes from the team (roleId) alone — no per-user
    *  grants, strictly one team per person. */
   async createStaffUser(actingUser: AuthenticatedUser, input: CreateStaffInput) {
     const role = await this.roleService.getRoleById(input.roleId);
@@ -453,8 +456,13 @@ export class AuthService {
       reportsToUserId: input.reportsToUserId ?? null,
       sales: input.sales ?? null,
     });
-    await this.assertStaffIdentityFree(null, { phoneNumber: normalizedPhone, email: input.email });
-    const employeeId = await this.authRepository.nextEmployeeId();
+    await this.assertStaffIdentityFree(null, {
+      phoneNumber: normalizedPhone,
+      email: input.email,
+      employeeId: input.employeeId,
+    });
+    // Typed by the admin, or made here when they left it empty; emailed below, stored only hashed.
+    const password = input.password || generateStaffPassword();
 
     const user = await this.authRepository
       .createUser({
@@ -462,13 +470,24 @@ export class AuthService {
         tenantId: null,
         roleId: role.id,
         email: input.email,
-        passwordHash: null,
+        passwordHash: await bcrypt.hash(password, 10),
         fullName: input.fullName,
         region: input.region,
-        employeeId,
+        employeeId: input.employeeId,
         ...profile,
       })
       .catch(rethrowStaffUniqueViolation);
+
+    // The password must reach them: if the email can't go, the member isn't created.
+    try {
+      await this.sendStaffPassword(user, password, 'created');
+    } catch (error) {
+      await this.authRepository.softDeleteUser(user.id);
+      console.warn(`Failed to email the password to new team member ${user.id}`, error);
+      throw new ServiceUnavailableError(
+        "The password email couldn't be sent, so the team member was not added. Try again.",
+      );
+    }
 
     await this.auditService.log({
       tenantId: null,
@@ -517,24 +536,31 @@ export class AuthService {
     return roleName;
   }
 
-  /** Phone and email are the login and notification identity — unique among active users. */
+  /** Phone and email are the login and notification identity, and the employee ID identifies the
+   *  person to ops — each unique among active users. */
   private async assertStaffIdentityFree(
     staffId: string | null,
-    identity: { phoneNumber?: string; email?: string },
+    identity: { phoneNumber?: string; email?: string; employeeId?: string },
   ): Promise<void> {
-    const [byPhone, byEmail] = await Promise.all([
+    const [byPhone, byEmail, byEmployeeId] = await Promise.all([
       identity.phoneNumber
         ? this.authRepository.findUserByPhone(identity.phoneNumber)
         : Promise.resolve(null),
       // findUserByEmail's `where` drops undefined values entirely, so it must be skipped rather
       // than called with an undefined email — otherwise it'd match any active user.
       identity.email ? this.authRepository.findUserByEmail(identity.email) : Promise.resolve(null),
+      identity.employeeId
+        ? this.authRepository.findUserByEmployeeId(identity.employeeId)
+        : Promise.resolve(null),
     ]);
     if (byPhone && byPhone.id !== staffId) {
       throw new ConflictError('A user with this phone number already exists');
     }
     if (byEmail && byEmail.id !== staffId) {
       throw new ConflictError('A user with this email already exists');
+    }
+    if (byEmployeeId && byEmployeeId.id !== staffId) {
+      throw new ConflictError('This Employee ID is already used');
     }
   }
 
@@ -544,7 +570,6 @@ export class AuthService {
    *   - teamRole must be a job title of this team (TEAM_ROLES) — e.g. ASM is sales-only;
    *   - sales fields (type, state, ASM) only on the sales team, and required there; a
    *     salesperson needs an ASM, who must be an active sales-team ASM (and not themselves);
-   *   - employee ID unique on this team (a second account on another team may reuse it);
    *   - reports-to must be an active team member or the platform_admin owner, never themselves,
    *     and never someone below them (no cycle). */
   private async resolveStaffProfile(input: {
@@ -614,6 +639,52 @@ export class AuthService {
     };
   }
 
+  /** Emails the member their password — throws when it can't go (see StaffInviteSender). */
+  private async sendStaffPassword(
+    user: Pick<UserEntity, 'email' | 'fullName' | 'phoneNumber'>,
+    password: string,
+    reason: 'created' | 'reset',
+  ): Promise<void> {
+    if (!this.staffInviteSender) throw new ServiceUnavailableError('Email is not set up');
+    if (!user.email) throw new ValidationError('This team member has no work email to send it to');
+    await this.staffInviteSender.sendCredentials({
+      email: user.email,
+      fullName: user.fullName,
+      phoneNumber: user.phoneNumber,
+      password,
+      reason,
+    });
+  }
+
+  /** Super Admin resets a team member's password (POST /admin/staff/:id/reset-password): the one
+   *  they type, or a generated one when they leave it empty. Either way it is emailed to the
+   *  member's work email — and only then saved, so a failed email changes nothing. Their open
+   *  sessions end at once. The password is never returned. */
+  async resetStaffPassword(actingUser: AuthenticatedUser, staffId: string, password?: string) {
+    const member = await this.authRepository.findStaffUserById(staffId);
+    if (!member) throw new NotFoundError(`Staff member ${staffId} not found`);
+    const next = password || generateStaffPassword();
+    try {
+      await this.sendStaffPassword(member, next, 'reset');
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      console.warn(`Failed to email the reset password to team member ${staffId}`, error);
+      throw new ServiceUnavailableError(
+        "The password email couldn't be sent, so the password was not changed. Try again.",
+      );
+    }
+    await this.authRepository.setUserPassword(staffId, await bcrypt.hash(next, 10));
+    await this.roleService.invalidateUserSession(staffId);
+    await this.auditService.log({
+      tenantId: null,
+      userId: actingUser.id,
+      action: 'STAFF_UPDATED',
+      resourceType: 'user',
+      newData: { passwordReset: true, generated: !password, team: member.role.name },
+    });
+    return { success: true, emailedTo: member.email, generated: !password };
+  }
+
   /** The SMS/email "you've been added — sign in with your mobile number" invite. Never fails the
    *  hire (StaffInviteSender is itself best-effort; anything before it is caught here too). */
   private async sendStaffInvite(actingUser: AuthenticatedUser, user: UserEntity): Promise<void> {
@@ -630,6 +701,8 @@ export class AuthService {
         fullName: user.fullName,
         inviterName: inviter?.fullName || 'Loadsmart',
         capabilitySummary: joinCapabilities(capabilities),
+        // The password email (sendStaffPassword) already told them they were added.
+        skipEmail: true,
       });
     } catch (error) {
       console.warn(`Failed to send the team-member invite for user ${user.id}`, error);
@@ -1255,6 +1328,8 @@ export class AuthService {
     const normalizedPhone =
       input.phoneNumber !== undefined ? this.normalizePhone(input.phoneNumber) : undefined;
     const phoneChanged = normalizedPhone !== undefined && normalizedPhone !== existing.phoneNumber;
+    const employeeIdChanged =
+      input.employeeId !== undefined && input.employeeId !== existing.employeeId;
 
     // Merge: on a team change, sales details only carry over when staying on sales.
     const currentSales: StaffSalesInput | null =
@@ -1277,6 +1352,7 @@ export class AuthService {
     await this.assertStaffIdentityFree(staffId, {
       phoneNumber: phoneChanged ? normalizedPhone : undefined,
       email: input.email !== undefined && input.email !== existing.email ? input.email : undefined,
+      employeeId: employeeIdChanged ? input.employeeId : undefined,
     });
     await this.assertTeamChangeAllowed(existing, nextTeam, profile.teamRole);
 
@@ -1289,14 +1365,13 @@ export class AuthService {
       ...(phoneChanged ? { phoneNumber: normalizedPhone } : {}),
       ...(input.email !== undefined ? { email: input.email } : {}),
       ...(input.region !== undefined ? { region: input.region } : {}),
-      // Hired before IDs were generated and never given one: issue it now.
-      ...(existing.employeeId ? {} : { employeeId: await this.authRepository.nextEmployeeId() }),
+      ...(employeeIdChanged ? { employeeId: input.employeeId } : {}),
       ...profile,
     };
     await this.authRepository.updateUser(staffId, changes).catch(rethrowStaffUniqueViolation);
     if (phoneChanged) {
-      // The old number must stop working at once: a permissions_version bump rejects the live
-      // access token on its next request, and the refresh tokens are revoked.
+      // The old number must stop working at once: a permissions_version bump rejects
+      // the live access token on its next request, and the refresh tokens are revoked.
       await this.roleService.invalidateUserSession(staffId);
     }
     // Moving onto the sales team gets a referral code, same as being hired onto it — unless they
@@ -2023,10 +2098,8 @@ export class AuthService {
       password,
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
     );
-    // Team members are OTP-only (notes §4): never a password login, even if a hash somehow exists.
-    // Same "Invalid credentials" as a wrong password, so this doesn't reveal who is staff.
-    const allowed =
-      passwordMatches && Boolean(user?.passwordHash) && !isStaffTeam(user?.role.name ?? '');
+    // Team members sign in with the password the platform admin set for them, or an OTP.
+    const allowed = passwordMatches && Boolean(user?.passwordHash);
     await this.authRepository.recordLoginAttempt({
       email: normalizedPhone,
       success: allowed,

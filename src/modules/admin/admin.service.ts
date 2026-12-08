@@ -1043,6 +1043,14 @@ export class AdminService {
     }
   }
 
+  async resetStaffPassword(actingUser: AuthenticatedUser, staffId: string, password?: string) {
+    try {
+      return await this.authService.resetStaffPassword(actingUser, staffId, password);
+    } catch (error) {
+      rethrow(error, 'Failed to reset the password');
+    }
+  }
+
   async deleteStaff(actingUser: AuthenticatedUser, staffId: string) {
     try {
       await this.authService.deleteStaff(actingUser, staffId);

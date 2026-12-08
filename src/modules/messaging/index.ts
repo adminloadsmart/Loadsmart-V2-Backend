@@ -64,9 +64,11 @@ import { LoadRecipientStatusListener } from './integration/load-recipient-status
 import { RequirementRecipientStatusListener } from './integration/requirement-recipient-status.listener';
 import { TemplateFallbackListener } from './outbound/template-fallback.listener';
 import { LoadPartyWhatsapp } from './integration/load-party-whatsapp';
+import { PaymentFormActions } from './integration/payment-form-actions';
 import { ReceiverFormActions } from './integration/receiver-form-actions';
 import {
   FileLinker,
+  PaymentReportGateway,
   ReceiverContactGateway,
   ReceiverReminderHook,
   TripEtaLookup,
@@ -121,6 +123,8 @@ export interface MessagingModule {
     driverDocuments: DriverDocumentGateway;
     /** LS_N_0081 — the receiver form saves the unloading contact (LoadService). */
     receiverContacts: ReceiverContactGateway;
+    /** LS_N_0091 — the payment form reports the payment on Loadsmart's invoice. */
+    paymentReports: PaymentReportGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
   createLoadNotices(deps: {
@@ -239,6 +243,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       shipperBids,
       driverDocuments,
       receiverContacts,
+      paymentReports,
     }) {
       const actions = new CompositeReplyActions(
         {
@@ -265,6 +270,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         new TruckAvailabilityActions(memos, new TypeormShipperNames(dataSource)),
         new TruckReplacementActions(memos),
         new ReceiverFormActions(receiverContacts),
+        new PaymentFormActions(paymentReports, whatsappProvider ?? undefined),
       );
       pipeline.useHandler(createWhatsappReplyRouter(dataSource, actions, replySender));
     },

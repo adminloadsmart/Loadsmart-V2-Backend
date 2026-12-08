@@ -1,3 +1,4 @@
+import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { isLoadsmartLoad } from '../loads/utils/load-stages';
 import { TransporterEntity } from '../masters/transporter/entities/transporter.entity';
 import {
@@ -19,6 +20,8 @@ import { DriverEntity } from '../driver/entities/driver.entity';
 import { DriverTenantRelationEntity } from '../driver/entities/driver-tenant-relation.entity';
 import { DriverVerificationEntity } from '../driver/entities/driver-verification.entity';
 import { VehicleEntity } from '../masters/vehicle/entities/vehicle.entity';
+import { LoadClaimEntity } from '../loadsmart-ops/entities/load-claim.entity';
+import { LsInvoiceEntity } from '../loadsmart-ops/entities/ls-invoice.entity';
 import { ProductEntity } from '../masters/product/entities/product.entity';
 import { LoadIssueReportEntity } from '../loads/entities/load-issue-report.entity';
 import { LoadActivityEntity } from '../loads/entities/load-activity.entity';
@@ -141,11 +144,15 @@ export class LoadAlertRepository {
   private readonly verifications: Repository<DriverVerificationEntity>;
   private readonly vehicles: Repository<VehicleEntity>;
   private readonly products: Repository<ProductEntity>;
+  private readonly claims: Repository<LoadClaimEntity>;
+  private readonly invoices: Repository<LsInvoiceEntity>;
   private readonly memos: Repository<LoadMemoEntity>;
+  private readonly bids: Repository<LoadBidEntity>;
   private readonly transporters: Repository<TransporterEntity>;
 
   constructor(dataSource: DataSource) {
     this.memos = dataSource.getRepository(LoadMemoEntity);
+    this.bids = dataSource.getRepository(LoadBidEntity);
     this.transporters = dataSource.getRepository(TransporterEntity);
     this.organizations = dataSource.getRepository(OrganizationEntity);
     this.issueReports = dataSource.getRepository(LoadIssueReportEntity);
@@ -160,11 +167,29 @@ export class LoadAlertRepository {
     this.verifications = dataSource.getRepository(DriverVerificationEntity);
     this.vehicles = dataSource.getRepository(VehicleEntity);
     this.products = dataSource.getRepository(ProductEntity);
+    this.claims = dataSource.getRepository(LoadClaimEntity);
+    this.invoices = dataSource.getRepository(LsInvoiceEntity);
   }
 
   /** LS_N_0069 (in app) — one load memo version, or null. */
   findMemo(tenantId: string, memoId: string): Promise<LoadMemoEntity | null> {
     return this.memos.findOneBy({ id: memoId, tenantId });
+  }
+
+  /** LS_N_0067 (in app) — one bid, or null. */
+  findBid(tenantId: string, bidId: string): Promise<LoadBidEntity | null> {
+    return this.bids.findOneBy({ id: bidId, tenantId });
+  }
+
+  /** LS_N_0103 (in app) — the live bids on a load: how many and the lowest rate (a transporter's
+   *  or Loadsmart's), and whether Loadsmart's own bid is the lowest. */
+  async findLiveBidSummary(
+    tenantId: string,
+    loadId: string,
+  ): Promise<{ count: number; bestRate: number | null }> {
+    const live = await this.bids.find({ where: { tenantId, loadId, status: 'received' } });
+    const rates = live.map((bid) => Number(bid.rate));
+    return { count: live.length, bestRate: rates.length ? Math.min(...rates) : null };
   }
 
   /** A transporter's name — for cards about one who is no longer on the load (LS_N_0104). */
@@ -175,6 +200,20 @@ export class LoadAlertRepository {
 
   /** Null when the load doesn't exist in this tenant. Route/consignee come from the requisition
    *  (Dispatch Planning) or, for a Post-a-load load, from its posting. */
+  /** LS_N_0092 — where the original POD sent to the shipper stands, or null with no invoice. */
+  async findPayerPodStatus(tenantId: string, loadId: string): Promise<string | null> {
+    const invoice = await this.invoices.findOne({
+      where: { tenantId, loadId },
+      select: { id: true, payerPodStatus: true },
+    });
+    return invoice?.payerPodStatus ?? null;
+  }
+
+  /** LS_N_0089 — the load's claim (status, issue, CS's resolution summary), or null. */
+  findClaim(tenantId: string, loadId: string): Promise<LoadClaimEntity | null> {
+    return this.claims.findOneBy({ tenantId, loadId });
+  }
+
   async findSnapshot(tenantId: string, loadId: string): Promise<LoadAlertSnapshot | null> {
     const load = await this.loads.findOne({
       where: { id: loadId, tenantId },
@@ -224,6 +263,9 @@ export class LoadAlertRepository {
       podReviewedBy: load.podReviewedBy,
       podRejectionReason: load.podRejectionReason,
       podReceiverName: load.podReceiverName,
+      podFileKey: load.podFileKey ?? null,
+      podBackFileKey: load.podBackFileKey ?? null,
+      originalPodReceivedAt: load.originalPodReceivedAt ?? null,
       podQuantityReceived: load.podQuantityReceived,
       numberOfTonnesShort: load.numberOfTonnesShort,
       shortageOrDamage: load.shortageOrDamage,
@@ -519,6 +561,29 @@ export class LoadAlertRepository {
       card.body =
         card.body.replace(/ Accept by .* to confirm the truck\.$/, '') +
         ` ${MEMO_CARD_ENDINGS[outcome]}`;
+      await this.notifications.save(card);
+    }
+  }
+
+  /**
+   * Loadsmart's bid cards (LS_N_0067) and bids-received cards (LS_N_0103) of a load stop
+   * offering their button once the bid is answered or replaced; the card says what happened.
+   */
+  async closeBidCards(
+    tenantId: string,
+    loadId: string,
+    types: readonly ('load.loadsmart_bid' | 'load.bids_received')[],
+    ending: string,
+  ): Promise<void> {
+    const open = await this.notifications.find({ where: { tenantId, type: In([...types]) } });
+    for (const card of open) {
+      if (card.metadata?.load_id !== loadId || !card.metadata?.cta_label) continue;
+      const { cta_label, secondary_cta_label, cta_path, ...kept } = card.metadata;
+      void cta_label;
+      void secondary_cta_label;
+      void cta_path;
+      card.metadata = kept;
+      card.body = `${card.body} ${ending}`;
       await this.notifications.save(card);
     }
   }

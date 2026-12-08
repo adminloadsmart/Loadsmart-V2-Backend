@@ -785,7 +785,7 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
-  closeClaim: z.object({
+  resolveClaim: z.object({
     params: loadParams,
     body: z.object({ note: z.string().trim().min(3).max(1000) }).strict(),
   }),
@@ -842,7 +842,11 @@ export const loadsmartValidators = {
   issueInvoice: z.object({
     params: loadParams,
     body: z
-      .object({ gstTreatment: z.enum(GST_TREATMENTS).optional() })
+      .object({
+        gstTreatment: z.enum(GST_TREATMENTS).optional(),
+        // Also send the invoice and POD to the shipper's users on WhatsApp (LS_N_0090).
+        sendWhatsapp: z.boolean().optional(),
+      })
       .strict()
       .optional()
       .default({}),

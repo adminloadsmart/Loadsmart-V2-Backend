@@ -218,6 +218,9 @@ export const env = {
   // The web app's address, e.g. https://app.loadsmart.in (no trailing slash needed) — emails send
   // `cta_url` = this + the type's emailCtaPath. Unset → `cta_url` goes out empty.
   frontendBaseUrl: process.env.FRONTEND_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
+  // The super-admin console's address — the login link in a team member's password email. Falls
+  // back to the web app's when unset.
+  adminConsoleBaseUrl: process.env.ADMIN_CONSOLE_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
   // The loadsmart-tracking service's REST API (e.g. http://localhost:4100) — LS_N_0025/0026 read a
   // load's ETA from it. Optional: unset means no ETA (the notifications still go out without it).
   trackingApiUrl: process.env.TRACKING_API_URL || undefined,

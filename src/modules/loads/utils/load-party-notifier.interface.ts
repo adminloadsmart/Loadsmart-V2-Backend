@@ -29,9 +29,45 @@ export type LoadPartyNotice =
   | { kind: 'partner_paid'; tenantId: string; loadId: string; partnerPaymentId: string }
   /** LS_N_0126 — the shipper recorded the advance or the final payment to its transporter. */
   | { kind: 'transporter_payment_recorded'; tenantId: string; loadId: string; paymentId: string }
+  /** LS_N_0090 — Receivables issued the invoice and ticked WhatsApp: every shipper user gets it
+   *  as one PDF (the invoice, then the POD front and back). */
+  | {
+      kind: 'invoice_issued';
+      tenantId: string;
+      loadId: string;
+      invoiceNumber: string;
+      /** Rupees, unformatted. */
+      amount: string;
+      /** YYYY-MM-DD. */
+      dueDate: string | null;
+      /** The merged PDF in storage. */
+      mergedFileKey: string;
+    }
+  /** LS_N_0091 — Receivables tapped Remind shipper on a due or overdue invoice: every shipper
+   *  user gets the payment reminder with the invoice and POD as one PDF. */
+  | {
+      kind: 'payment_reminder';
+      tenantId: string;
+      loadId: string;
+      invoiceNumber: string;
+      /** Rupees still open, unformatted. */
+      amount: string;
+      /** YYYY-MM-DD. */
+      dueDate: string | null;
+      /** The merged PDF in storage. */
+      mergedFileKey: string;
+    }
   /** LS_N_0108 — a truck or driver failed its check before the memo; the broker (Loadsmart load)
    *  or the transporter (own transporter, indent) is asked for another. One per failed check. */
   | { kind: 'check_failed'; tenantId: string; loadId: string; failures: FailedCheck[] }
+  /** LS_N_0092 — Payables sent the original POD on to the shipper who needs the hard copy. */
+  | {
+      kind: 'original_pod_sent';
+      tenantId: string;
+      loadId: string;
+      courierName: string | null;
+      docketNumber: string | null;
+    }
   /** LS_N_0117 — Payables marked the partner's original POD received. */
   | { kind: 'original_pod_received'; tenantId: string; loadId: string }
   /** LS_N_0129 — a paper the driver sent, or the POD, was rejected: the driver is asked for it
@@ -86,6 +122,8 @@ export interface FailedCheck {
   issue: string;
   vehicleNumber: string | null;
   driverName: string | null;
+  /** The shipper asked for another truck (nothing failed): sent every time, not once per issue. */
+  requested?: boolean;
 }
 
 /** Never throws: a WhatsApp problem must not fail the load step that triggered it. */

@@ -112,7 +112,13 @@ export const SEND_ERROR_CODES = [
 export type SendErrorCode = (typeof SEND_ERROR_CODES)[number];
 
 /** Actions encoded in our reply-button ids / template button payloads. */
-export const OFFER_ACTIONS = ['accept', 'negotiate', 'reject', 'give_rate'] as const;
+export const OFFER_ACTIONS = [
+  'accept',
+  'negotiate',
+  'reject',
+  'give_rate',
+  'compare_bids',
+] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 
 /** Where a recipient stands on one load — decides which reply values that load accepts. */
@@ -151,6 +157,16 @@ export interface PartnerDriverChecks {
   /** The check couldn't confirm (not reachable / not found): Placement may pass it by hand. */
   truckManualAllowed: boolean;
   driverManualAllowed: boolean;
+}
+
+/** A submitted payment form (ls_payment_form, LS_N_0091). */
+export interface PaymentFormReply {
+  /** Rupees; null when missing or not a positive number. */
+  amount: number | null;
+  /** Trimmed; null when empty. */
+  utr: string | null;
+  /** Where the proof photo or PDF can be downloaded; null when none could be found. */
+  proofRef: string | null;
 }
 
 /** A submitted receiver form (ls_receiver_form, LS_N_0081). */

@@ -792,12 +792,12 @@ const ROWS: Row[] = [
   },
   {
     method: 'post',
-    path: `${OPS}/loads/{loadId}/claim/close`,
-    op: 'loadsmart.closeClaim',
+    path: `${OPS}/loads/{loadId}/claim/resolve`,
+    op: 'loadsmart.resolveClaim',
     permissions: [LS_CS],
-    schema: v.closeClaim,
+    schema: v.resolveClaim,
     description:
-      "Close the claim (agreed amount and who bears it required): Loadsmart's credit note to the shipper (LSCN-nnnn), the carrier's share comes off its balance, and the load moves to Delivered without issues (or settles where it is if already billed).",
+      "Mark the claim resolved (LS_N_0089; agreed amount and who bears it required; the note is the resolution summary the shipper reads). Replaces the old direct close: nothing posts yet. The shipper gets an Accept the resolution card, reminded at 24 and 72 hours, and their accept (POST /loads/{loadId}/claim/accept) closes it: Loadsmart's credit note to the shipper (LSCN-nnnn), the carrier's share comes off its balance, and the load moves to Delivered without issues (or settles where it is if already billed).",
   },
   {
     method: 'get',
@@ -859,7 +859,7 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.issueInvoice,
     description:
-      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting (on the shipper or Super Admin), and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
+      "gstTreatment (reverse_charge / forward_charge) overrides the shipper's terms and Settings for this invoice; the PDF shows the place of supply and CGST + SGST or IGST; the balance payer is taken from the shipper's terms. sendWhatsapp (optional) also sends the shipper's users the invoice and POD as one PDF on WhatsApp (LS_N_0090); the in-app card and email always go. Issue the invoice (LSI-nnnn, PDF) once the POD image is approved, no charge is waiting (on the shipper or Super Admin), and — for shippers billed on the original — the original POD is in. Delivered (with or without issues) → Invoice generated.",
   },
   {
     method: 'post',
@@ -869,6 +869,15 @@ const ROWS: Row[] = [
     schema: v.invoice,
     description:
       "Bring an issued invoice in line with the load's approved charges (a charge approved after the invoice went out). Same invoice number, GST treatment and advance; lines, totals and the PDF are redrawn and the open amount re-reconciled. No change when it already matches; refused once settled or while a charge is still undecided.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/invoices/{invoiceId}/remind`,
+    op: 'loadsmart.remindShipper',
+    permissions: [LS_RECEIVABLES],
+    schema: v.invoice,
+    description:
+      'Remind shipper (LS_N_0091) on a due or overdue invoice: the shipper\'s users get an in-app card (P1 once overdue, titled "Invoice X is N days overdue") and a WhatsApp message with the invoice and POD as one PDF and a Record payment button. Sent on every tap, never automatically; the WhatsApp copy is skipped when the PDF cannot be built (whatsappSent false). 409 once the invoice is settled.',
   },
   {
     method: 'patch',
@@ -1170,6 +1179,24 @@ const ROWS: Row[] = [
     schema: v.claimValue,
     description:
       "Add the amount the shipper claims. Loadsmart's Customer support agrees the amount and issues a credit note.",
+  },
+  {
+    method: 'post',
+    path: `${LOADS}/loads/{loadId}/claim/accept`,
+    op: 'loads.acceptClaimResolution',
+    permissions: [DISPATCH_PLANNING_MANAGE],
+    schema: v.load,
+    description:
+      "Accept what Customer support resolved (LS_N_0089): the claim closes, the credit note goes on the shipper's invoice and the carrier's share comes off its balance. 409 unless CS has marked the claim resolved.",
+  },
+  {
+    method: 'post',
+    path: `${LOADS}/loads/{loadId}/original-pod/received`,
+    op: 'loads.markOriginalPodReceived',
+    permissions: [DISPATCH_PLANNING_MANAGE],
+    schema: v.load,
+    description:
+      "The shipper marks the original POD Loadsmart couriered to them received (LS_N_0092, the card's Mark received): the original POD shows Received by shipper. 409 unless Payables has marked it sent and it is still in transit.",
   },
   {
     method: 'post',

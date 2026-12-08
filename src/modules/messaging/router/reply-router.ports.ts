@@ -5,6 +5,7 @@ import {
   MessageRecipientKind,
   OfferAction,
   RateFormReply,
+  PaymentFormReply,
   ReceiverFormReply,
   RecipientLoadStage,
   ReplyPrompt,
@@ -34,6 +35,15 @@ export interface OpenRecipientLoad extends RecipientLoadContext {
 export interface SenderIdentity {
   phone: string;
   userId: string | null;
+}
+
+/** One live bid of the load, as a row of the Compare bids list. */
+export interface ComparableBid {
+  id: string;
+  /** "₹42,000" */
+  title: string;
+  /** "Truck MH12AB1234 · Loadsmart" (never the partner behind Loadsmart's bid). */
+  description: string;
 }
 
 export interface ActionOutcome {
@@ -84,10 +94,18 @@ export interface ReplyActions {
     form: RateFormReply,
     inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
+  /** LS_N_0103 Compare bids: the load's live bids, lowest first (up to the list's row limit). */
+  listBidsToCompare?(context: RecipientLoadContext): Promise<ComparableBid[]>;
   /** LS_N_0081 Add contact: the submitted receiver is saved on the load by the shipper user. */
   applyReceiverForm?(
     context: RecipientLoadContext,
     receiver: ReceiverFormReply,
+  ): Promise<ActionOutcome>;
+  /** LS_N_0091 Record payment: the submitted payment is recorded against Loadsmart's invoice. */
+  applyPaymentForm?(
+    context: RecipientLoadContext,
+    form: PaymentFormReply,
+    inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
   /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
   applyTruckReplacement?(
@@ -131,6 +149,19 @@ export interface ReplySender {
     context: RecipientLoadContext,
     sender: SenderIdentity,
     prompt: ReplyPrompt,
+    replyToInboundId: string,
+  ): Promise<void>;
+  /** LS_N_0103 Compare bids: the list of bids, and the one picked with Accept / Reject. */
+  sendBidList?(
+    context: RecipientLoadContext,
+    sender: SenderIdentity,
+    bids: ComparableBid[],
+    replyToInboundId: string,
+  ): Promise<void>;
+  sendBidDetail?(
+    context: RecipientLoadContext,
+    sender: SenderIdentity,
+    bid: ComparableBid,
     replyToInboundId: string,
   ): Promise<void>;
   /** Sends a "Load chunein" list; returns the picker's message_log id (null if it could not be sent). */

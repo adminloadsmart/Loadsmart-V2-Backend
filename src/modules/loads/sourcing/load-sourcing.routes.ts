@@ -92,6 +92,13 @@ export function createLoadSourcingRoutes(controller: LoadSourcingController): Ro
     validate(v.rerunChecks),
     asyncHandler(controller.rerunChecks),
   );
+  // The shipper asks the transporter for another truck — LS_N_0108 on WhatsApp.
+  router.post(
+    '/loads/:loadId/truck/ask-another',
+    canManageDispatch,
+    validate(v.askForAnotherTruck),
+    asyncHandler(controller.askForAnotherTruck),
+  );
   // VAHAN couldn't be reached for the truck — an org admin verifies it by hand.
   router.post(
     '/loads/:loadId/verifications/truck/manual',

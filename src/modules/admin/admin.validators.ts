@@ -8,6 +8,7 @@ import { ALL_TEAM_ROLES, SALES_TYPES, STAFF_TEAMS } from '../../shared/constants
 import { REFERRAL_CODE_REGEX } from '../organization/organization.constants';
 import { REFERRAL_CODE_SETTABLE_STATUSES } from '../organization/referral-code.service';
 import { DATE_FILTERS } from '../../shared/utils/date-filter';
+import { EMPLOYEE_ID_FORMAT_MESSAGE, EMPLOYEE_ID_REGEX } from '../auth/auth.constants';
 import { paginationQuery as pagination } from '../../shared/validators/pagination';
 import { booleanString } from '../../shared/validators/boolean-string';
 
@@ -18,6 +19,22 @@ const organizationDocumentParams = organizationParams.extend({ documentId: uuid 
 const decisionReasonBody = z.object({ reason: z.string().min(1) });
 const referralCodeParams = z.object({ referralCodeId: uuid });
 const trimmed = z.string().trim().min(1);
+// LS5678 — uppercased first so "ls5678" is accepted and stored as LS5678.
+const employeeId = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(EMPLOYEE_ID_REGEX, EMPLOYEE_ID_FORMAT_MESSAGE);
+// A password the admin types for a team member (hire, or Super Admin's reset) — they sign in with
+// it, or an OTP.
+const staffPassword = z
+  .string()
+  .min(8, 'Password must be at least 8 characters long')
+  .max(72, 'Password must be at most 72 characters long');
+// An empty field means "generate one", same as leaving it out.
+const optionalStaffPassword = z
+  .union([z.literal('').transform(() => undefined), staffPassword])
+  .optional();
 const staffSalesBody = z
   .object({
     salesType: z.enum(SALES_TYPES),
@@ -164,6 +181,9 @@ export const adminValidators = {
     body: z
       .object({
         fullName: trimmed,
+        employeeId,
+        // Optional: left empty, the backend generates one. Either way it is emailed to them.
+        password: optionalStaffPassword,
         phoneNumber: z.string().min(10),
         email: z.string().email(),
         roleId: uuid,
@@ -180,6 +200,7 @@ export const adminValidators = {
     body: z
       .object({
         fullName: trimmed.optional(),
+        employeeId: employeeId.optional(),
         phoneNumber: z.string().min(10).optional(),
         email: z.string().email().optional(),
         roleId: uuid.optional(),
@@ -193,6 +214,10 @@ export const adminValidators = {
 
   getStaff: z.object({ params: staffParams }),
   deleteStaff: z.object({ params: staffParams }),
+  resetStaffPassword: z.object({
+    params: staffParams,
+    body: z.object({ password: optionalStaffPassword }).strict(),
+  }),
 
   // team narrows to one team — e.g. the KYC assignment dropdowns ask for ls_approval. `role` is the
   // pre-teams name for the same filter, kept for one release.

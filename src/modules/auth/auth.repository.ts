@@ -18,7 +18,6 @@ import { normalizePhoneNumber } from '../../shared/utils/phone-number';
 import { NotFoundError } from '../../shared/errors';
 import { STAFF_ASSIGNABLE_ROLES, type SalesType } from '../../shared/constants/roles';
 import { LoginPortal, DevicePlatform, StaffMemberRole } from './auth.types';
-import { formatEmployeeId } from './auth.constants';
 
 export class AuthRepository {
   private readonly users: Repository<UserEntity>;
@@ -180,8 +179,8 @@ export class AuthRepository {
 
     if (search) {
       qb.andWhere(
-        `(user.full_name ILIKE :search OR user.email ILIKE :search
-          OR user.phone_number ILIKE :search OR user.employee_id ILIKE :search)`,
+        `(user.fullName ILIKE :search OR user.email ILIKE :search
+          OR user.phoneNumber ILIKE :search OR user.employeeId ILIKE :search)`,
         { search: `%${search}%` },
       );
     }
@@ -225,13 +224,10 @@ export class AuthRepository {
     });
   }
 
-  // The next team-member employee ID (LS0001, …). The sequence (migration StaffEmployeeIds) only
-  // supplies a never-repeated number, safe under concurrent hires; formatEmployeeId shapes it.
-  async nextEmployeeId(): Promise<string> {
-    const [row] = (await this.users.query(
-      `SELECT nextval('"auth"."staff_employee_id_seq"') AS "value"`,
-    )) as { value: string }[];
-    return formatEmployeeId(row.value);
+  // Active user holding this employee ID (any team) — the uniqueness pre-check for
+  // AuthService.createStaffUser/updateStaff.
+  findUserByEmployeeId(employeeId: string): Promise<UserEntity | null> {
+    return this.users.findOne({ where: { employeeId, deletedAt: IsNull() } });
   }
 
   // Active users whose reports-to / ASM is this user — blocks deleting (or moving) someone people

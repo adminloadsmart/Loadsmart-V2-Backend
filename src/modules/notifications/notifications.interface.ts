@@ -166,6 +166,9 @@ export type LoadEvent =
       decision: PodReviewDecision;
       at: Date;
     }
+  /** LS_N_0095 — the shipper marked the transporter's original POD received (own transporter):
+   *  LS_N_0096 (Upload the transporter's invoice) goes now. */
+  | { kind: 'original_pod_received'; tenantId: string; loadId: string; at: Date }
   /** LS_N_0022 — the vehicle reached the loading point: the manual "At plant" step (driver app or
    *  staff) or tracking's geofence entry, whichever came first. */
   | { kind: 'at_plant'; tenantId: string; loadId: string; at: Date }
@@ -198,6 +201,11 @@ export type LoadEvent =
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */
   | { kind: 'loadsmart_bid_accepted'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** LS_N_0067 — Placement sent Loadsmart's bid (new or revised) to the shipper:
+   *  load.loadsmart_bid. An older card of the load is closed as replaced. */
+  | { kind: 'loadsmart_bid_sent'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** LS_N_0103 — a transporter's bid (new or revised) on a market load: load.bids_received. */
+  | { kind: 'bids_received'; tenantId: string; loadId: string; bidId: string; at: Date }
   /** The shipper rejected a live bid (in the app or on WhatsApp) — the bidder is told on
    *  WhatsApp when its 24-h window is open (load-party-whatsapp.ts). */
   | { kind: 'bid_rejected'; tenantId: string; loadId: string; bidId: string; at: Date }
@@ -287,6 +295,11 @@ export interface LoadAlertSnapshot {
   podReviewedBy: string | null;
   podRejectionReason: string | null;
   podReceiverName: string | null;
+  /** The POD's front and back in storage (LS_N_0087 attaches them). */
+  podFileKey: string | null;
+  podBackFileKey: string | null;
+  /** The transporter's original POD was marked received (LS_N_0095). */
+  originalPodReceivedAt: Date | null;
   podQuantityReceived: string | null;
   numberOfTonnesShort: string | null;
   shortageOrDamage: string | null;

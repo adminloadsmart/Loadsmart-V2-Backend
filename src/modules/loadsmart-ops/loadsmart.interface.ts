@@ -298,6 +298,12 @@ export interface LoadBoardOffer {
   truckPick: TruckPick | null;
   /** When brokers' bidding closes (1 h before reporting plus Placement's extensions). */
   biddingClosesAt: Date | null;
+  /** LS_N_0105 v2: the goods, how they are packed, ODC, the delivery time and the shipper's note. */
+  goods: string | null;
+  packaging: string | null;
+  isOdc: boolean;
+  deliverByAt: Date | null;
+  note: string | null;
   /** The brokers on the load's lane (lane-matching) — the only ones the offer goes to. */
   partners: BoardPartner[];
 }

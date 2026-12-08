@@ -32,6 +32,8 @@ export const DELIVERY_STATUS_RANK: Record<
 /** Our ids inside interactive messages: `action:loadRef:recipientRef` and `load:loadRef`. */
 export const BUTTON_ID_SEPARATOR = ':';
 export const LIST_ROW_ID_PREFIX = 'load:';
+/** LS_N_0103 Compare bids: a row of the bids list carries `bid:<bidId>`. */
+export const BID_ROW_ID_PREFIX = 'bid:';
 
 /** A load display code inside typed text ("LOAD-1008"); its digits are never a rate. */
 export const LOAD_CODE_IN_TEXT_PATTERN = /\bLOAD-\d+\b/gi;
@@ -45,10 +47,23 @@ export const RATE_SUFFIX_MULTIPLIER = 1_000; // "45k", "45 hazar"
 /** The template whose Give rate form (WhatsApp Flow ls_rate_form) is taken on WhatsApp, and the
  *  fields the form returns on submit (load-flow spec §5). */
 export const RATE_REQUEST_TEMPLATE_KEY = 'LS_N_0105';
+/** Every message whose Give rate button opens ls_rate_form: LS_N_0105 (v1, v2) to brokers, and
+ *  BID-T1 (v1, v2) / BID-T8 to the shipper's own transporters. */
+export const RATE_FORM_TEMPLATE_KEYS: readonly string[] = [
+  'LS_N_0105',
+  'LS_N_0105_V2',
+  'BID_T1',
+  'BID_T1_V2',
+  'BID_T8',
+];
 /** LS_N_0070: its I still want the truck asks for a new memo (ShipperReplyActions). */
 export const MEMO_TIMED_OUT_TEMPLATE_KEY = 'LS_N_0070';
 /** MEMO-01: its Yes / Not available answer whether the truck is still free, not a bid. */
 export const TRUCK_CHECK_TEMPLATE_KEY = 'MEMO_01';
+/** LS_N_0067: Negotiate opens ls_price_form (screen PRICE); its submit is the shipper's counter to
+ *  Loadsmart's bid. The price is read from `price` (or `rate`). */
+export const PRICE_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0067'];
+export const PRICE_FORM_FIELDS = ['price', 'rate'] as const;
 export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
 
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
@@ -287,7 +302,7 @@ export const SHIPPER_NAME_FALLBACK = 'your customer';
 export const TEMPLATE_VALUE_NOT_GIVEN = '-';
 /** LS_N_0118's {{vehicle_no}} for a bidder whose bid names no truck yet (user, 3 Dec). */
 export const LOAD_CANCELLED_NO_TRUCK = 'Not assigned';
-/** LS_N_0125's {{issue_type}}: the delivery issue noted on the POD. */
+/** {{issue_type}} on LS_N_0114 and LS_N_0125: the delivery issue noted on the POD. */
 export const ISSUE_TYPE_LABELS: Readonly<Record<string, string>> = {
   shortage: 'Shortage',
   damage: 'Damage',
@@ -334,15 +349,6 @@ export const FOLLOW_UP_DEDUPE_WINDOW_MS = 20 * 60 * 60 * 1000;
 
 /** {{payment_head}} on LS_N_0112, per Loadsmart partner payment type. */
 export const PARTNER_PAYMENT_HEADS = { advance: 'Advance', balance: 'Balance' } as const;
-
-/** {{issue_type}} on LS_N_0114, per the POD's shortage / damage value. */
-export const POD_ISSUE_LABELS: Record<string, string> = {
-  shortage: 'a shortage',
-  damage: 'damage',
-  wet: 'wet goods',
-  both: 'shortage and damage',
-  pilferage: 'pilferage',
-};
 
 /** {{pod_due_date}}: "25 Nov", India time. */
 export const DUE_DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
@@ -410,6 +416,15 @@ export const TRUCK_REPLACEMENT_TEMPLATE_KEY = 'LS_N_0108';
 /** LS_N_0081: Add contact opens ls_receiver_form; its submit saves the receiver on the load. */
 export const RECEIVER_FORM_TEMPLATE_KEY = 'LS_N_0081';
 
+/** LS_N_0091: Record payment opens ls_payment_form; its submit is the shipper's reported payment. */
+export const PAYMENT_FORM_TEMPLATE_KEY = 'LS_N_0091';
+/** ls_payment_form's fields (WhatsApp Flow, screen PAYMENT). The proof is a photo or PDF. */
+export const PAYMENT_FORM_FIELDS = {
+  amount: 'amount',
+  utr: 'utr',
+  proof: 'payment_proof',
+} as const;
+
 /** Where a Flow form's answer carries the `flow_token` we sent in its button (our message_log
  *  id; Meta's default is "unused"). */
 export const FLOW_TOKEN_FIELD = 'flow_token';
@@ -422,10 +437,12 @@ export const MESSAGE_LOG_ID_PATTERN =
  *  receiver). A form answer with no `replyMsgId` is matched to the newest of these sent to the
  *  sender (LAST_ASK_WINDOW_MS). */
 export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
-  RATE_REQUEST_TEMPLATE_KEY,
+  ...RATE_FORM_TEMPLATE_KEYS,
+  ...PRICE_FORM_TEMPLATE_KEYS,
   ...TRUCK_FORM_TEMPLATE_KEYS,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
+  PAYMENT_FORM_TEMPLATE_KEY,
 ];
 /** ls_receiver_form's fields (WhatsApp Flow, screen RECEIVER). */
 export const RECEIVER_FORM_FIELDS = { name: 'receiver_name', phone: 'receiver_phone' } as const;

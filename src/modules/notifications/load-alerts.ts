@@ -34,13 +34,23 @@ import {
   VehicleInTransitContext,
   StageChangedContext,
   LoadsmartBidAcceptedContext,
+  LoadsmartBidContext,
+  BidsReceivedContext,
   LoadPostedContext,
   MemoToAcceptContext,
   MemoTimedOutContext,
   IndentTransporterContext,
   TruckAssignedContext,
   TripStartedContext,
+  AcceptResolutionContext,
+  DeliveredContext,
+  OriginalPodSentContext,
+  WaitingOriginalPodContext,
+  DeliveryIssueContext,
+  InvoiceReadyContext,
+  PaymentReminderContext,
   LoadClosedContext,
+  PaymentMatchedContext,
   RecordPaymentContext,
   UploadInvoiceContext,
   UploadPodContext,
@@ -101,7 +111,7 @@ import {
  */
 export function createLoadEventNotifier(
   triggers: NotificationTriggers,
-  cards?: Pick<LoadAlertRepository, 'closeMemoCards' | 'clearLoadTodos'>,
+  cards?: Pick<LoadAlertRepository, 'closeMemoCards' | 'clearLoadTodos' | 'closeBidCards'>,
 ): LoadEventNotifier {
   return async (event) => {
     const { tenantId } = event;
@@ -166,6 +176,12 @@ export function createLoadEventNotifier(
             SHIPPER_PAYS_ROUTES.includes(event.loadRoute)
           ) {
             const context = { loadId, deliveredAt: event.at.toISOString() };
+            // LS_N_0095 — own transporter: wait for the transporter's original POD. LS_N_0096
+            // follows when the shipper marks it received ('original_pod_received', below).
+            if (event.loadRoute === 'own_transporter') {
+              await triggers.enqueue('load.waiting_original_pod', tenantId, context);
+              return;
+            }
             await triggers.enqueue('load.upload_transporter_invoice', tenantId, context);
             await triggers.enqueue('load.upload_transporter_invoice_reminder', tenantId, context, {
               delayMs: UPLOAD_INVOICE_REMINDER_DELAY_MS,
@@ -186,6 +202,22 @@ export function createLoadEventNotifier(
             });
             return;
           }
+          // LS_N_0087 — Tracking approved a Loadsmart load's POD with nothing noted (stage 9).
+          if (event.to === 'delivered_ok' && event.loadRoute === 'loadsmart') {
+            await triggers.enqueue('load.delivered', tenantId, {
+              loadId,
+              deliveredAt: event.at.toISOString(),
+            });
+            return;
+          }
+          // LS_N_0088 — Tracking approved a Loadsmart load's POD with an issue noted (stage 10).
+          if (event.to === 'delivered_with_issues' && event.loadRoute === 'loadsmart') {
+            await triggers.enqueue('load.delivery_issue', tenantId, { loadId });
+            return;
+          }
+          // LS_N_0090 — a Loadsmart load's invoice card ("Invoice ready") is queued by Receivables
+          // when it issues the invoice, so the generic card is skipped for that route only.
+          if (event.to === 'invoice_generated' && event.loadRoute === 'loadsmart') return;
           // LS_N_0098 — Closed has its own notification (once per load), not the generic card.
           if (event.to === 'closed') {
             // Its to-dos (Upload the POD, Add the receiver, ...) are done with the load.
@@ -211,7 +243,29 @@ export function createLoadEventNotifier(
             changedAt: event.at.toISOString(),
           });
           return;
+        case 'loadsmart_bid_sent':
+          // A revised bid replaces the earlier card (its tap would now say "updated").
+          await cards?.closeBidCards(
+            tenantId,
+            loadId,
+            ['load.loadsmart_bid'],
+            'Replaced by a newer bid.',
+          );
+          await triggers.enqueue('load.loadsmart_bid', tenantId, { loadId, bidId: event.bidId });
+          return;
+        case 'bids_received':
+          await triggers.enqueue('load.bids_received', tenantId, { loadId, bidId: event.bidId });
+          return;
+        case 'bid_rejected':
+          await cards?.closeBidCards(tenantId, loadId, ['load.loadsmart_bid'], 'Rejected.');
+          return;
         case 'loadsmart_bid_accepted':
+          await cards?.closeBidCards(
+            tenantId,
+            loadId,
+            ['load.loadsmart_bid', 'load.bids_received'],
+            'Accepted.',
+          );
           await triggers.enqueue('load.loadsmart_bid_accepted', tenantId, {
             loadId,
             bidId: event.bidId,
@@ -331,6 +385,16 @@ export function createLoadEventNotifier(
             { delayMs: TRIP_COMPLETED_FALLBACK_MS },
           );
           return;
+        case 'original_pod_received': {
+          // LS_N_0096 — the invoice step opens: "Upload the transporter's invoice" now, and again
+          // after 3 days if still not uploaded.
+          const context = { loadId, deliveredAt: event.at.toISOString() };
+          await triggers.enqueue('load.upload_transporter_invoice', tenantId, context);
+          await triggers.enqueue('load.upload_transporter_invoice_reminder', tenantId, context, {
+            delayMs: UPLOAD_INVOICE_REMINDER_DELAY_MS,
+          });
+          return;
+        }
         case 'pod_reviewed':
           // LS_N_0041 (accepted) / LS_N_0040 (rejected).
           await triggers.enqueue(
@@ -576,6 +640,119 @@ export function createLoadAlertResolvers(
       };
     },
 
+    /** LS_N_0090 — the load's code and route plus the poster; null once the load is gone. */
+    invoiceReady: async (
+      tenantId: string,
+      context: InvoiceReadyContext,
+    ): Promise<InvoiceReadyContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0089 (and its reminders) — the load, the issue and CS's summary; null once the claim
+     *  is no longer waiting for the shipper (accepted) or is gone. */
+    acceptResolution: async (
+      tenantId: string,
+      context: AcceptResolutionContext,
+    ): Promise<AcceptResolutionContext | null> => {
+      const claim = await loadAlertRepository.findClaim(tenantId, context.loadId);
+      if (!claim || claim.status !== 'resolved') return null;
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        issueType: claim.issue,
+        resolutionSummary: claim.resolutionNote,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0087 — the load, the poster and the POD files to attach; null when the load is gone. */
+    delivered: async (
+      tenantId: string,
+      context: DeliveredContext,
+    ): Promise<DeliveredContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        podFileKeys: [snapshot.podFileKey, snapshot.podBackFileKey].filter(
+          (key): key is string => !!key,
+        ),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0095 — the load, the transporter and the poster; null once the original POD is marked
+     *  received or the load is gone. */
+    waitingOriginalPod: async (
+      tenantId: string,
+      context: WaitingOriginalPodContext,
+    ): Promise<WaitingOriginalPodContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.originalPodReceivedAt) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0092 (and its reminder) — the load and the poster; null once the shipper has marked the
+     *  original POD received (or nothing is in transit) or the load is gone. */
+    originalPodSent: async (
+      tenantId: string,
+      context: OriginalPodSentContext,
+    ): Promise<OriginalPodSentContext | null> => {
+      const status = await loadAlertRepository.findPayerPodStatus(tenantId, context.loadId);
+      if (status !== 'in_transit') return null;
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0088 — the load's code, route and the issue the POD notes, plus the poster; null once
+     *  the load has left Delivered with issues (the issue was settled) or is gone. */
+    deliveryIssue: async (
+      tenantId: string,
+      context: DeliveryIssueContext,
+    ): Promise<DeliveryIssueContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'delivered_with_issues') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        issueType: snapshot.shortageOrDamage,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0091 — the load's code and route plus the poster; null once the shipper has reported
+     *  the payment (the load left Invoice generated) or the load is gone. */
+    paymentReminder: async (
+      tenantId: string,
+      context: PaymentReminderContext,
+    ): Promise<PaymentReminderContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status !== 'invoice_generated') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
     /** LS_N_0098 — the load's code and route plus the poster; null unless the load is still
      *  Closed (it was reopened or is gone). */
     loadClosed: async (
@@ -591,14 +768,79 @@ export function createLoadAlertResolvers(
       };
     },
 
+    /** LS_N_0093 — the load's code and route plus the poster; null once the load is gone. */
+    paymentMatched: async (
+      tenantId: string,
+      context: PaymentMatchedContext,
+    ): Promise<PaymentMatchedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
     /** LS_N_0068 — the load's code and route; null once the load is gone. */
     loadsmartBidAccepted: async (
       tenantId: string,
       context: LoadsmartBidAcceptedContext,
     ): Promise<LoadsmartBidAcceptedContext | null> => {
-      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      const [snapshot, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
       if (!snapshot) return null;
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
+      // The truck on the bid the shipper accepted, not the load's.
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: bid?.vehicleNumber ?? summaryOf(context.loadId, snapshot).vehicleNo,
+      };
+    },
+
+    /** LS_N_0067 (in app) — Loadsmart's bid; null once it is no longer live (answered, replaced
+     *  or withdrawn) or has no truck number yet (the send waits for one). */
+    loadsmartBid: async (
+      tenantId: string,
+      context: LoadsmartBidContext,
+    ): Promise<LoadsmartBidContext | null> => {
+      const [snapshot, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
+      if (!snapshot || !bid || bid.status !== 'received' || !bid.vehicleNumber) return null;
+      if (bid.truckVerified === false) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: bid.vehicleNumber,
+        price: formatRupees(Number(bid.rate)),
+        createdBy: snapshot.createdBy,
+      } as LoadsmartBidContext;
+    },
+
+    /** LS_N_0103 (in app) — the live bids' count and lowest rate; null when none are live or the
+     *  load is no longer taking bids. */
+    bidsReceived: async (
+      tenantId: string,
+      context: BidsReceivedContext,
+    ): Promise<BidsReceivedContext | null> => {
+      const [snapshot, summary, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findLiveBidSummary(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
+      if (!snapshot || summary.count === 0 || summary.bestRate === null) return null;
+      if (!['created', 'bids_received'].includes(snapshot.status)) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        bidCount: summary.count,
+        bestRate: formatRupees(summary.bestRate),
+        loadsmartOnTop: bid?.source === 'loadsmart' && Number(bid.rate) === summary.bestRate,
+      };
     },
 
     /** LS_N_0069 (in app, and its reminder) — the memo's truck, driver and price; null once this

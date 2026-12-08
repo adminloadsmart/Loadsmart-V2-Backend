@@ -194,6 +194,8 @@ function staffServiceWith(people: Row[] = []) {
 
 const newMember = (overrides: Partial<CreateStaffInput> = {}): CreateStaffInput => ({
   fullName: 'Asha Rao',
+  employeeId: 'LS0042',
+  password: 'secret-pass-1',
   phoneNumber: '9000000101',
   email: 'asha@loadsmart.in',
   roleId: 'role-ls_tracking',

@@ -412,11 +412,14 @@ export function registerAdminOpenApi(registry: OpenAPIRegistry): void {
         'shipper_sales | tracker_sales, state, asmUserId }) is required on the sales team and ' +
         'rejected elsewhere; a salesperson needs an active sales ASM as asmUserId, an ASM has ' +
         'none. `reportsToUserId` must be an active team member or the platform admin. ' +
-        'The employee ID is not sent: the backend issues it (LS0001, LS0002, …) and returns it as ' +
-        '`employeeId`; it never changes on edit.\n\n' +
-        'No password: team members sign in with their mobile number and an OTP ' +
-        '(POST /v1/auth/login/otp/request with portal "platform"); an SMS/email invite tells them ' +
-        'so (best-effort — never fails the hire).',
+        '`employeeId` is required: "LS" followed by exactly 4 digits (e.g. LS5678; lowercase is ' +
+        'uppercased), unique among active users (409 if taken). It can be changed on edit.\n\n' +
+        '`password` is optional (8–72 characters): left out or empty, the backend generates a ' +
+        'strong one. Either way it is emailed to the work email (login link, login details, the ' +
+        'password, a note to change it after the first sign-in) and stored only hashed. If that ' +
+        'email cannot be sent the member is NOT created (503). Team members sign in with it ' +
+        '(POST /v1/auth/login, portal "platform") or with their mobile number and an OTP ' +
+        '(POST /v1/auth/login/otp/request); an SMS invite also tells them (best-effort).',
     ),
     request: { body: json(adminValidators.createStaff.shape.body) },
     responses: {
@@ -547,6 +550,30 @@ export function registerAdminOpenApi(registry: OpenAPIRegistry): void {
           'referral codes or salespeople',
         ...errorContent,
       },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: `${BASE}/staff/{staffId}/reset-password`,
+    tags: [TAGS.ADMIN],
+    operationId: 'admin.resetStaffPassword',
+    ...adminOnly(
+      "Super Admin resets a team member's password. Send `password` (8–72 characters) to set " +
+        'one, or leave it out and the backend generates a strong one. Either way it is emailed to ' +
+        "the member's work email (login link, login details, the password, and a note to change it " +
+        'after the first sign-in) and only then saved — if the email cannot be sent (503) nothing ' +
+        'changes. Their open sessions end at once. No OTP step. The password is never returned.',
+    ),
+    request: {
+      params: adminValidators.resetStaffPassword.shape.params,
+      body: json(adminValidators.resetStaffPassword.shape.body),
+    },
+    responses: {
+      200: { description: '{ success, emailedTo, generated } — generated: the backend made it' },
+      400: { description: 'Password too short or too long', ...errorContent },
+      404: { description: 'Team member not found', ...errorContent },
+      503: { description: 'The password email could not be sent', ...errorContent },
     },
   });
 
