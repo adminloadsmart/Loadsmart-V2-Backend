@@ -43,7 +43,13 @@ import {
   AddressAreaInput,
   EditPostingDetailsInput,
 } from './utils/load-posting.interface';
-import { DEFAULT_ADVANCE_PERCENTAGE, PostAddress } from './utils/load-posting.types';
+import {
+  DEFAULT_ADVANCE_PERCENTAGE,
+  NUDGE_MAX_COUNT,
+  NUDGE_MIN_GAP_MS,
+  PostAddress,
+} from './utils/load-posting.types';
+import { bidWindowClosesAt, effectiveBidStatus } from '../bids/bid-rules';
 import { earliestReporting, reportingLeadError } from './utils/reporting-lead';
 import { SettingsReader } from '../../settings/settings.types';
 import { toIstDateString } from '../../../shared/utils/ist-time';
@@ -1015,6 +1021,87 @@ export class LoadPostingService {
       }),
     );
     return { id: saved.id, name: saved.productDetails };
+  }
+
+  /**
+   * BID-T8 — the shipper's Nudge on a transporter who has not answered a rate request: a factual
+   * "rate request still open" reminder on the loads he has no bid on. Only on a market load that
+   * asked for quotes, only until bidding closes, up to NUDGE_MAX_COUNT times and at least
+   * NUDGE_MIN_GAP_MS apart. Not counted when nothing could be sent.
+   */
+  async nudgeRecipient(tenantId: string, postingId: string, recipientId: string) {
+    try {
+      const [posting, recipient] = await Promise.all([
+        this.repository.findPostingById(tenantId, postingId),
+        this.repository.findRecipient(tenantId, postingId, recipientId),
+      ]);
+      if (!posting || !recipient)
+        throw new NotFoundError('That transporter is not on this posting');
+      if (
+        recipient.recipientType !== 'transporter' ||
+        posting.mode !== 'market_fleet' ||
+        posting.priceMode !== 'ask_for_quotes' ||
+        !recipient.transporter?.phone
+      ) {
+        throw new ConflictError('Only a transporter asked for a rate can be nudged');
+      }
+      if (recipient.replyStatus === 'rejected') {
+        throw new ConflictError('This transporter turned the load down');
+      }
+      const now = new Date();
+      const closesAt = bidWindowClosesAt({
+        sentAt: posting.createdAt,
+        reportingAt: posting.pickupAt,
+        extraMinutes: posting.bidWindowExtraMinutes,
+      });
+      if (now >= closesAt)
+        throw new ConflictError('Bidding has closed — there is nothing to nudge');
+      if (recipient.nudgeCount >= NUDGE_MAX_COUNT) {
+        throw new ConflictError(`Already nudged ${NUDGE_MAX_COUNT} times`);
+      }
+      if (recipient.lastNudgedAt) {
+        const waitMs = recipient.lastNudgedAt.getTime() + NUDGE_MIN_GAP_MS - now.getTime();
+        if (waitMs > 0) {
+          throw new ConflictError(
+            `Nudged just now — try again in ${Math.ceil(waitMs / 60_000)} min`,
+          );
+        }
+      }
+      // The loads he has not bid on; a bid on every one means he has answered.
+      const loads = await this.repository.listLoadsByPosting(tenantId, postingId);
+      const unanswered: LoadEntity[] = [];
+      for (const load of loads) {
+        const bids = await this.repository.listBidsForLoad(tenantId, load.id);
+        const answered = bids.some(
+          (bid) =>
+            bid.source === 'transporter' &&
+            bid.transporterId === recipient.transporterId &&
+            effectiveBidStatus(bid, now) !== 'expired',
+        );
+        if (!answered) unanswered.push(load);
+      }
+      if (!unanswered.length) throw new ConflictError('This transporter has already given a rate');
+      if (!this.notifier.nudge) throw new ConflictError('Nudges are not available right now');
+      const queued = await this.notifier.nudge({
+        tenantId,
+        postingId,
+        recipient: {
+          recipientId: recipient.id,
+          type: 'transporter',
+          name: recipient.transporter.name,
+          phone: recipient.transporter.phone,
+        },
+        offer: dispatchOfferOf(posting, unanswered),
+        biddingClosesAt: closesAt,
+      });
+      if (!queued) throw new ConflictError("The nudge couldn't be sent on WhatsApp");
+      if (!(await this.repository.recordNudge(tenantId, recipient.id, recipient.nudgeCount, now))) {
+        throw new ConflictError('Nudged just now — reload and try again');
+      }
+      return { nudgeCount: recipient.nudgeCount + 1, lastNudgedAt: now.toISOString() };
+    } catch (error) {
+      rethrow(error, 'Failed to nudge the transporter');
+    }
   }
 
   // --- After commit ---

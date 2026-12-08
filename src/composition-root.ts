@@ -559,6 +559,9 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.record_payment_reminder': loadAlertResolvers.recordPayment,
       // LS_N_0068 — the shipper accepted Loadsmart's bid; truck, driver and memo follow.
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
+      // LS_N_0067 / LS_N_0103 (in app) — Loadsmart's bid, and bids received.
+      'load.loadsmart_bid': loadAlertResolvers.loadsmartBid,
+      'load.bids_received': loadAlertResolvers.bidsReceived,
       // LS_N_0066 — a market-fleet or indent load was posted.
       'load.load_posted': loadAlertResolvers.loadPosted,
       // LS_N_0069 (in app) — the memo to accept, and its 20-minute P1 reminder.

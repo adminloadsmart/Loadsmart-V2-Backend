@@ -23,7 +23,8 @@ export function registerLoadPostingOpenApi(registry: OpenAPIRegistry): void {
         'recipient also carries `bid` (its bid on that load: rate, truck and its check, counter, ' +
         'who typed it in) and `quote` — its furthest `step` there with `stepAt`, and `needsCall` ' +
         'when the offer was delivered or seen 30 minutes ago with no answer. Delivery and the ' +
-        'answer are kept per posting; the bid is per load.',
+        'answer are kept per posting; the bid is per load. Each recipient also carries ' +
+        '`nudgeCount` and `lastNudgedAt` (BID-T8).',
     ),
     request: {
       params: v.getPosting.shape.params,
@@ -85,6 +86,29 @@ export function registerLoadPostingOpenApi(registry: OpenAPIRegistry): void {
     responses: {
       200: { description: 'The posting, its loads and recipients' },
       409: { description: 'A truck is already past that point', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: `${BASE}/{postingId}/recipients/{recipientId}/nudge`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.nudgePostingRecipient',
+    ...permissionGated(
+      [LOADS_POST],
+      'BID-T8 — nudge a transporter who has not answered the rate request: a "rate request still ' +
+        'open" WhatsApp reminder on the loads he has no bid on. Only on a market load that asked ' +
+        'for quotes, until bidding closes; up to 3 nudges, at least 10 minutes apart.',
+    ),
+    request: { params: v.nudgeRecipient.shape.params },
+    responses: {
+      200: { description: '{ nudgeCount, lastNudgedAt }' },
+      404: { description: 'That transporter is not on this posting', ...errorContent },
+      409: {
+        description:
+          'Answered, rejected, nudged 3 times, nudged within 10 minutes, or bidding closed',
+        ...errorContent,
+      },
     },
   });
 }

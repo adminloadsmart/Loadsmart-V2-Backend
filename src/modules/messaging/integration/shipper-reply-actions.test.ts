@@ -53,8 +53,11 @@ function setup({
     findLoadsWithLoadsmartBid: async () => (bid ? [LOAD] : []),
     findLoad: async () => LOAD,
     findLiveLoadsmartBid: async () => bid,
+    listLiveBids: async () =>
+      bid ? [{ ...bid, vehicleNumber: null, source: 'loadsmart', bidderName: null }] : [],
     latestAnswer: async () => latestAnswer,
     memoOfMessage: async () => null,
+    templateKeyOfMessage: async () => null,
   };
   const record =
     (name: string) =>
@@ -89,7 +92,8 @@ describe("ShipperReplyActions — Loadsmart's bid (LS_N_0067)", () => {
     expect(calls).toEqual([['acceptBid', 'tenant-1', 'user-1', 'load-1', 'bid-ls']]);
     expect(outcome).toMatchObject({
       resolution: 'accepted',
-      confirmationText: 'LD-1001: Done. Truck details will follow.',
+      confirmationText:
+        "LD-1001: Done. We'll send you the load memo with the driver details shortly. Check it and accept it, and we'll send the truck to the loading point.",
     });
   });
 
@@ -106,15 +110,15 @@ describe("ShipperReplyActions — Loadsmart's bid (LS_N_0067)", () => {
     ]);
     expect(outcome).toMatchObject({
       resolution: 'bid_recorded',
-      confirmationText: "LD-1001: ₹45,000 noted. Got it. We'll come back to you.",
+      confirmationText: 'LD-1001: Thanks. Our representative will call you shortly.',
     });
   });
 
-  it('Reject rejects the bid: "Noted. We\'ll come back with a better bid."', async () => {
+  it('Reject rejects the bid and sends the shipper no reply', async () => {
     const { actions, calls } = setup({ bid: LS_BID });
     const outcome = await actions.applyOfferAction(CONTEXT, 'reject', inbound);
     expect(calls).toEqual([['rejectBid', 'tenant-1', 'user-1', 'load-1', 'bid-ls']]);
-    expect(outcome.confirmationText).toBe("LD-1001: Noted. We'll come back with a better bid.");
+    expect(outcome.confirmationText).toBeUndefined();
   });
 
   it("the bid service's refusal comes back as late, not an error", async () => {

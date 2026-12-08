@@ -18,14 +18,17 @@ import {
 import { InboundResolution, OfferAction, RecipientLoadStage } from '../messaging.types';
 import {
   ActionOutcome,
+  ComparableBid,
   OpenRecipientLoad,
   RecipientLoadContext,
   ReplyActions,
   SenderIdentity,
 } from '../router/reply-router.ports';
+import { bidIdOfButton } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from '../router/reply-texts';
 import { storedPhoneVariantsOf } from './phone-variants';
 import {
+  LiveBidSummaryRow,
   LiveLoadsmartBid,
   MemoGateway,
   ShipperBidGateway,
@@ -77,13 +80,34 @@ export class ShipperReplyActions implements ReplyActions {
     return (await this.memoStatus(load)) === 'sent' ? 'offered' : 'closed';
   }
 
+  /** LS_N_0103 Compare bids: the live bids, lowest first. The transporter's name is the bidder
+   *  on its own bid; Loadsmart's bid never names the partner behind it. */
+  async listBidsToCompare(context: RecipientLoadContext): Promise<ComparableBid[]> {
+    const load = await this.loadFor(context);
+    if (!load) return [];
+    const bids = await this.store.listLiveBids(load.tenantId, load.loadId);
+    return bids.map((bid) => ({
+      id: bid.id,
+      title: `₹${Number(bid.rate).toLocaleString('en-IN')}`,
+      description: [
+        bid.source === 'loadsmart' ? 'Loadsmart' : (bid.bidderName ?? 'Transporter'),
+        bid.vehicleNumber ? `Truck ${bid.vehicleNumber}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }));
+  }
+
   async applyOfferAction(
     context: RecipientLoadContext,
     action: OfferAction,
-    _inbound: WhatsappInboundEntity,
+    inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome> {
     const load = await this.loadFor(context);
     if (!load) return closed(context.loadRef);
+    // Accept / Reject on a bid picked from the Compare bids list (LS_N_0103).
+    const pickedBidId = bidIdOfButton(inbound.buttonId);
+    if (pickedBidId) return this.answerPickedBid(load, pickedBidId, context.recipientRefId, action);
     // A tap on an LS_N_0069 message is about the memo, even if Loadsmart's bid is live again
     // (a rejected memo puts it back).
     const tappedMemo = context.messageLogId
@@ -92,6 +116,26 @@ export class ShipperReplyActions implements ReplyActions {
     const bid = tappedMemo
       ? null
       : await this.store.findLiveLoadsmartBid(load.tenantId, load.loadId);
+    const tappedBidCard =
+      !bid &&
+      !tappedMemo &&
+      context.messageLogId &&
+      (await this.store.templateKeyOfMessage(context.messageLogId)) === 'LS_N_0067';
+    if (tappedBidCard && (await this.currentMemo(load))) {
+      // A tap on an old bid card once the bid was accepted (a memo exists).
+      return {
+        resolution: 'late',
+        note: "tap on Loadsmart's bid after it was accepted",
+        confirmationText: REPLY_TEXTS.loadsmartBidAlreadyAccepted(load.loadCode),
+      };
+    }
+    if (tappedBidCard && !bid) {
+      return {
+        resolution: 'late',
+        note: 'tap on a Loadsmart bid that is no longer live',
+        confirmationText: REPLY_TEXTS.loadsmartBidUpdated(load.loadCode),
+      };
+    }
     return bid
       ? this.answerBid(load, bid, context.recipientRefId, action)
       : this.answerMemo(load, context.recipientRefId, action, context.messageLogId);
@@ -155,15 +199,29 @@ export class ShipperReplyActions implements ReplyActions {
       case 'reject':
         return this.attempt(load, async () => {
           await this.bids.rejectBid(load.tenantId, userId, load.loadId, bid.id);
-          return {
-            resolution: 'rejected',
-            note: "Loadsmart's bid rejected on WhatsApp",
-            confirmationText: REPLY_TEXTS.loadsmartBidRejected(load.loadCode),
-          };
+          // No reply to the shipper on a reject (LS_N_0067 artifact); Placement is alerted.
+          return { resolution: 'rejected', note: "Loadsmart's bid rejected on WhatsApp" };
         });
       default:
         return { resolution: 'needs_review', note: `"${action}" on Loadsmart's bid` };
     }
+  }
+
+  private async answerPickedBid(
+    load: ShipperLoad,
+    bidId: string,
+    userId: string,
+    action: OfferAction,
+  ): Promise<ActionOutcome> {
+    const live = await this.store.listLiveBids(load.tenantId, load.loadId);
+    if (!live.some((bid) => bid.id === bidId)) {
+      return {
+        resolution: 'late',
+        note: `bid ${bidId} is no longer live`,
+        confirmationText: REPLY_TEXTS.loadsmartBidUpdated(load.loadCode),
+      };
+    }
+    return this.answerBid(load, { id: bidId, rate: '' }, userId, action);
   }
 
   private async bidStage(load: ShipperLoad, userId: string): Promise<RecipientLoadStage> {
@@ -435,6 +493,30 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
       ...(loadId ? { id: loadId } : { code: loadRef }),
     });
     return load ? toShipperLoad(load) : null;
+  }
+
+  async templateKeyOfMessage(messageLogId: string): Promise<string | null> {
+    const log = await this.dataSource.getRepository(MessageLogEntity).findOne({
+      where: { id: messageLogId },
+      select: { id: true, templateKey: true },
+    });
+    return log?.templateKey ?? null;
+  }
+
+  async listLiveBids(tenantId: string, loadId: string): Promise<LiveBidSummaryRow[]> {
+    const bids = await this.dataSource.getRepository(LoadBidEntity).find({
+      where: { tenantId, loadId, status: LIVE_BID_STATUS },
+      relations: { transporter: true },
+    });
+    return bids
+      .sort((a, b) => Number(a.rate) - Number(b.rate))
+      .map((bid) => ({
+        id: bid.id,
+        rate: bid.rate,
+        vehicleNumber: bid.vehicleNumber,
+        source: bid.source,
+        bidderName: bid.transporter?.name ?? null,
+      }));
   }
 
   async findLiveLoadsmartBid(tenantId: string, loadId: string): Promise<LiveLoadsmartBid | null> {

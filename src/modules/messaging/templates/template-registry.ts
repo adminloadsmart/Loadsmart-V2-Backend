@@ -53,9 +53,9 @@ export interface TemplateDefinition {
   /** The template's header is an image (LS_N_0126's _img version). */
   headerImage?: boolean;
   /** A shipper message that may go on WhatsApp before the load memo (an exception to the "no
-   *  WhatsApp to the shipper before the memo" rule). Only LS_N_0104 (user, 2 Dec). User decision
-   *  23 Nov — the memo (LS_N_0069) is otherwise the shipper's first WhatsApp; LS_N_0067 /
-   *  LS_N_0103 are held (logged as suppressed). Set it back on those two to send them again. */
+   *  WhatsApp to the shipper before the memo" rule). Only LS_N_0104 (user, 2 Dec), LS_N_0067 and
+   *  LS_N_0103 (user, 8 Dec: they override the 23 Nov hold). The memo (LS_N_0069) is otherwise the
+   *  shipper's first WhatsApp. */
   sendsBeforeMemo?: boolean;
   /** The approved template to send instead while this one isn't approved yet: no MSG91 name for
    *  it, or MSG91 / Meta answers that the template isn't available (a v2 waiting on approval). The
@@ -119,6 +119,129 @@ export const TEMPLATE_REGISTRY = {
       'Tap Give rate to send your rate.',
     buttons: RATE_REQUEST_BUTTONS,
   },
+  // v2 (artifact 28 Nov): adds goods, ODC, the delivery time or slot and the shipper's note. MSG91
+  // ls_n_0105_rate_request_lane_v2 — sent first; while it isn't approved the send goes out as v1
+  // (spec C21).
+  LS_N_0105_V2: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'from_address',
+      'to_address',
+      'truck_type',
+      'commodity',
+      'packaging',
+      'odc',
+      'reporting_time',
+      'delivery_slot',
+      'close_time',
+      'note',
+    ],
+    catalogParameterNames: true,
+    body:
+      '📋 *Rate request for your lane*\n\n' +
+      'As per your lane preferences with Loadsmart, here are the load details:\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '📦 Goods: {{commodity}}, {{packaging}}\n' +
+      '📏 ODC: *{{odc}}*\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏰ Delivery: {{delivery_slot}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n' +
+      '📝 Note: {{note}}\n\n' +
+      'Tap Give rate to send your rate.',
+    buttons: RATE_REQUEST_BUTTONS,
+    fallbackTemplateKey: 'LS_N_0105',
+  },
+  // BID-T1 (artifact 28 Nov) — rate request to the shipper's own transporters on an ask-for-quotes
+  // market load. v1 `bid_t1_rate_request_own` is the approved one; v2 adds goods, ODC and the
+  // shipper's note. Give rate opens ls_rate_form; Reject stays a quick reply. Replaces
+  // LS_N_0119_QUOTE. ⚠️ v1's exact approved wording is not in the artifact: it is v2 without the
+  // goods, ODC and note lines — check it against MSG91.
+  BID_T1: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'shipper_name',
+      'load_ref',
+      'from_address',
+      'to_address',
+      'truck_type',
+      'reporting_time',
+      'delivery_slot',
+      'close_time',
+    ],
+    catalogParameterNames: true,
+    body:
+      '📋 *Rate request from {{shipper_name}}*\n\n' +
+      'Your customer has asked for your rate on this load. Ref: {{load_ref}}\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏰ Delivery: {{delivery_slot}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'Tap Give rate to send your rate.',
+    buttons: RATE_REQUEST_BUTTONS,
+  },
+  BID_T1_V2: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'shipper_name',
+      'load_ref',
+      'from_address',
+      'to_address',
+      'truck_type',
+      'commodity',
+      'packaging',
+      'odc',
+      'reporting_time',
+      'delivery_slot',
+      'close_time',
+      'note',
+    ],
+    catalogParameterNames: true,
+    body:
+      '📋 *Rate request from {{shipper_name}}*\n\n' +
+      'Your customer has asked for your rate on this load. Ref: {{load_ref}}\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '📦 Goods: {{commodity}}, {{packaging}}\n' +
+      '📏 ODC: *{{odc}}*\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏰ Delivery: {{delivery_slot}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n' +
+      '📝 Note: {{note}}\n\n' +
+      'Tap Give rate to send your rate.',
+    buttons: RATE_REQUEST_BUTTONS,
+    fallbackTemplateKey: 'BID_T1',
+  },
+  // BID-T8 — the shipper's Nudge on a transporter who has not answered a rate request: a factual
+  // deadline reminder (up to 3, 10 minutes apart, until bidding closes). Goes as a session message
+  // when he replied in the last 24 h, else as this template. Same buttons as BID-T1.
+  BID_T8: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['load_ref', 'origin', 'destination', 'close_time'],
+    catalogParameterNames: true,
+    body:
+      '⏰ *Rate request open · Ref {{load_ref}}*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🗓️ Bidding closes: *{{close_time}}*\n\n' +
+      'Your rate for this load is still pending.',
+    buttons: RATE_REQUEST_BUTTONS,
+  },
   // The rate offer for a load with a target price (Accept / Negotiate / Reject) — kept by user
   // decision 27 Nov 2026 (load-flow spec C20); MSG91 ls_n_0105, named parameters.
   LS_N_0105_RATE_OFFER: {
@@ -139,34 +262,6 @@ export const TEMPLATE_REGISTRY = {
     variables: ['shipper_name', 'origin', 'destination', 'truck_type', 'reporting_time', 'price'],
     body: 'New load from {{shipper_name}}: {{origin}} to {{destination}}, {{truck_type}}, reporting {{reporting_time}}. Price ₹{{price}}. Are you interested?',
     buttons: OFFER_REPLIES,
-  },
-  // The catalog's "Ask for quotes variant" of LS_N_0119, as approved in MSG91 ("New Load
-  // Available – Submit Your Quote" header, named parameters). No quick replies: the transporter
-  // types a rate (with the truck number) or opens the load in the app — a fixed link.
-  LS_N_0119_QUOTE: {
-    audience: TRANSPORTER,
-    intent: 'action',
-    category: 'UTILITY',
-    kind: 'offer',
-    variables: [
-      'origin',
-      'destination',
-      'reporting_datetime',
-      'delivery_datetime',
-      'truck_type',
-      'goods',
-    ],
-    catalogParameterNames: true,
-    body:
-      'A new load is available. Please review the details below and submit your quote.\n\n' +
-      'Source: {{origin}}\n' +
-      'Destination: {{destination}}\n' +
-      'Reporting Date & Time: {{reporting_datetime}}\n' +
-      'Delivery Date & Time: {{delivery_datetime}}\n' +
-      'Truck Type: {{truck_type}}\n' +
-      'Goods: {{goods}}\n\n' +
-      'Please review the load details and submit your best quote.',
-    buttons: [{ title: 'View load in app', url: true }],
   },
   // LS_N_0120 — truck needed at the agreed freight (an indent; the word is never shown). MSG91
   // ls_n_0120_truck_needed_agreed (v1, approved), named parameters. Accept opens ls_truck_form;
@@ -234,28 +329,50 @@ export const TEMPLATE_REGISTRY = {
     buttons: TRUCK_NEEDED_BUTTONS,
     fallbackTemplateKey: 'LS_N_0120',
   },
-  // ---- Shipper, before the memo — held by the channel rule until the memo (user decision 23 Nov)
+  // ---- Shipper, before the memo
+  // LS_N_0067 — Loadsmart's bid (MSG91 ls_n_0067_loadsmart_bid, named parameters). Accept and
+  // Reject are quick replies; Negotiate opens ls_price_form (screen PRICE), whose submit is the
+  // shipper's counter. Sent before the memo (user, 8 Dec: overrides the 23 Nov hold).
   LS_N_0067: {
     audience: ['shipper_user'],
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['origin', 'destination', 'truck_type', 'reporting_time', 'price'],
-    body: "Loadsmart's bid for your load {{origin}} to {{destination}} ({{truck_type}}, reporting {{reporting_time}}) is ₹{{price}}. Accept it and we'll send the truck details.",
+    sendsBeforeMemo: true,
+    variables: ['origin', 'destination', 'vehicle_no', 'truck_type', 'reporting_time', 'price'],
+    catalogParameterNames: true,
+    body:
+      "🚚 *Loadsmart's bid for your load*\n\n" +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}* ({{truck_type}})\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Rate: *₹{{price}}*\n\n' +
+      "Accept it and we'll send the load memo.",
     buttons: [
       { title: 'Accept', action: 'accept' },
-      { title: 'Counter', action: 'negotiate' },
+      { title: 'Negotiate', action: 'negotiate', flow: true },
       { title: 'Reject', action: 'reject' },
     ],
   },
+  // LS_N_0103 — bids received on an own-transporter route (MSG91 ls_n_0103_bids_received, named
+  // parameters). Real time. Compare bids is a quick reply: it opens the list of bids (session
+  // list, then the bid with Accept / Counter / Reject). Sent as a template only outside the
+  // 24-hour window; inside it the session message with the button goes instead.
   LS_N_0103: {
     audience: ['shipper_user'],
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
+    sendsBeforeMemo: true,
     variables: ['origin', 'destination', 'bid_count', 'best_rate'],
-    body: 'Your load {{origin}} to {{destination}} has {{bid_count}} bids. Lowest is ₹{{best_rate}}. Pick one to get the truck details.',
-    buttons: [{ title: 'Compare bids', url: true, urlVariable: 'load_uuid' }],
+    catalogParameterNames: true,
+    body:
+      '📥 *Bids received*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🔢 Bids: *{{bid_count}}*\n' +
+      '💰 Lowest: *₹{{best_rate}}*\n\n' +
+      'Compare them and pick one right here.',
+    buttons: [{ title: 'Compare bids', action: 'compare_bids' }],
   },
   // LS_N_0069 — the load memo to accept (load-flow spec §13; MSG91 ls_n_0069_load_memo, named
   // parameters). The memo PDF rides as the document header. Accept / Reject are quick replies; a

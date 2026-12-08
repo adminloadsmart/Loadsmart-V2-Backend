@@ -201,6 +201,11 @@ export type LoadEvent =
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */
   | { kind: 'loadsmart_bid_accepted'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** LS_N_0067 — Placement sent Loadsmart's bid (new or revised) to the shipper:
+   *  load.loadsmart_bid. An older card of the load is closed as replaced. */
+  | { kind: 'loadsmart_bid_sent'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** LS_N_0103 — a transporter's bid (new or revised) on a market load: load.bids_received. */
+  | { kind: 'bids_received'; tenantId: string; loadId: string; bidId: string; at: Date }
   /** The shipper rejected a live bid (in the app or on WhatsApp) — the bidder is told on
    *  WhatsApp when its 24-h window is open (load-party-whatsapp.ts). */
   | { kind: 'bid_rejected'; tenantId: string; loadId: string; bidId: string; at: Date }

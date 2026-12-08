@@ -206,7 +206,21 @@ export interface LiveLoadsmartBid {
   rate: string;
 }
 
+/** A live bid on the load, for the Compare bids list. */
+export interface LiveBidSummaryRow {
+  id: string;
+  rate: string;
+  vehicleNumber: string | null;
+  source: 'transporter' | 'loadsmart' | string;
+  /** The bidding transporter's name; null on Loadsmart's bid. */
+  bidderName: string | null;
+}
+
 export interface ShipperLoadStore {
+  /** The template a sent message used, or null. */
+  templateKeyOfMessage(messageLogId: string): Promise<string | null>;
+  /** The load's live bids, lowest rate first. */
+  listLiveBids(tenantId: string, loadId: string): Promise<LiveBidSummaryRow[]>;
   findUser(userId: string): Promise<ShipperUser | null>;
   findUsersByPhone(phones: string[]): Promise<ShipperUser[]>;
   /** Loads on this user's shipper account that wait at Bids received with the memo not yet

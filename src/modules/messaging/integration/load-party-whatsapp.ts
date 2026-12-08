@@ -875,7 +875,7 @@ export class LoadPartyWhatsapp {
       case 'original_pod_received':
         return this.originalPodReceived(notice.tenantId, notice.loadId);
       case 'bid_received':
-        return this.bidsReceived(notice.tenantId, notice.loadId);
+        return this.bidsReceived(notice.tenantId, notice.loadId, notice.bidId);
       case 'loadsmart_bid_sent':
         return this.loadsmartBidSent(notice.tenantId, notice.loadId, notice.bidId);
       case 'check_failed':
@@ -992,46 +992,54 @@ export class LoadPartyWhatsapp {
   }
 
   /**
-   * LS_N_0103 to the shipper user who posted the load: the first bid at once, then at most one
-   * roll-up per 30 minutes — a bid inside the interval queues the roll-up for its end, and the
-   * roll-up goes only if the count changed.
+   * LS_N_0103 to the shipper user who posted the load, in real time (artifact, 8 Dec: no
+   * batching). Every new bid goes out; a revised bid only when it becomes the new lowest. Stops
+   * once the load is awarded or bidding closes. `bidId` is absent on an old queued roll-up job,
+   * which is dropped.
    */
-  private async bidsReceived(tenantId: string, loadId: string): Promise<void> {
+  private async bidsReceived(tenantId: string, loadId: string, bidId?: string): Promise<void> {
+    if (!bidId) return;
     const notice = await this.store.findLoad(tenantId, loadId);
     const load = notice?.load;
     if (!notice || !load || load.postingType !== 'market_fleet' || load.awardedBidId) return;
     if (!(WHATSAPP_ANSWERABLE_LOAD_STATUSES as readonly string[]).includes(load.status)) return;
     const user = await this.postedBy(notice);
     if (!user) return;
-    const last = await this.store.lastSent(loadId, 'LS_N_0103', user.id);
-    const elapsed = last ? this.now().getTime() - last.createdAt.getTime() : Infinity;
-    if (elapsed < BIDS_ROLLUP_INTERVAL_MS) {
-      await this.scheduleRollup({ tenantId, loadId }, BIDS_ROLLUP_INTERVAL_MS - elapsed);
-      return;
-    }
     const summary = await this.store.liveBidSummary(tenantId, loadId);
     if (summary.count === 0) return;
-    if (last && String(last.variables?.bid_count) === String(summary.count)) return;
+    const bid = await this.store.findBid(tenantId, bidId);
+    const last = await this.store.lastSent(loadId, 'LS_N_0103', user.id);
+    if (last && String(last.variables?.bid_count) === String(summary.count)) {
+      // No new bid: a revision counts only when it is now the lowest.
+      const previousBest = Number(last.variables?.best_rate_value);
+      const becameLowest =
+        bid && summary.bestRate !== null && Number(bid.rate) === Number(summary.bestRate);
+      if (!becameLowest || !(Number(summary.bestRate) < previousBest)) return;
+    }
     await this.send(notice, 'LS_N_0103', this.shipperRecipient(user), {
       origin: notice.origin,
       destination: notice.destination,
       bid_count: String(summary.count),
       best_rate: formatRupees(summary.bestRate),
-      load_uuid: load.id,
+      // Not in the template: the number the revised-bid rule compares against.
+      best_rate_value: String(summary.bestRate ?? ''),
     });
   }
 
   /** LS_N_0067: Loadsmart's bid (new or revised) to the shipper user who posted the load; Accept,
-   *  Counter and Reject on it act on the bid as that user (ShipperReplyActions). */
+   *  Negotiate and Reject on it act on the bid as that user (ShipperReplyActions). Held until
+   *  the broker's bid has a truck number VAHAN has not failed. */
   private async loadsmartBidSent(tenantId: string, loadId: string, bidId: string): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
     const bid = await this.store.findBid(tenantId, bidId);
     if (!notice || !bid || bid.source !== 'loadsmart') return;
+    if (!bid.vehicleNumber || bid.truckVerified === false) return;
     const user = await this.postedBy(notice);
     if (!user) return;
     await this.send(notice, 'LS_N_0067', this.shipperRecipient(user), {
       origin: notice.origin,
       destination: notice.destination,
+      vehicle_no: bid.vehicleNumber,
       truck_type: notice.truckLabel,
       reporting_time: formatReportingTime(notice.reportingAt),
       price: formatRupees(bid.rate),

@@ -50,6 +50,11 @@ const boardLoad = (overrides: Partial<LoadBoardOffer> = {}): LoadBoardOffer => (
   truckPick: { body: 'open', wheel: 10, capacityTons: 18, bodyLengthFt: '24' },
   // 1 h before the 10:00 IST reporting time.
   biddingClosesAt: new Date(Date.UTC(2026, 10, 15, 3, 30)),
+  goods: 'Steel coils',
+  packaging: 'cartons',
+  isOdc: false,
+  deliverByAt: null,
+  note: null,
   partners: [
     { id: 'partner-A', name: 'A', phone: '9876543210' },
     { id: 'partner-B', name: 'B', phone: '9876543211' },
@@ -280,16 +285,21 @@ describe('PartnerBoardNotifier', () => {
       reporting_time: expect.any(String),
       rate: '42,000',
     });
-    // Asked for quotes: the LS_N_0105 rate request — full addresses (never the point's label),
-    // the truck type and when bidding closes; no rate.
+    // Asked for quotes: the LS_N_0105 v2 rate request — full addresses (never the point's label),
+    // the truck type, goods, ODC, the times and the shipper's note; no rate.
     await notifier.postedToBoard(boardLoad({ partnerRate: null }));
-    expect(sent[2].templateKey).toBe('LS_N_0105');
-    expect(orderTemplateVariables('LS_N_0105', sent[2].variables)).toEqual([
+    expect(sent[2].templateKey).toBe('LS_N_0105_V2');
+    expect(orderTemplateVariables('LS_N_0105_V2', sent[2].variables)).toEqual([
       'Plot 12, Sector 34, Gurugram, Haryana 122004',
       'Focal Point, Ludhiana, Punjab 141010',
       '24 ft open body, 18 t',
+      'Steel coils',
+      'Cartons',
+      'No',
       expect.stringMatching(/15 Nov.*10:00/),
+      '-',
       expect.stringMatching(/15 Nov.*9:00/),
+      'None',
     ]);
     expect(Object.values(sent[2].variables).join(' ')).not.toMatch(/Sohna plant|42,000/);
     // No partner on the lane: nothing goes out.

@@ -66,6 +66,19 @@ export interface DispatchResult {
  */
 export interface LoadDispatchNotifier {
   send(message: DispatchMessage): Promise<DispatchResult[]>;
+  /** BID-T8 — a reminder that a rate request is still open, for the loads in `message.offer` the
+   *  transporter has not answered. True when it was queued for at least one of them. Optional: the
+   *  logging default sends nothing. */
+  nudge?(message: NudgeMessage): Promise<boolean>;
+}
+
+export interface NudgeMessage {
+  tenantId: string;
+  postingId: string;
+  recipient: DispatchRecipient;
+  offer: DispatchOffer;
+  /** When bidding closes, with any extension — shown as {{close_time}}. */
+  biddingClosesAt: Date;
 }
 
 /** Placeholder until WhatsApp delivery is built: logs the message and leaves every recipient
