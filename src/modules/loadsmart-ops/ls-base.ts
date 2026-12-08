@@ -7,6 +7,8 @@ import { LoadEntity } from '../loads/entities/load.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { tripAmount } from './loadsmart-rules';
+import { DEFAULT_TDS_PERCENT } from './loadsmart.types';
+import { tdsPercentFor } from './ls-charge-rules';
 import { SourcingRef } from './loadsmart.interface';
 import { LoadPartyNotifier } from '../loads/utils/load-party-notifier.interface';
 
@@ -90,5 +92,19 @@ export abstract class LsServiceBase {
       load.freightType,
       Number(load.plannedCapacityTonnes),
     );
+  }
+
+  /** TDS on the carrier's payments (194C — ls-charge-rules tdsPercentFor), worked out from the
+   *  partner's broker PAN; a partner with no broker keeps the rate on its master. */
+  protected async carrierTdsPercent(partnerId: string | null): Promise<number> {
+    if (!partnerId) return DEFAULT_TDS_PERCENT;
+    const partner = await this.repository.findPartnerWithBroker(partnerId);
+    if (!partner) return DEFAULT_TDS_PERCENT;
+    if (!partner.broker) return partner.tdsDeclarationOnFile ? 0 : Number(partner.tdsPercent);
+    return tdsPercentFor({
+      declarationOnFile: partner.tdsDeclarationOnFile,
+      panNumber: partner.broker.panNumber,
+      aadhaarLinkedToPan: partner.broker.aadhaarLinkedToPan,
+    });
   }
 }

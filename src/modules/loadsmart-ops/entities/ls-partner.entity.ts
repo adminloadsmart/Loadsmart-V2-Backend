@@ -47,6 +47,10 @@ export class LsPartnerEntity {
   @Column({ name: 'tds_percent', type: 'numeric', precision: 5, scale: 2, default: 1 })
   tdsPercent!: string;
 
+  /** A no-TDS declaration (194C(6)) is on file — TDS on the advance is 0%. */
+  @Column({ name: 'tds_declaration_on_file', type: 'boolean', default: false })
+  tdsDeclarationOnFile!: boolean;
+
   @Column({ name: 'bank_account_name', type: 'varchar', length: 150, nullable: true })
   bankAccountName!: string | null;
 

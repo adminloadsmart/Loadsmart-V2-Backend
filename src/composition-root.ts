@@ -721,6 +721,7 @@ export function buildContainer(dataSource: DataSource): Container {
     loadPostingService: loads.loadPosting.postingService,
     loadPostingLookupService: loads.loadPosting.lookupService,
     elrService: loads.elrService,
+    placesService: places.service,
     trackingClient,
     loadCancelService: loads.loadCancelService,
     partyNotifier: loadNotices.notify,

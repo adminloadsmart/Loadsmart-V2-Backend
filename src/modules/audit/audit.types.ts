@@ -178,6 +178,9 @@ export const AUDIT_ACTIONS = [
   'LOAD_CANCEL_DECIDED',
   'LOAD_EDITED',
   'LOAD_DRIVER_NAMED',
+  // Tracking changed the truck or the driver's number on a running Loadsmart load.
+  'LOAD_TRUCK_CHANGED',
+  'LOAD_DRIVER_PHONE_CHANGED',
   'LOAD_LOADING_CONTACT_CHANGED',
   'LOAD_UNLOADING_DETAILS_SAVED',
   'LOAD_LOADING_POINT_CHANGED',

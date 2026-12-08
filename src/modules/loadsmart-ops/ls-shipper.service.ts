@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
-import { IsNull } from 'typeorm';
-import { LoadDocumentType, SHIPPER_PRECEDENCE_TYPES } from '../loads/documents/load-document.types';
+import {
+  DRIVER_DOCUMENT_SOURCES,
+  LoadDocumentType,
+  SHIPPER_PRECEDENCE_TYPES,
+} from '../loads/documents/load-document.types';
 import { sanitizeFileName } from '../storage/utils/sanitize-filename';
 import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../shared/errors';
 import { isLoadsmartLoad } from '../loads/utils/load-stages';
@@ -23,6 +26,7 @@ import { shipperPaidWith, shownToShipper } from '../loads/money/charge-paid-with
 import { LsServiceBase } from './ls-base';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LOADING_SIDE_HEADS } from '../loads/money/charge.types';
+import { LS_MONEY_APPROVE } from '../../shared/constants/permissions';
 import { SettingsReader } from '../settings/settings.types';
 import {
   AddChargeInput,
@@ -54,6 +58,8 @@ const BUNDLE_DOCUMENT_LABELS: Partial<Record<LoadDocumentType, string>> = {
   pod_front: 'POD front',
   pod_back: 'POD back',
   transporter_invoice: "Transporter's invoice",
+  loading_slip: 'Loading slip',
+  other: 'Other document',
 };
 
 /** When each charge can be added: the loading-side heads at the gate, the unloading-side ones at
@@ -251,7 +257,7 @@ export class LsShipperService extends LsServiceBase {
           charge.status === 'queried'
             ? 'You already asked about this charge — Loadsmart will answer it'
             : charge.status === 'pending_admin'
-              ? 'Loadsmart is still confirming this charge'
+              ? 'This charge is already approved for you — Loadsmart is checking it'
               : `This charge is already ${charge.status}`,
         );
       }
@@ -272,8 +278,10 @@ export class LsShipperService extends LsServiceBase {
           'loads/charge-proof',
         );
       }
-      // Loadsmart raising the charge is its own approval, so the shipper's approval is final: the
-      // charge reaches the invoice and the carrier's pay straight away.
+      // The shipper approves first; Super Admin's check then makes it final (pending_admin →
+      // approved). A charge Super Admin already approved under the old order (before 8 Dec 2026)
+      // is final on the shipper's approval.
+      const final = !!charge.adminDecidedAt;
       const result = await this.repository.charges.update(
         { id: chargeId, status: charge.status },
         input.decision === 'queried'
@@ -291,7 +299,8 @@ export class LsShipperService extends LsServiceBase {
               replyFileKey: null,
             }
           : {
-              status: input.decision,
+              status: input.decision === 'approved' && !final ? 'pending_admin' : input.decision,
+              shipperApprovalVia: input.decision === 'approved' ? 'shipper' : null,
               decidedBy: actorId,
               decidedAt: this.now(),
               rejectionReason: input.reason ?? null,
@@ -319,19 +328,26 @@ export class LsShipperService extends LsServiceBase {
       });
       const code = (await this.loadRepository.findById(tenantId, loadId))?.code ?? loadId;
       if (input.decision === 'approved') {
-        if (LOADING_SIDE_HEADS.includes(charge.chargeType) && this.onLoadingChargeApproved) {
-          // Best-effort: the charge is approved either way; Tracking can re-raise the advance.
-          await this.onLoadingChargeApproved(loadId, chargeId).catch((error) =>
-            console.warn(
-              `[loadsmart] could not add charge ${chargeId} to the carrier advance`,
-              error,
-            ),
-          );
+        if (
+          final &&
+          LOADING_SIDE_HEADS.includes(charge.chargeType) &&
+          this.onLoadingChargeApproved
+        ) {
+          await this.onLoadingChargeApproved(loadId, chargeId);
+        }
+        if (!final) {
+          await this.notifier.notifyPermission([LS_MONEY_APPROVE], {
+            type: 'charge.pending_admin',
+            title: `Charge waiting for approval — ${code}`,
+            body: `The shipper approved the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${code}. Check it and approve it so accounts pay the carrier.`,
+            loadId,
+            metadata: { chargeId, amount: charge.amount },
+          });
         }
         await this.notifier.notifyUsers([charge.raisedBy], {
           type: 'charge.approved',
           title: `Shipper approved a charge — ${code}`,
-          body: `The shipper approved the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${code}.`,
+          body: `The shipper approved the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${code}${final ? '' : ' — Super Admin checks it next'}.`,
           loadId,
           metadata: { chargeId, decision: input.decision },
         });
@@ -609,11 +625,16 @@ export class LsShipperService extends LsServiceBase {
         });
       }
       const payments = await this.loadPaymentRepository.listByLoad(tenantId, loadId);
-      const register = await this.repository.loadDocuments.find({
-        where: { tenantId, loadId, supersededAt: IsNull() },
-        select: { docType: true, fileKey: true, source: true },
-        order: { createdAt: 'ASC' },
-      });
+      const register = await this.repository.currentLoadDocuments(tenantId, loadId);
+      // A driver's paper reaches the shipper only once Tracking approved it (Scope of Work §6).
+      const hidden = new Set(
+        register
+          .filter(
+            (doc) =>
+              DRIVER_DOCUMENT_SOURCES.includes(doc.source) && doc.reviewStatus !== 'approved',
+          )
+          .map((doc) => doc.fileKey),
+      );
       // Loadsmart's own copy of a paper the shipper hasn't uploaded is for reference only.
       const referenceTypes = new Set(
         register
@@ -627,16 +648,20 @@ export class LsShipperService extends LsServiceBase {
       for (const doc of register) {
         if (listed.has(doc.fileKey)) continue;
         listed.add(doc.fileKey);
+        const named =
+          doc.docType === 'other' && typeof doc.extracted?.documentName === 'string'
+            ? doc.extracted.documentName
+            : null;
         documentKeys.push({
           type: doc.docType,
-          label: BUNDLE_DOCUMENT_LABELS[doc.docType] ?? doc.docType,
+          label: named ?? BUNDLE_DOCUMENT_LABELS[doc.docType] ?? doc.docType,
           key: doc.fileKey,
         });
       }
 
       const documents: BundleDocument[] = [];
       for (const documentKey of documentKeys) {
-        if (!documentKey.key) continue;
+        if (!documentKey.key || hidden.has(documentKey.key)) continue;
         documents.push({
           type: documentKey.type,
           label: documentKey.label,

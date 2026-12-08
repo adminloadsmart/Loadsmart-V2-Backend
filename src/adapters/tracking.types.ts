@@ -47,6 +47,15 @@ export type SimConsentResendResult =
 
 /** Read side of the loadsmart-tracking service (a separate repo/process sharing our database and
  *  JWT secret). One load is one trip there, keyed by the load id. */
+/** An action on tracking (close an alert): done, or tracking's refusal. */
+export type TrackingActionResult = { ok: true } | { ok: false; status: number; message: string };
+
+export interface TripLookupOptions {
+  /** Reverse-geocode the position (default true). Every lookup costs money, so the Tracking load
+   *  page reads without it and fetches the address only on refresh (Scope of Work §4). */
+  address?: boolean;
+}
+
 export interface TrackingClient {
   /** Null when tracking isn't configured, has no ETA for the load yet (no GPS / no planned
    *  route), or can't be reached — callers treat that as "ETA unknown", never as an error. */
@@ -56,6 +65,7 @@ export interface TrackingClient {
   getTrip(
     tenantId: string,
     loadId: string,
+    options?: TripLookupOptions,
   ): Promise<{ eta: TripEta | null; position: TripPosition | null }>;
   /** Load ids of the tenant's active trips whose live ETA is past the promised delivery time
    *  (projectedDelayMin > 0, ETA not stale). Null when tracking isn't configured or can't be
@@ -69,6 +79,17 @@ export interface TrackingClient {
   /** Checks the driver's SIM consent with Intugine now and sends the request when it isn't given.
    *  Asks once per driver and truck. Refusals come back as `ok: false`, like the resend's. */
   requestSimConsent(tenantId: string, loadId: string): Promise<SimConsentResendResult>;
+  /** The load's public tracking link ({PUBLIC_TRACKING_BASE_URL}/track/{token}) from tracking's
+   *  share-links: the active one, or a new one. Null when tracking isn't configured or reachable,
+   *  doesn't know the load, or its tracking ended over a day ago. */
+  getShareLinkUrl(tenantId: string, loadId: string): Promise<string | null>;
+  /** Closes a tracking alert with a remark, as the Loadsmart member who handled it. */
+  closeAlert(
+    tenantId: string,
+    actorId: string,
+    alertId: string,
+    remark: string,
+  ): Promise<TrackingActionResult>;
 }
 
 // --- Tracking's JSON responses ---------------------------------------------------------------

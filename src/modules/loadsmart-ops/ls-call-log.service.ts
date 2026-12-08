@@ -92,6 +92,80 @@ export class LsCallLogService extends LsServiceBase {
     });
   }
 
+  /** Tracking's older calls (ls_call_logs), latest first. */
+  async callLog(loadId: string, limit = 100) {
+    const sourcing = await this.assertWonLoad(loadId);
+    const take = Math.min(limit, 200);
+    const [calls, legacy] = await Promise.all([
+      this.repository.loadCalls(loadId, take),
+      this.repository.legacyCallLogs(loadId, take),
+    ]);
+    const names = await this.loadActivityService.namesOf([
+      ...calls.map((call) => call.calledByUserId),
+      ...legacy.map((call) => call.calledBy),
+    ]);
+    const entries = [
+      ...calls.map((call) => ({
+        id: call.id,
+        source: 'load_calls' as const,
+        at: call.createdAt,
+        team: call.team,
+        calledBy: { id: call.calledByUserId, name: names.get(call.calledByUserId) ?? null },
+        parties: call.parties,
+        outcome: call.outcome,
+        notes: call.notes,
+        price: call.price,
+        reminderAt: call.reminderAt,
+      })),
+      ...legacy.map((call) => ({
+        id: call.id,
+        source: 'ls_call_logs' as const,
+        at: call.calledAt,
+        team: 'tracking',
+        calledBy: { id: call.calledBy, name: names.get(call.calledBy) ?? null },
+        parties: [{ role: call.contact, phone: call.phone }],
+        outcome: call.outcome,
+        notes: call.note ?? '',
+        price: null,
+        reminderAt: null,
+      })),
+    ];
+    entries.sort((a, b) => b.at.getTime() - a.at.getTime());
+    return { loadId: sourcing.loadId, items: entries.slice(0, take) };
+  }
+
+  /** The load's activity, newest first and paged: claims, reassigns,
+   *  stage moves (with who moved them), location and ETA entries, edits, documents, charges,
+   *  approvals, payments, alerts closed — everything recorded on loads.load_activities. */
+  async activity(loadId: string, page = 1, limit = 50) {
+    const sourcing = await this.assertWonLoad(loadId);
+    const size = Math.min(limit, 200);
+    const current = Math.max(page, 1);
+    const [rows, total] = await this.repository.loadActivityPage(
+      sourcing.tenantId,
+      loadId,
+      current,
+      size,
+    );
+    const names = await this.loadActivityService.namesOf(rows.map((row) => row.actorId));
+    return {
+      total,
+      page: current,
+      limit: size,
+      items: rows.map((row) => ({
+        id: row.id,
+        at: row.createdAt,
+        action: row.action,
+        // A Loadsmart step is named in toValue (tracking_owner_claimed, partner_advance_paid…).
+        step: row.action === 'LOADSMART_STEP' ? row.toValue : null,
+        from: row.fromValue,
+        to: row.toValue,
+        metadata: row.metadata,
+        actor: row.actorId ? { id: row.actorId, name: names.get(row.actorId) ?? null } : null,
+      })),
+    };
+  }
+
   /** The latest call that gave a location, and the latest that gave an ETA — the truck's current
    *  location and its ETA as Tracking last heard them. */
   async latestFromCalls(loadId: string) {

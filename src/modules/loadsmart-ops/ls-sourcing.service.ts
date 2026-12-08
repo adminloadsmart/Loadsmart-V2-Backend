@@ -165,6 +165,9 @@ export class LsSourcingService extends LsServiceBase {
         partnerType: input.partnerType,
         ...(input.status ? { status: input.status } : {}),
         tdsPercent: String(input.tdsPercent ?? DEFAULT_TDS_PERCENT),
+        ...(input.tdsDeclarationOnFile !== undefined
+          ? { tdsDeclarationOnFile: input.tdsDeclarationOnFile }
+          : {}),
         bankAccountNumber: input.bankAccountNumber ?? null,
         bankIfsc: input.bankIfsc ?? null,
         upiId: input.upiId ?? null,
