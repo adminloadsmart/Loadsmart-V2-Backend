@@ -10,6 +10,7 @@ import { SettingsReader } from '../settings/settings.types';
 import { LsCallLogEntity } from './entities/ls-call-log.entity';
 import { LsPartnerBidResponseEntity } from './entities/ls-partner-bid-response.entity';
 import { LsRequirementRecipientEntity } from './entities/ls-requirement-recipient.entity';
+import { activityText, callText, messageText, TimelineNames } from './placement-timeline-text';
 import { LsServiceBase } from './ls-base';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { marginView } from './placement-pricing';
@@ -80,10 +81,6 @@ function categoryOf(action: string, step: string | null): TimelineCategory {
 }
 
 /** "offer.sent" → "Offer sent"; "LOAD_MEMO_ACCEPTED" → "Load memo accepted". */
-function titleOf(key: string): string {
-  const words = key.replace(/[._]/g, ' ').toLowerCase().trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
 
 /**
  * Placement console v2 — the Timeline tab (ADM-PLC-015) and Bids after acceptance (ADM-PLC-017).
@@ -130,15 +127,22 @@ export class LsPlacementTimelineService extends LsServiceBase {
           take: MAX_ENTRIES,
         }),
       ]);
+      // Brokers named by the calls and by the steps (partnerId, the lowest bidder).
       const partnerIds = [
-        ...new Set(calls.map((call) => call.partnerId).filter(Boolean)),
-      ] as string[];
+        ...new Set(
+          [
+            ...calls.map((call) => call.partnerId),
+            ...activities.flatMap((row) => [row.metadata?.partnerId, row.metadata?.lowest]),
+          ].filter((id): id is string => typeof id === 'string'),
+        ),
+      ];
       const [names, partners] = await Promise.all([
         this.repository.staffNames(
           [
             ...new Set([
               ...activities.map((row) => row.actorId),
               ...calls.map((call) => call.calledBy),
+              ...activities.flatMap((row) => [row.metadata?.to, row.metadata?.from]),
             ]),
           ].filter(Boolean) as string[],
         ),
@@ -148,36 +152,51 @@ export class LsPlacementTimelineService extends LsServiceBase {
       ]);
       const by = (id: string | null): TimelineEntry['by'] =>
         id ? { id, name: names.get(id) ?? null } : 'auto';
+      const lookup: TimelineNames = {
+        partner: (id) =>
+          typeof id === 'string' ? (partners.find((row) => row.id === id)?.name ?? null) : null,
+        staff: (id) => (typeof id === 'string' ? (names.get(id) ?? null) : null),
+      };
 
       const entries: TimelineEntry[] = [
         ...activities
           .filter((row) => !(row.action === 'LOADSMART_STEP' && CALL_STEPS.has(row.toValue ?? '')))
-          .map((row) => {
+          .flatMap((row) => {
             const step = row.action === 'LOADSMART_STEP' ? row.toValue : null;
-            return {
-              id: `activity:${row.id}`,
-              at: row.createdAt,
-              category: categoryOf(row.action, step),
-              kind: step ?? row.action.toLowerCase(),
-              title: titleOf(step ?? row.action),
-              detail:
-                row.action === 'LOADSMART_STEP'
-                  ? null
-                  : [row.fromValue, row.toValue].filter(Boolean).join(' → ') || null,
-              by: by(row.actorId),
-              data: row.metadata,
-            };
+            // In plain words; null when another entry already says it.
+            const said = activityText(
+              row.action,
+              step,
+              row.metadata,
+              row.fromValue,
+              row.toValue,
+              lookup,
+            );
+            if (!said) return [];
+            return [
+              {
+                id: `activity:${row.id}`,
+                at: row.createdAt,
+                category: categoryOf(row.action, step),
+                kind: step ?? row.action.toLowerCase(),
+                title: said.title,
+                detail: said.detail,
+                by: by(row.actorId),
+                data: row.metadata,
+              },
+            ];
           }),
         ...calls.map((call) => {
           const partner = partners.find((row) => row.id === call.partnerId);
           const who = partner?.name ?? call.contactName ?? call.contact.replace(/_/g, ' ');
+          const said = callText(who, call.outcome, call.quotedRate, call.truckNo, call.note);
           return {
             id: `call:${call.id}`,
             at: call.calledAt,
             category: 'calls' as const,
             kind: 'call',
-            title: `Call with ${who}: ${call.outcome.replace(/_/g, ' ')}`,
-            detail: call.note,
+            title: said.title,
+            detail: said.detail,
             by: by(call.calledBy),
             data: {
               party: call.contact,
@@ -194,10 +213,15 @@ export class LsPlacementTimelineService extends LsServiceBase {
           at: message.createdAt,
           category: 'whatsapp' as const,
           kind: 'whatsapp_out',
-          title: `${message.templateKey ?? 'Message'} to ${message.recipientName ?? message.recipientKind}`,
-          detail: message.renderedText,
+          ...messageText(
+            message.templateKey,
+            message.recipientName ?? message.recipientKind.replace(/_/g, ' '),
+            message.renderedText,
+          ),
           by: 'auto' as const,
           data: {
+            // The full message, behind "View message".
+            text: message.renderedText,
             templateKey: message.templateKey,
             recipientKind: message.recipientKind,
             status: message.status,
@@ -211,8 +235,8 @@ export class LsPlacementTimelineService extends LsServiceBase {
           at: reply.receivedAt,
           category: 'whatsapp' as const,
           kind: 'whatsapp_in',
-          title: `Reply: ${reply.buttonText ?? reply.body ?? reply.type}`,
-          detail: reply.resolutionNote,
+          title: `Replied on WhatsApp: ${reply.buttonText ?? reply.body ?? reply.type}`,
+          detail: null,
           by: 'auto' as const,
           data: { from: reply.fromPhone, type: reply.type, resolution: reply.resolution },
         })),
