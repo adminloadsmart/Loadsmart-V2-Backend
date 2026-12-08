@@ -91,15 +91,21 @@ export const REPLY_TEXTS = {
   // The truck form (ls_truck_form) on LS_N_0120 came without a truck number we can read.
   truckFormNotReadable:
     "Sorry, we couldn't read that truck number. Tap Accept again and enter it, for example MH12AB1234.",
-  // CTA sheet, Loadsmart's bid to the shipper (LS_N_0067): Accept → "Done. Truck details will
-  // follow."; Counter → "Type your price in ₹", then "Got it. We'll come back to you."; Reject →
-  // "Noted. We'll come back with a better bid."
-  loadsmartBidAccepted: (loadRef: string) => `${loadRef}: Done. Truck details will follow.`,
+  // LS_N_0067 (artifact, 8 Dec): Accept → the memo is next; a counter (Negotiate form or typed
+  // price) → a representative calls; Reject → no reply to the shipper; a tap on an old card says
+  // so. Compare bids (LS_N_0103) texts follow.
+  loadsmartBidAccepted: (loadRef: string) =>
+    `${loadRef}: Done. We'll send you the load memo with the driver details shortly. Check it and accept it, and we'll send the truck to the loading point.`,
+  priceFormNotReadable:
+    "Sorry, we couldn't read that price. Tap Negotiate again and enter it in whole rupees.",
   priceRequest: (loadRef: string) => `${loadRef}: Type your price in ₹.`,
-  counterRecorded: (loadRef: string, price: number) =>
-    `${loadRef}: ₹${price.toLocaleString('en-IN')} noted. Got it. We'll come back to you.`,
-  loadsmartBidRejected: (loadRef: string) =>
-    `${loadRef}: Noted. We'll come back with a better bid.`,
+  counterRecorded: (loadRef: string, _price: number) =>
+    `${loadRef}: Thanks. Our representative will call you shortly.`,
+  loadsmartBidAlreadyAccepted: (loadRef: string) => `${loadRef}: This bid is already accepted.`,
+  loadsmartBidUpdated: (loadRef: string) =>
+    `${loadRef}: This bid has been updated. Check the latest one.`,
+  bidListPrompt: (loadRef: string) => `${loadRef}: Pick a bid to see its details.`,
+  noBidsToCompare: (loadRef: string) => `${loadRef}: There are no open bids to compare now.`,
   // CTA sheet: Accept memo (WhatsApp) → "Confirmed. Truck {{vehicle_no}} is on its way."; an
   // expired memo → "This memo has expired. We'll send a new one."
   memoAccepted: (loadRef: string, vehicleNumber: string) =>

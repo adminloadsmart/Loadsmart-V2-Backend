@@ -112,7 +112,13 @@ export const SEND_ERROR_CODES = [
 export type SendErrorCode = (typeof SEND_ERROR_CODES)[number];
 
 /** Actions encoded in our reply-button ids / template button payloads. */
-export const OFFER_ACTIONS = ['accept', 'negotiate', 'reject', 'give_rate'] as const;
+export const OFFER_ACTIONS = [
+  'accept',
+  'negotiate',
+  'reject',
+  'give_rate',
+  'compare_bids',
+] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 
 /** Where a recipient stands on one load — decides which reply values that load accepts. */

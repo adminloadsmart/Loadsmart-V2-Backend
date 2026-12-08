@@ -6,12 +6,15 @@ import {
 import { OutboundMessageService } from '../outbound/outbound-message.service';
 import {
   formatFullAddress,
+  formatOdc,
+  formatPackaging,
+  formatShipperNote,
   formatReportingTime,
   formatRupees,
   formatTonnes,
   formatTruckType,
 } from './offer-formatting';
-import { MESSAGING_ACTORS } from '../messaging.constants';
+import { MESSAGING_ACTORS, TEMPLATE_VALUE_NOT_GIVEN } from '../messaging.constants';
 import { renderTemplateBody } from '../templates/template-registry';
 import type { RequirementMessage } from './partner-board.interface';
 
@@ -82,19 +85,28 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
   }
 }
 
-/** LS_N_0105 — the rate request for an ask-for-quotes load. */
+/** LS_N_0105 v2 — the rate request for an ask-for-quotes load: the details plus goods, ODC, the
+ *  delivery time and the shipper's note (v1, the approved one, takes a subset and goes out until
+ *  v2 is approved — spec C21). Nothing given shows "Not given". */
 function rateRequestOf(offer: LoadBoardOffer, reportingTime: string): RequirementMessage {
   const variables = {
     from_address: formatFullAddress(offer.pickupAddress),
     to_address: formatFullAddress(offer.dropAddress),
     truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+    commodity: offer.goods || TEMPLATE_VALUE_NOT_GIVEN,
+    packaging: formatPackaging(offer.packaging),
+    odc: formatOdc(offer.isOdc),
     reporting_time: reportingTime,
+    delivery_slot: offer.deliverByAt
+      ? formatReportingTime(offer.deliverByAt)
+      : TEMPLATE_VALUE_NOT_GIVEN,
     close_time: formatReportingTime(offer.biddingClosesAt),
+    note: formatShipperNote(offer.note),
   };
   return {
-    templateKey: 'LS_N_0105',
+    templateKey: 'LS_N_0105_V2',
     variables,
-    sessionBodyText: renderTemplateBody('LS_N_0105', variables),
+    sessionBodyText: renderTemplateBody('LS_N_0105_V2', variables),
   };
 }
 

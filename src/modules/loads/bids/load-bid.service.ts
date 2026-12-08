@@ -1329,6 +1329,13 @@ export class LoadBidService {
         loadId: load.id,
         bidId: bid.id,
       });
+      await this.onLoadEvent?.({
+        kind: bid.source === 'loadsmart' ? 'loadsmart_bid_sent' : 'bids_received',
+        tenantId: load.tenantId,
+        loadId: load.id,
+        bidId: bid.id,
+        at: this.now(),
+      });
     }
   }
 

@@ -34,6 +34,8 @@ import {
   VehicleInTransitContext,
   StageChangedContext,
   LoadsmartBidAcceptedContext,
+  LoadsmartBidContext,
+  BidsReceivedContext,
   LoadPostedContext,
   MemoToAcceptContext,
   MemoTimedOutContext,
@@ -101,7 +103,7 @@ import {
  */
 export function createLoadEventNotifier(
   triggers: NotificationTriggers,
-  cards?: Pick<LoadAlertRepository, 'closeMemoCards' | 'clearLoadTodos'>,
+  cards?: Pick<LoadAlertRepository, 'closeMemoCards' | 'clearLoadTodos' | 'closeBidCards'>,
 ): LoadEventNotifier {
   return async (event) => {
     const { tenantId } = event;
@@ -211,7 +213,29 @@ export function createLoadEventNotifier(
             changedAt: event.at.toISOString(),
           });
           return;
+        case 'loadsmart_bid_sent':
+          // A revised bid replaces the earlier card (its tap would now say "updated").
+          await cards?.closeBidCards(
+            tenantId,
+            loadId,
+            ['load.loadsmart_bid'],
+            'Replaced by a newer bid.',
+          );
+          await triggers.enqueue('load.loadsmart_bid', tenantId, { loadId, bidId: event.bidId });
+          return;
+        case 'bids_received':
+          await triggers.enqueue('load.bids_received', tenantId, { loadId, bidId: event.bidId });
+          return;
+        case 'bid_rejected':
+          await cards?.closeBidCards(tenantId, loadId, ['load.loadsmart_bid'], 'Rejected.');
+          return;
         case 'loadsmart_bid_accepted':
+          await cards?.closeBidCards(
+            tenantId,
+            loadId,
+            ['load.loadsmart_bid', 'load.bids_received'],
+            'Accepted.',
+          );
           await triggers.enqueue('load.loadsmart_bid_accepted', tenantId, {
             loadId,
             bidId: event.bidId,
@@ -596,9 +620,60 @@ export function createLoadAlertResolvers(
       tenantId: string,
       context: LoadsmartBidAcceptedContext,
     ): Promise<LoadsmartBidAcceptedContext | null> => {
-      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      const [snapshot, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
       if (!snapshot) return null;
-      return { ...context, ...summaryOf(context.loadId, snapshot) };
+      // The truck on the bid the shipper accepted, not the load's.
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: bid?.vehicleNumber ?? summaryOf(context.loadId, snapshot).vehicleNo,
+      };
+    },
+
+    /** LS_N_0067 (in app) — Loadsmart's bid; null once it is no longer live (answered, replaced
+     *  or withdrawn) or has no truck number yet (the send waits for one). */
+    loadsmartBid: async (
+      tenantId: string,
+      context: LoadsmartBidContext,
+    ): Promise<LoadsmartBidContext | null> => {
+      const [snapshot, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
+      if (!snapshot || !bid || bid.status !== 'received' || !bid.vehicleNumber) return null;
+      if (bid.truckVerified === false) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: bid.vehicleNumber,
+        price: formatRupees(Number(bid.rate)),
+        createdBy: snapshot.createdBy,
+      } as LoadsmartBidContext;
+    },
+
+    /** LS_N_0103 (in app) — the live bids' count and lowest rate; null when none are live or the
+     *  load is no longer taking bids. */
+    bidsReceived: async (
+      tenantId: string,
+      context: BidsReceivedContext,
+    ): Promise<BidsReceivedContext | null> => {
+      const [snapshot, summary, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findLiveBidSummary(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
+      if (!snapshot || summary.count === 0 || summary.bestRate === null) return null;
+      if (!['created', 'bids_received'].includes(snapshot.status)) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        bidCount: summary.count,
+        bestRate: formatRupees(summary.bestRate),
+        loadsmartOnTop: bid?.source === 'loadsmart' && Number(bid.rate) === summary.bestRate,
+      };
     },
 
     /** LS_N_0069 (in app, and its reminder) — the memo's truck, driver and price; null once this

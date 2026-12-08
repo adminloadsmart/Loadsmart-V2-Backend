@@ -5,11 +5,12 @@ import {
   ASKS_FOR_VARIABLE,
   FLOW_FORM_TEMPLATE_KEYS,
   FLOW_TOKEN_FIELD,
+  PRICE_FORM_TEMPLATE_KEYS,
   LAST_ASK_WINDOW_MS,
   MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
   MEMO_ID_VARIABLE,
-  RATE_REQUEST_TEMPLATE_KEY,
+  RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
@@ -30,9 +31,11 @@ import {
   DispatchDetails,
   bareLoadCodeOf,
   classifyTypedReply,
+  decodeBidRowId,
   decodeLoadRowId,
   decodeOfferButtonId,
   loadCodesIn,
+  parsePriceForm,
   parseRateForm,
   parseTruckForm,
   parseReceiverForm,
@@ -317,8 +320,68 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
 
+    if (action === 'compare_bids') {
+      return this.showBids(context, senderIdentity, inbound.id, routingMethod);
+    }
     const outcome = await this.actions.applyOfferAction(context, action, inbound);
     return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+  }
+
+  /** LS_N_0103 Compare bids: the list of the load's live bids. */
+  private async showBids(
+    context: RecipientLoadContext,
+    senderIdentity: SenderIdentity,
+    inboundId: string,
+    routingMethod: RoutingMethod,
+  ): Promise<InboundResolutionPatch> {
+    const bids = (await this.actions.listBidsToCompare?.(context)) ?? [];
+    if (bids.length === 0 || !this.sender.sendBidList) {
+      await this.sender.sendInfo(
+        senderIdentity,
+        REPLY_TEXTS.noBidsToCompare(context.loadRef),
+        inboundId,
+        { context },
+      );
+      return { ...evidenceFor(context, routingMethod), resolution: 'late' };
+    }
+    await this.sender.sendBidList(context, senderIdentity, bids, inboundId);
+    return {
+      ...evidenceFor(context, routingMethod),
+      resolution: 'ignored',
+      resolutionNote: 'sent the list of bids',
+    };
+  }
+
+  /** A row picked on the Compare bids list: that bid, with Accept / Reject. */
+  private async routeBidPick(
+    inbound: WhatsappInboundEntity,
+    senderIdentity: SenderIdentity,
+    bidId: string,
+  ): Promise<InboundResolutionPatch | InboundRetry> {
+    const listMessage = await this.findAnsweredMessage(inbound);
+    const context = listMessage ? contextFromMessageLog(listMessage) : null;
+    if (!listMessage || !context || !this.isSameSender(listMessage, senderIdentity)) {
+      await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.pickerExpired, inbound.id);
+      return this.needsReview('bid pick does not answer one of our bid lists');
+    }
+    const bid = ((await this.actions.listBidsToCompare?.(context)) ?? []).find(
+      (candidate) => candidate.id === bidId,
+    );
+    if (!bid || !this.sender.sendBidDetail) {
+      await this.sender.sendInfo(
+        senderIdentity,
+        REPLY_TEXTS.loadsmartBidUpdated(context.loadRef),
+        inbound.id,
+        { context },
+      );
+      return { ...evidenceFor(context, 'context_id'), resolution: 'late' };
+    }
+    await this.sender.sendBidDetail(context, senderIdentity, bid, inbound.id);
+    return {
+      ...evidenceFor(context, 'context_id'),
+      resolution: 'ignored',
+      resolutionNote: `sent bid ${bidId}`,
+    };
   }
 
   // ---------------------------------------------------------------- WhatsApp Flow forms
@@ -345,11 +408,15 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       if (retry) return retry;
     }
     const templateKey = answeredMessage?.templateKey ?? null;
-    const isRateForm = templateKey === RATE_REQUEST_TEMPLATE_KEY;
+    const isRateForm = templateKey !== null && RATE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
-    if (!answeredMessage || (!isRateForm && !isTruckForm && !isNewTruckForm && !isReceiverForm)) {
+    if (
+      !answeredMessage ||
+      (!isRateForm && !isPriceForm && !isTruckForm && !isNewTruckForm && !isReceiverForm)
+    ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
     }
@@ -358,6 +425,18 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isPriceForm && context) {
+      // LS_N_0067 Negotiate: the price in the form is the shipper's counter to Loadsmart's bid.
+      const price = parsePriceForm(inbound.flowResponse);
+      const outcome: ActionOutcome = price
+        ? await this.actions.applyRate(context, price, null, inbound)
+        : {
+            resolution: 'validation_failed',
+            note: 'price form without a price we can read',
+            confirmationText: REPLY_TEXTS.priceFormNotReadable,
+          };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
     if (isReceiverForm && context) {
       // LS_N_0081 Add contact: the receiver is saved on the load.
       const outcome: ActionOutcome = this.actions.applyReceiverForm
@@ -569,6 +648,8 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     inbound: WhatsappInboundEntity,
     senderIdentity: SenderIdentity,
   ): Promise<InboundResolutionPatch | InboundRetry> {
+    const pickedBidId = decodeBidRowId(inbound.listRowId);
+    if (pickedBidId) return this.routeBidPick(inbound, senderIdentity, pickedBidId);
     const pickerMessage = await this.findAnsweredMessage(inbound);
     if (!pickerMessage && inbound.contextMessageId) {
       // Same race as a template tap: the list's WAMID may not be in yet.

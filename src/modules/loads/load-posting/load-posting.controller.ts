@@ -69,6 +69,16 @@ export class LoadPostingController {
       ),
     );
 
+  nudgeRecipient = async (req: Request, res: Response) =>
+    respond(
+      res,
+      await this.postingService.nudgeRecipient(
+        requireTenantId(req),
+        req.params.postingId as string,
+        req.params.recipientId as string,
+      ),
+    );
+
   recentCustomers = async (req: Request, res: Response) =>
     respond(
       res,
