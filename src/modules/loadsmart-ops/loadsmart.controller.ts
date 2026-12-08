@@ -199,6 +199,17 @@ export class LoadsmartOpsController {
         req.params.partnerId,
       ),
     );
+  placementVerifyBidTruck = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementBidding.verifyBidTruckByHand(
+        req.user!.id,
+        req.params.sourcingId,
+        req.params.partnerId,
+        String(req.body.note),
+      ),
+    );
   placementMinCut = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,

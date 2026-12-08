@@ -110,6 +110,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     c.placementOwner('sourcing'),
     asyncHandler(c.placementAskTruck),
   );
+  router.post(
+    '/placement/loads/:sourcingId/brokers/:partnerId/verify-truck',
+    team(LS_PLACEMENT),
+    validate(v.placementVerifyBidTruck),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementVerifyBidTruck),
+  );
   router.put(
     '/placement/loads/:sourcingId/min-cut',
     team(LS_PLACEMENT),

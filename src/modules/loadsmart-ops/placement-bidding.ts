@@ -165,9 +165,10 @@ const NOT_PICKED_UP: readonly PlacementCallOutcome[] = [
   'wrong_number',
 ];
 
-/** "What was discussed: required unless the call was not picked up." */
-export function callNeedsNotes(outcome: PlacementCallOutcome): boolean {
-  return !NOT_PICKED_UP.includes(outcome);
+/** A broker call that reached rates (picked up and not "not interested") must carry the rate he
+ *  gave and his truck number. What was discussed is optional. */
+export function callNeedsRateAndTruck(outcome: PlacementCallOutcome): boolean {
+  return !NOT_PICKED_UP.includes(outcome) && outcome !== 'not_interested';
 }
 
 /** "Call back: 15 min, 30 min, 1 h, No." */

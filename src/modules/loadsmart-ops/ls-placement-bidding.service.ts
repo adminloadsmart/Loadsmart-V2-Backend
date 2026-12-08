@@ -6,6 +6,7 @@ import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { BIDDING_CLOSED_MESSAGE, bidWindowClosesAt } from '../loads/bids/bid-rules';
 import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
+import { LoadVerificationEntity } from '../loads/verification/load-verification.entity';
 import { SettingsReader } from '../settings/settings.types';
 import { marginView } from './placement-pricing';
 import type { LsPlacementService } from './ls-placement.service';
@@ -24,7 +25,7 @@ import type {
   PlacementBrokerMessenger,
 } from './loadsmart.interface';
 import {
-  callNeedsNotes,
+  callNeedsRateAndTruck,
   CallParty,
   CLOSE_SOON_ALERT_MS,
   cutsLeft,
@@ -106,6 +107,9 @@ export type ReportingChangedNotifier = (event: {
  * load, the broker search, and the timers (unclaimed, unread rate request, bidding closing, call
  * back), each fired once and only while its condition still holds.
  */
+/** The first note on a bid truck verified by hand (kept with the check). */
+const BID_TRUCK_BY_HAND_NOTE = 'Verified by hand: Vahan could not be reached when the bid came in';
+
 export class LsPlacementBiddingService extends LsServiceBase implements PlacementBidHook {
   constructor(
     repository: LoadsmartRepository,
@@ -242,8 +246,11 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
         throw new ValidationError(`"${input.outcome}" is not an outcome of a ${input.party} call`);
       }
       const notes = input.notes?.trim() || null;
-      if (callNeedsNotes(input.outcome) && !notes) {
-        throw new ValidationError('Say what was discussed');
+      if (input.party === 'broker' && callNeedsRateAndTruck(input.outcome)) {
+        if (input.rate === undefined || input.rate <= 0) {
+          throw new ValidationError('Enter the rate he gave');
+        }
+        if (!input.truckNumber?.trim()) throw new ValidationError('Enter the truck number');
       }
       if (input.party !== 'broker' && input.truckNumber) {
         throw new ValidationError('A truck number is only logged on a broker call');
@@ -366,6 +373,61 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
       return { askedAt, messageLogId: sent.messageLogId };
     } catch (error) {
       rethrow(error, 'Failed to ask for the truck number');
+    }
+  }
+
+  // --- Verify a bid's truck by hand (doc: "When Vahan is down, Verified by hand") ------------
+
+  /** "When Vahan or Sarathi is down or has no record, Placement can mark Verified by hand with a
+   *  required note." Only for a bid whose truck check couldn't run (Vahan unreachable): a truck
+   *  Vahan failed stays failed. The hand check is saved like any truck check (source manual), the
+   *  bid's truck counts as cleared, and Select opens on it. */
+  async verifyBidTruckByHand(actorId: string, sourcingId: string, partnerId: string, note: string) {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      if (!SOURCING_STATUSES.includes(sourcing.placementStatus)) {
+        throw new ConflictError("This load isn't taking broker bids any more");
+      }
+      const bid = await this.repository.partnerBids.findOne({
+        where: { sourcingId, partnerId, status: 'received' },
+        relations: { partner: true },
+      });
+      if (!bid) throw new ConflictError('This broker has no bid on the load yet');
+      if (!bid.vehicleNumber) throw new ConflictError('This bid has no truck number yet');
+      if (bid.truckVerified === true) throw new ConflictError('The truck is already cleared');
+      if (bid.truckVerified === false) {
+        throw new ConflictError('Vahan failed this truck — ask the broker for another truck');
+      }
+      const text = note.trim();
+      if (!text) throw new ValidationError('Note what you checked');
+      const now = this.now();
+      await this.dataSource.getRepository(LoadVerificationEntity).save(
+        this.dataSource.getRepository(LoadVerificationEntity).create({
+          tenantId: sourcing.tenantId,
+          loadId: sourcing.loadId,
+          bidId: null,
+          subject: 'truck',
+          subjectRef: bid.vehicleNumber,
+          status: 'passed',
+          failures: [],
+          notes: [BID_TRUCK_BY_HAND_NOTE, text],
+          grossVehicleWeightKg: null,
+          details: { rcChecked: true, partnerBidId: bid.id },
+          source: 'manual',
+          verifiedBy: actorId,
+          checkedAt: now,
+        }),
+      );
+      await this.repository.partnerBids.update({ id: bid.id }, { truckVerified: true });
+      await this.step(sourcing, actorId, 'truck.verified_by_hand', 'LS_PARTNER_BID_RECORDED', {
+        partnerId,
+        partnerName: bid.partner.name,
+        truckNumber: bid.vehicleNumber,
+        note: text,
+      });
+      return { partnerId, vehicleNumber: bid.vehicleNumber, vahan: 'hand' as const, at: now };
+    } catch (error) {
+      rethrow(error, 'Failed to verify the truck by hand');
     }
   }
 
@@ -532,6 +594,15 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
         this.sourcingService.biddingClosesAt(sourcing),
         this.settings?.forLoad(load),
       ]);
+      // Bid trucks Placement verified by hand while Vahan was down ("Verified by hand").
+      const byHand = new Set(
+        (
+          await this.dataSource.getRepository(LoadVerificationEntity).find({
+            where: { loadId: load.id, subject: 'truck', source: 'manual', status: 'passed' },
+            select: { subjectRef: true },
+          })
+        ).map((check) => check.subjectRef),
+      );
       const margins = {
         centralMarginPercent: settings?.values.centralMarginPercent ?? 5,
         marginFloorPercent: settings?.values.marginFloorPercent ?? -5,
@@ -687,11 +758,14 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
                 rank: ranks.get(bid.partnerId) ?? null,
                 vehicleNumber: bid.vehicleNumber,
                 truckVerified: bid.truckVerified,
-                // "Vahan cleared", "Vahan check failed" (LS_N_0108 went to him), or still running.
+                // "Vahan cleared", "Verified by hand", "Vahan check failed" (LS_N_0108 went to
+                // him), or pending (Vahan couldn't be reached: verify by hand).
                 vahan: !bid.vehicleNumber
                   ? null
                   : bid.truckVerified === true
-                    ? 'cleared'
+                    ? byHand.has(bid.vehicleNumber)
+                      ? 'hand'
+                      : 'cleared'
                     : bid.truckVerified === false
                       ? 'failed'
                       : 'pending',

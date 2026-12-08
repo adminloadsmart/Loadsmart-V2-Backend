@@ -429,6 +429,10 @@ export const loadsmartValidators = {
     query: z.object({ q: z.string().trim().min(2).max(60) }).strict(),
   }),
   sourcingBroker: z.object({ params: z.object({ sourcingId: uuid, partnerId: uuid }) }),
+  placementVerifyBidTruck: z.object({
+    params: z.object({ sourcingId: uuid, partnerId: uuid }),
+    body: z.object({ note: z.string().trim().min(1, 'Note what you checked').max(500) }).strict(),
+  }),
   addBrokers: z.object({
     params: sourcingParams,
     // Brokers from the broker master (brokers.brokers), picked together in the Add broker drawer.

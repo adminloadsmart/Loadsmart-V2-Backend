@@ -341,6 +341,15 @@ const ROWS: Row[] = [
       'Ask for truck number (PLC-01) on a bid without one. At most once every 10 minutes per broker (409 with `retryInMs`), only while bidding is open. His answer on the truck form goes on his bid and Vahan checks it.',
   },
   {
+    method: 'post',
+    path: `${OPS}/placement/loads/{sourcingId}/brokers/{partnerId}/verify-truck`,
+    op: 'loadsmart.placementVerifyBidTruck',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementVerifyBidTruck,
+    description:
+      "Verify a bid's truck by hand: only when Vahan could not be reached for it (`vahan: pending`). `note` (what was checked) is required. Saves a manual truck check; the bid's truck counts as cleared (`vahan: hand`, Verified by hand) so it can be selected and sent to the shipper. A truck Vahan failed can't be verified here.",
+  },
+  {
     method: 'put',
     path: `${OPS}/placement/loads/{sourcingId}/min-cut`,
     op: 'loadsmart.placementMinCut',
