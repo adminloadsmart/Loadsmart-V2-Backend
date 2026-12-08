@@ -78,6 +78,10 @@ export class LoadClaimEntity {
   @Column({ name: 'resolution_note', type: 'varchar', length: 1000, nullable: true })
   resolutionNote!: string | null;
 
+  /** When CS marked it resolved; the shipper's accept (settled_at) closes it. */
+  @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
+  resolvedAt!: Date | null;
+
   @Column({ name: 'settled_by', type: 'uuid', nullable: true })
   settledBy!: string | null;
 

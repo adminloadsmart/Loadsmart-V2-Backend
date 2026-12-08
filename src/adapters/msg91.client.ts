@@ -354,6 +354,8 @@ export class Msg91Client {
     to: { email: string; name?: string | null },
     variables: Record<string, string>,
     templateId: string | undefined,
+    /** Files attached to the email, each fetched by MSG91 from `filePath` (a signed link). */
+    attachments: { filePath: string; fileName: string }[] = [],
   ): Promise<void> {
     if (!env.msg91AuthKey || !env.msg91EmailDomain || !env.msg91EmailFrom || !templateId) {
       throw new Error(
@@ -380,6 +382,8 @@ export class Msg91Client {
         ...(env.msg91EmailReplyTo ? { reply_to: [{ email: env.msg91EmailReplyTo }] } : {}),
         domain: env.msg91EmailDomain,
         template_id: templateId,
+        // Only when there are files — otherwise the request body is exactly as before.
+        ...(attachments.length ? { attachments } : {}),
       }),
     });
     const body = (await response.json().catch(() => null)) as {

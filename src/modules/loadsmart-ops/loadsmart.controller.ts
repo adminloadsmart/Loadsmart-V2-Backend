@@ -667,8 +667,8 @@ export class LoadsmartOpsController {
     this.out(req, res, await this.cs.assign(req.user!.id, req.params.loadId, req.body.agentId));
   updateClaim = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.cs.update(actorOf(req), req.params.loadId, req.body));
-  closeClaim = async (req: Request<LoadsmartRouteParams>, res: Response) =>
-    this.out(req, res, await this.cs.close(req.user!.id, req.params.loadId, req.body.note));
+  resolveClaim = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.cs.resolve(req.user!.id, req.params.loadId, req.body.note));
 
   // --- Receivables ---
   receivablesInbox = async (req: Request, res: Response) =>
@@ -690,6 +690,7 @@ export class LoadsmartOpsController {
         actorOf(req),
         req.params.loadId,
         (req.body as { gstTreatment?: GstTreatment } | undefined)?.gstTreatment,
+        { sendWhatsapp: (req.body as { sendWhatsapp?: boolean } | undefined)?.sendWhatsapp },
       ),
       201,
     );
@@ -720,6 +721,8 @@ export class LoadsmartOpsController {
       res,
       await this.receivables.recalculateInvoice(actorOf(req), req.params.invoiceId!),
     );
+  remindShipper = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.receivables.remindShipper(actorOf(req), req.params.invoiceId!));
   invoiceDelivery = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -845,6 +848,26 @@ export class LoadsmartShipperController {
     );
   getClaim = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(res, await this.service.getClaim(requireTenantId(req), req.params.loadId));
+  /** LS_N_0089 — the shipper accepts CS's resolution: the claim closes and the deduction posts. */
+  acceptResolution = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    respond(
+      res,
+      await this.service.acceptClaimResolution(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadId,
+      ),
+    );
+  /** LS_N_0092 — the shipper marks the original POD Loadsmart sent them received. */
+  markOriginalPodReceived = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    respond(
+      res,
+      await this.service.markOriginalPodReceived(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadId,
+      ),
+    );
   claimValue = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(
       res,

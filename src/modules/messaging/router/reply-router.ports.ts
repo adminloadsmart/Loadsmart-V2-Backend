@@ -5,6 +5,7 @@ import {
   MessageRecipientKind,
   OfferAction,
   RateFormReply,
+  PaymentFormReply,
   ReceiverFormReply,
   RecipientLoadStage,
   ReplyPrompt,
@@ -99,6 +100,12 @@ export interface ReplyActions {
   applyReceiverForm?(
     context: RecipientLoadContext,
     receiver: ReceiverFormReply,
+  ): Promise<ActionOutcome>;
+  /** LS_N_0091 Record payment: the submitted payment is recorded against Loadsmart's invoice. */
+  applyPaymentForm?(
+    context: RecipientLoadContext,
+    form: PaymentFormReply,
+    inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
   /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
   applyTruckReplacement?(

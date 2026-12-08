@@ -184,6 +184,13 @@ export function createLoadsProtectedRoutes(controller: LoadsController): Router 
     validate(loadValidators.settleDeliveryIssue),
     asyncHandler(controller.settleDeliveryIssue),
   );
+  // LS_N_0095: the shipper has the transporter's original POD (own transporter, Delivered).
+  router.post(
+    '/loads/:loadId/original-pod/received',
+    canManageDocuments,
+    validate(loadValidators.markOriginalPodReceived),
+    asyncHandler(controller.markOriginalPodReceived),
+  );
 
   // --- Payments — Accounts. ---
   router.post(
