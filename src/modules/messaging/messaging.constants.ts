@@ -55,6 +55,7 @@ export const RATE_FORM_TEMPLATE_KEYS: readonly string[] = [
   'BID_T1',
   'BID_T1_V2',
   'BID_T8',
+  'PLC_03',
 ];
 /** LS_N_0070: its I still want the truck asks for a new memo (ShipperReplyActions). */
 export const MEMO_TIMED_OUT_TEMPLATE_KEY = 'LS_N_0070';
@@ -62,13 +63,21 @@ export const MEMO_TIMED_OUT_TEMPLATE_KEY = 'LS_N_0070';
 export const TRUCK_CHECK_TEMPLATE_KEY = 'MEMO_01';
 /** LS_N_0067: Negotiate opens ls_price_form (screen PRICE); its submit is the shipper's counter to
  *  Loadsmart's bid. The price is read from `price` (or `rate`). */
-export const PRICE_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0067'];
+export const PRICE_FORM_TEMPLATE_KEYS: readonly string[] = [
+  'LS_N_0067',
+  'NEG_01',
+  'NEG_02',
+  'PLC_02',
+];
 export const PRICE_FORM_FIELDS = ['price', 'rate'] as const;
 export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
 
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
  *  and v2. Its submit (the truck number) is the indent's acceptance (load-flow spec §13). */
-export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0120_V2'];
+export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0120_V2', 'PLC_01'];
+/** LS_N_0107: Send driver details opens ls_driver_form (driver name, mobile, DL photos). Until the
+ *  DL OCR is built its submit goes to Placement, who enters the DL number and date of birth. */
+export const DRIVER_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0107'];
 export const TRUCK_FORM_FIELDS = { truckNumber: 'truck_no' } as const;
 
 export const INDIAN_TRUCK_NUMBER_PATTERN = /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/;
@@ -376,12 +385,23 @@ export const BIDS_ROLLUP_JOB_ID_PREFIX = 'bids-rollup-';
 /** The extra variable LS_N_0069 / MEMO-02 messages carry (not in the template): the memo version
  *  they are for — a tap on an older version is answered "A newer memo has been sent". */
 export const MEMO_ID_VARIABLE = 'memo_id';
+/** A stored (non-template) variable naming the bid a NEG-01 / NEG-02 / NEG-03 message is about, so a
+ *  tap on it acts on that bid. */
+export const BID_ID_VARIABLE = 'bid_id';
+/** A stored variable saying which BID-S2 send this was (`close` or `reminder`). */
+export const BIDDING_STEP_VARIABLE = 'bidding_step';
 /** The extra variable LS_N_0084 carries (not in the template): the bill's expiry and the check
  *  ('12h' / '4h') — a retried check isn't sent twice. */
 export const EWB_CHECK_VARIABLE = 'ewb_check';
 
 export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
+/** NEG-01: the counter offer is sent again once if the transporter hasn't answered by then. */
+export const COUNTER_OFFER_REMINDER_AFTER_MS = 15 * 60 * 1000;
+
 /** The delayed memo reminder on the whatsapp-schedules queue, one per memo version. */
+/** LS_N_0107: the form reminder if the broker hasn't sent the driver details after this long. */
+export const DRIVER_FORM_REMINDER_AFTER_MS = 15 * 60 * 1000;
+
 export const MEMO_REMINDER_JOB = 'memo-expiry-reminder';
 export const MEMO_REMINDER_JOB_ID_PREFIX = 'memo-reminder-';
 
@@ -440,6 +460,7 @@ export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
   ...RATE_FORM_TEMPLATE_KEYS,
   ...PRICE_FORM_TEMPLATE_KEYS,
   ...TRUCK_FORM_TEMPLATE_KEYS,
+  ...DRIVER_FORM_TEMPLATE_KEYS,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
   PAYMENT_FORM_TEMPLATE_KEY,

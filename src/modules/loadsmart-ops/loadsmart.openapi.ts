@@ -385,6 +385,15 @@ const ROWS: Row[] = [
   },
   {
     method: 'post',
+    path: `${OPS}/sourcings/{sourcingId}/bids/{bidId}/ask-truck`,
+    op: 'loadsmart.askBrokerForTruck',
+    permissions: [LS_PLACEMENT],
+    schema: v.askBrokerForTruck,
+    description:
+      'Ask for truck number (PLC-01): sends the broker behind a live bid with no truck number a WhatsApp message (plc_01_truck_no_needed, with the truck form) showing the route, reporting time and his rate. His submit saves the truck on the bid and VAHAN runs. At most every 10 minutes per bid; 409 when the bid already has a truck, was actioned, was asked a moment ago, or the message could not be sent. Returns { askedAt }.',
+  },
+  {
+    method: 'post',
     path: `${OPS}/sourcings/{sourcingId}/requirement`,
     op: 'loadsmart.sendRequirement',
     permissions: [LS_PLACEMENT],

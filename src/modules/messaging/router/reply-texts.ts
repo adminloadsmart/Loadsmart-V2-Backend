@@ -106,6 +106,20 @@ export const REPLY_TEXTS = {
   priceRequest: (loadRef: string) => `${loadRef}: Type your price in ₹.`,
   counterRecorded: (loadRef: string, _price: number) =>
     `${loadRef}: Thanks. Our representative will call you shortly.`,
+  offerSent: (loadRef: string) =>
+    `${loadRef}: Thanks. Your offer has been sent to the transporter.`,
+  offerNeedsTruck: (loadRef: string) =>
+    `Could not accept, ${loadRef}: Truck details are not available yet.`,
+  driverFormReceived: "Thanks. We're checking the driver details.",
+  offerAcceptedRate: (loadRef: string, rate: number) =>
+    `${loadRef}: Done. Your rate is now ₹${rate.toLocaleString('en-IN')}.`,
+  offerDeclinedKept: 'Noted. Your earlier rate stays.',
+  noRateOfferWaiting: (loadRef: string) =>
+    `${loadRef}: There is no offer waiting for you on this load any more.`,
+  partnerTruckChecking: 'Thanks. We are checking the truck.',
+  counterAgreed: 'Done. The price is agreed.',
+  noOfferWaiting: (loadRef: string) =>
+    `${loadRef}: There is no offer waiting for you on this load any more.`,
   loadsmartBidAlreadyAccepted: (loadRef: string) => `${loadRef}: This bid is already accepted.`,
   loadsmartBidUpdated: (loadRef: string) =>
     `${loadRef}: This bid has been updated. Check the latest one.`,
@@ -161,15 +175,4 @@ export const REPLY_TEXTS = {
     kind === 'slip'
       ? 'Which load is this loading slip for? Pick it from the list or type the load code.'
       : `Which load is "${sourceText}" for? Pick it from the list or type the load code.`,
-} as const;
-
-/**
- * Free-text notices the shipper's own actions trigger (load-party-whatsapp.ts). Session messages
- * with no approved template: they reach a transporter / broker only inside its 24-h window
- * (it wrote to us in the last 24 h); outside it they are logged as suppressed.
- */
-export const NOTICE_TEXTS = {
-  // The shipper rejected this transporter's bid.
-  bidRejected: (loadRef: string, rate: string, origin: string, destination: string) =>
-    `${loadRef}: Your rate of ₹${rate} for ${origin} to ${destination} was not accepted.`,
 } as const;

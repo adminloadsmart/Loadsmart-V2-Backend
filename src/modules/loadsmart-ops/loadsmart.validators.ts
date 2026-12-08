@@ -273,6 +273,9 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  askBrokerForTruck: z.object({
+    params: z.object({ sourcingId: uuid, bidId: uuid }),
+  }),
   sendRequirement: z.object({
     params: sourcingParams,
     body: z

@@ -44,6 +44,10 @@ export class LsPartnerBidEntity {
   @Column({ name: 'truck_verified', type: 'boolean', nullable: true })
   truckVerified!: boolean | null;
 
+  /** PLC-01: when Placement last asked this broker for the truck number on WhatsApp. */
+  @Column({ name: 'truck_asked_at', type: 'timestamptz', nullable: true })
+  truckAskedAt!: Date | null;
+
   @Column({ type: 'enum', enum: [...PARTNER_BID_STATUSES], default: 'received' })
   status!: PartnerBidStatus;
 

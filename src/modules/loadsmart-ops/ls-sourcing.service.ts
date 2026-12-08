@@ -26,7 +26,7 @@ import { DEFAULT_TDS_PERCENT, MIN_MARGIN_PERCENT } from './loadsmart.types';
 import type { PartnerLoadStatus, WhatsappOnlyBrokerResponse } from './loadsmart.types';
 import type { BrokerResponseChannel } from './placement-board-rules';
 import { rankPartnerBids } from './placement-board-rules';
-import { REQUIREMENT_UNREAD_CALL_AFTER_MS } from './loadsmart.constants';
+import { REQUIREMENT_UNREAD_CALL_AFTER_MS, TRUCK_ASK_MIN_GAP_MS } from './loadsmart.constants';
 import {
   effectiveMarginPercent,
   marginError,
@@ -1032,17 +1032,144 @@ export class LsSourcingService extends LsServiceBase {
         brokerRate: rate,
         note: input.note?.trim() || null,
       });
-      // TODO(notifications team): send the broker the counter on WhatsApp here — to
-      // counter.broker.phone, for load sourcing.load.code: "Shipper counter: ₹<rate> for the trip"
-      // (`rate` already has Loadsmart's margin out — never show the shipper's counter) with
-      // Accept / Reject. Their Accept should come back as a bid at `rate` via
-      // recordPartnerBidFromWhatsapp, after which Placement accepts the shipper's counter.
+      // PLC-02: the broker gets the offer on WhatsApp (Accept / Negotiate / Reject). The shipper's
+      // counter is never shown; the offer already has Loadsmart's margin out. Never blocks Placement.
+      await this.sendRateOfferToBroker(sourcing, counter, rate);
       return {
         ...counter,
         sentToBroker: { rate, at: now.toISOString() },
       };
     } catch (error) {
       rethrow(error, 'Failed to send the counter to the broker');
+    }
+  }
+
+  /** PLC-02 to the broker behind Loadsmart's bid; a failed send is logged, not raised. */
+  private async sendRateOfferToBroker(
+    sourcing: LsSourcingEntity,
+    counter: { broker: { id: string; name: string; phone: string } | null; partnerBidId: string },
+    offer: number,
+  ): Promise<void> {
+    if (!this.boardNotifier || !counter.broker) return;
+    try {
+      const bid = await this.repository.partnerBids.findOneBy({ id: counter.partnerBidId });
+      const posting = sourcing.load.postingId
+        ? await this.repository.findPosting(sourcing.tenantId, sourcing.load.postingId)
+        : null;
+      const board = boardOfferOf(sourcing, sourcing.load, posting, null);
+      await this.boardNotifier.sendRateOffer({
+        tenantId: sourcing.tenantId,
+        loadId: sourcing.loadId,
+        loadCode: sourcing.load.code,
+        partner: counter.broker,
+        fromArea: board.pickupLabel,
+        toArea: board.dropLabel,
+        truckLabel: board.truckLabel,
+        bid: bid
+          ? tripAmount(
+              Number(bid.rate),
+              sourcing.load.freightType,
+              Number(sourcing.load.plannedCapacityTonnes),
+            )
+          : offer,
+        offer,
+      });
+    } catch (error) {
+      console.error(`[loadsmart] rate offer for load ${sourcing.loadId} not sent`, error);
+    }
+  }
+
+  /** PLC-01: Placement asks the broker for the truck number on his bid (WhatsApp, with the truck
+   *  form). At most every 10 minutes; refused once the bid has a truck or was actioned. */
+  async askBrokerForTruck(
+    actorId: string,
+    sourcingId: string,
+    bidId: string,
+  ): Promise<{ askedAt: string }> {
+    try {
+      const sourcing = await this.assertSourcing(sourcingId);
+      const bid = await this.repository.partnerBids.findOneBy({ id: bidId, sourcingId });
+      if (!bid) throw new NotFoundError('Bid not found on this load');
+      if (bid.status !== 'received') throw new ConflictError('This bid has already been actioned');
+      if (bid.vehicleNumber) throw new ConflictError('This bid already has a truck number');
+      const now = this.now();
+      if (bid.truckAskedAt && now.getTime() - bid.truckAskedAt.getTime() < TRUCK_ASK_MIN_GAP_MS) {
+        const minutes = Math.ceil(
+          (TRUCK_ASK_MIN_GAP_MS - (now.getTime() - bid.truckAskedAt.getTime())) / 60_000,
+        );
+        throw new ConflictError(
+          `The broker was asked a moment ago — ask again in ${minutes} minute${minutes === 1 ? '' : 's'}`,
+        );
+      }
+      if (!this.boardNotifier) throw new ConflictError('WhatsApp is not set up');
+      const partner = await this.repository.partners.findOneBy({ id: bid.partnerId });
+      if (!partner) throw new NotFoundError('Broker not found');
+      const posting = sourcing.load.postingId
+        ? await this.repository.findPosting(sourcing.tenantId, sourcing.load.postingId)
+        : null;
+      const board = boardOfferOf(sourcing, sourcing.load, posting, null);
+      const sent = await this.boardNotifier.askForTruck({
+        tenantId: sourcing.tenantId,
+        loadId: sourcing.loadId,
+        loadCode: sourcing.load.code,
+        partner: { id: partner.id, name: partner.name, phone: partner.phone },
+        fromArea: board.pickupLabel,
+        toArea: board.dropLabel,
+        reportingAt: board.pickupAt,
+        rate: tripAmount(
+          Number(bid.rate),
+          sourcing.load.freightType,
+          Number(sourcing.load.plannedCapacityTonnes),
+        ),
+      });
+      if (sent.status === 'failed') {
+        throw new ConflictError(sent.failReason ?? 'The WhatsApp message could not be sent');
+      }
+      await this.repository.partnerBids.update({ id: bid.id }, { truckAskedAt: now });
+      await this.step(sourcing, actorId, 'truck_number_asked', 'LS_BID_SENT', {
+        bidId: bid.id,
+        partnerId: partner.id,
+      });
+      return { askedAt: now.toISOString() };
+    } catch (error) {
+      rethrow(error, 'Failed to ask the broker for the truck number');
+    }
+  }
+
+  /** PLC-03: bidding was extended — every broker who got the rate request hears the new close
+   *  time. Never blocks the extension. */
+  async notifyRateDeadlineExtended(
+    sourcing: LsSourcingEntity,
+    oldCloseAt: Date,
+    newCloseAt: Date,
+  ): Promise<void> {
+    if (!this.boardNotifier || newCloseAt <= oldCloseAt) return;
+    try {
+      const recipients = await this.repository.requirementRecipients.findBy({
+        sourcingId: sourcing.id,
+        status: 'sent',
+      });
+      if (!recipients.length) return;
+      const partners = await this.repository.partners.find({
+        where: { id: In(recipients.map((recipient) => recipient.partnerId)) },
+      });
+      const posting = sourcing.load.postingId
+        ? await this.repository.findPosting(sourcing.tenantId, sourcing.load.postingId)
+        : null;
+      await this.boardNotifier.rateDeadlineExtended({
+        offer: {
+          ...boardOfferOf(sourcing, sourcing.load, posting, null),
+          partners: partners.map((partner) => ({
+            id: partner.id,
+            name: partner.name,
+            phone: partner.phone,
+          })),
+        },
+        oldCloseAt,
+        newCloseAt,
+      });
+    } catch (error) {
+      console.error(`[loadsmart] rate deadline notice for load ${sourcing.loadId} failed`, error);
     }
   }
 

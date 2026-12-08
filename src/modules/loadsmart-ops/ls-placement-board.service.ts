@@ -748,10 +748,17 @@ export class LsPlacementBoardService extends LsServiceBase {
         closedAt: before.toISOString(),
         closesAt: closesAt.toISOString(),
       });
+      // PLC-03: every broker who got the rate request hears the new close time.
+      await this.sourcingService.notifyRateDeadlineExtended(sourcing, before, closesAt);
       return this.bidWindow({ ...posting, bidWindowExtraMinutes: extraMinutes });
     } catch (error) {
       rethrow(error, 'Failed to extend the bid window');
     }
+  }
+
+  /** PLC-01: asks the broker behind this bid for the truck number on WhatsApp. */
+  askBrokerForTruck(actorId: string, sourcingId: string, bidId: string) {
+    return this.sourcingService.askBrokerForTruck(actorId, sourcingId, bidId);
   }
 
   /** "Send Requirement" (spec step 4): Placement sends the load's WhatsApp requirement — the

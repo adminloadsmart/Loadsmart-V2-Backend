@@ -254,7 +254,12 @@ describe('OutboundMessageService', () => {
       content: { type: 'text', text: 'details?' },
       fallbackTemplate: {
         templateKey: 'LS_N_0107',
-        variables: { rate: '45,000', from_area: 'Delhi 110037', to_area: 'Jaipur' },
+        variables: {
+          from_area: 'Delhi 110037',
+          to_area: 'Jaipur',
+          vehicle_no: 'PB10AB1234',
+          rate: '45,000',
+        },
       },
     });
     expect(withFallback.status).toBe('queued');

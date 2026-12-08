@@ -5,6 +5,7 @@ import {
   ASKS_FOR_VARIABLE,
   FLOW_FORM_TEMPLATE_KEYS,
   FLOW_TOKEN_FIELD,
+  DRIVER_FORM_TEMPLATE_KEYS,
   PRICE_FORM_TEMPLATE_KEYS,
   LAST_ASK_WINDOW_MS,
   MESSAGE_LOG_ID_PATTERN,
@@ -414,6 +415,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
+    const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
     const isPaymentForm = templateKey === PAYMENT_FORM_TEMPLATE_KEY;
     if (
@@ -423,6 +425,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         !isTruckForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
+        !isDriverForm &&
         !isPaymentForm)
     ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
@@ -444,6 +447,21 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
             confirmationText: REPLY_TEXTS.priceFormNotReadable,
           };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isDriverForm && context) {
+      // LS_N_0107 Send driver details: name, mobile and DL photos are kept with the reply for
+      // Placement, who enters the DL number and date of birth (no DL OCR yet).
+      return this.finish(
+        {
+          resolution: 'needs_review',
+          note: 'driver form received — Placement enters the DL number and date of birth',
+          confirmationText: REPLY_TEXTS.driverFormReceived,
+        },
+        context,
+        senderIdentity,
+        inbound.id,
+        routingMethod,
+      );
     }
     if (isReceiverForm && context) {
       // LS_N_0081 Add contact: the receiver is saved on the load.
