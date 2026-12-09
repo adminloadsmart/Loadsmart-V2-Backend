@@ -8,8 +8,15 @@ import { LoadMemoEntity } from '../loads/memo/load-memo.entity';
 import { TRUCK_CANCELLABLE_STAGES } from '../loads/money/money-rules';
 import type { TruckCancellationService } from '../loads/sourcing/truck-cancellation.service';
 import type { LoadPartyNotice } from '../loads/utils/load-party-notifier.interface';
+import { LOAD_STATUSES } from '../loads/utils/loads.types';
+import { MessageLogEntity } from '../messaging/entities/message-log.entity';
+import { SUPPRESSED_REASONS } from '../messaging/messaging.constants';
+import type { MessageLogStatus } from '../messaging/messaging.types';
 import type { LoadEvent } from '../notifications/notifications.interface';
+import { NotificationEntity } from '../notifications/notifications.entity';
 import { LsCallLogEntity } from './entities/ls-call-log.entity';
+import { LsPartnerBidEntity } from './entities/ls-partner-bid.entity';
+import { LsPartnerEntity } from './entities/ls-partner.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LsServiceBase } from './ls-base';
 import { LsSourcingService } from './ls-sourcing.service';
@@ -37,6 +44,12 @@ const RATE_AGREED: readonly PlacementStatus[] = [
   'memo_expired',
   'memo_accepted',
 ];
+
+/** The messages "On acceptance" follows: LS_N_0110 (v1 / v2) to the broker, LS_N_0109 to the
+ *  other brokers, LS_N_0128 to the driver. */
+const AFTER_ACCEPTANCE_TEMPLATES = ['LS_N_0110', 'LS_N_0110_V2', 'LS_N_0109', 'LS_N_0128'] as const;
+/** A message counts as sent once the provider took it. */
+const DELIVERED: readonly MessageLogStatus[] = ['submitted', 'sent', 'delivered', 'read'];
 
 export type ChecklistItem = 'rate_agreed' | 'truck_cleared' | 'dl_verified' | 'driver_entered';
 
@@ -306,6 +319,116 @@ export class LsPlacementMemoService extends LsServiceBase {
       // The rate agreed on a call was disputed: the memo can still go, but Placement should call.
       callRateDisputed: Boolean(sourcing.callRateDisputedAt),
     };
+  }
+
+  // --- On acceptance (Load memo tab) -----------------------------------------------------------
+
+  /** "On acceptance" on the Load memo tab: what happens once the shipper accepts the memo, each
+   *  line ticked only when it really happened — a WhatsApp message went out (or the driver got the
+   *  trip on the driver app), the shipper's in-app card was created, the load moved on. A message
+   *  that failed or wasn't sent stays waiting. A line shows only when it applies to this load. */
+  async afterAcceptance(sourcingId: string) {
+    const sourcing = await this.assertSourcing(sourcingId);
+    const { load, loadId } = sourcing;
+    const accepted = sourcing.placementStatus === 'memo_accepted';
+
+    const [partners, bids, messages, shipperCards] = await Promise.all([
+      sourcing.partnerId
+        ? this.dataSource.getRepository(LsPartnerEntity).findBy({ id: sourcing.partnerId })
+        : Promise.resolve([]),
+      this.dataSource.getRepository(LsPartnerBidEntity).find({
+        where: { sourcingId: sourcing.id },
+        select: { id: true, partnerId: true },
+      }),
+      accepted
+        ? this.dataSource.getRepository(MessageLogEntity).find({
+            where: { loadId, templateKey: In([...AFTER_ACCEPTANCE_TEMPLATES]) },
+            select: {
+              id: true,
+              templateKey: true,
+              recipientRefId: true,
+              status: true,
+              suppressedReason: true,
+            },
+          })
+        : Promise.resolve([]),
+      accepted
+        ? this.dataSource
+            .getRepository(NotificationEntity)
+            .createQueryBuilder('notification')
+            .where('notification.type = :type', { type: 'load.truck_assigned' })
+            .andWhere("notification.metadata->>'load_id' = :loadId", { loadId })
+            .getCount()
+        : Promise.resolve(0),
+    ]);
+
+    const reached = (keys: readonly string[], recipientId?: string) =>
+      messages.some(
+        (message) =>
+          keys.includes(message.templateKey ?? '') &&
+          (recipientId === undefined || message.recipientRefId === recipientId) &&
+          (DELIVERED.includes(message.status) ||
+            // The driver is on the driver app: the trip went there instead of WhatsApp.
+            (message.status === 'suppressed' &&
+              message.suppressedReason === SUPPRESSED_REASONS.driverUsesApp)),
+      );
+
+    const brokerName = partners[0]?.name ?? 'the broker';
+    const otherBrokers = [
+      ...new Set(
+        bids
+          .map((bid) => bid.partnerId)
+          .filter((id): id is string => Boolean(id) && id !== sourcing.partnerId),
+      ),
+    ];
+    const movedOn =
+      LOAD_STATUSES.indexOf(load.status) >= LOAD_STATUSES.indexOf('truck_assigned') &&
+      load.status !== 'cancelled';
+
+    const items: { key: string; text: string; done: boolean }[] = [
+      {
+        key: 'broker_confirmed',
+        text: `Confirmed, send the truck, to ${brokerName}`,
+        done: sourcing.partnerId
+          ? reached(['LS_N_0110', 'LS_N_0110_V2'], sourcing.partnerId)
+          : false,
+      },
+      ...(otherBrokers.length > 0
+        ? [
+            {
+              key: 'others_closed',
+              text:
+                otherBrokers.length === 1
+                  ? 'Truck requirement closed, to the other broker who bid'
+                  : `Truck requirement closed, to the ${otherBrokers.length} other brokers who bid`,
+              done: otherBrokers.every((id) => reached(['LS_N_0109'], id)),
+            },
+          ]
+        : []),
+      {
+        key: 'shipper_told',
+        text: 'Truck assigned, to the shipper in the app',
+        done: shipperCards > 0,
+      },
+      {
+        key: 'driver_trip',
+        text: load.driverName
+          ? `New trip, to the driver ${load.driverName}`
+          : 'New trip, to the driver',
+        done: reached(['LS_N_0128']),
+      },
+      {
+        key: 'load_moved',
+        text: 'Load moves to Truck assigned and to Tracking',
+        done: accepted && movedOn,
+      },
+      {
+        key: 'bidding_closed',
+        text: 'Bidding closes; Brokers and bids turns read only',
+        done: accepted,
+      },
+    ];
+    return { accepted, items };
   }
 
   // --- Remind broker ---------------------------------------------------------------------------

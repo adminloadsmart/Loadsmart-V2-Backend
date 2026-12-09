@@ -246,6 +246,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.sourcing),
     asyncHandler(c.placementChecklist),
   );
+  router.get(
+    '/placement/loads/:sourcingId/memo/after-acceptance',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementAfterAcceptance),
+  );
   router.post(
     '/placement/loads/:sourcingId/remind-broker',
     team(LS_PLACEMENT),

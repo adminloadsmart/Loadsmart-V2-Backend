@@ -520,6 +520,15 @@ const ROWS: Row[] = [
       'The load memo readiness checklist (ADM-PLC-013): `items` rate_agreed, truck_cleared (Vahan, or verified by hand), dl_verified (Sarathi, or verified by hand), driver_entered; `canSendMemo` only when all four are true. Also the truck and driver checks, the blockers (a genuine failure — an expired paper, DL expired / suspended, the wrong class — blocks the memo and cannot be verified by hand), whether each may be verified by hand, and `callRateDisputed`.',
   },
   {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/memo/after-acceptance`,
+    op: 'loadsmart.placementAfterAcceptance',
+    permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
+    schema: v.sourcing,
+    description:
+      'On acceptance (Load memo tab): what happens once the shipper accepts the memo. `items` (key, text, done) — broker_confirmed, others_closed (only when other brokers bid), shipper_told, driver_trip, load_moved, bidding_closed; `done` only when it really happened (the message was sent, or the driver got the trip on the driver app). A failed or unsent message stays not done.',
+  },
+  {
     method: 'post',
     path: `${OPS}/placement/loads/{sourcingId}/remind-broker`,
     op: 'loadsmart.placementRemindBroker',

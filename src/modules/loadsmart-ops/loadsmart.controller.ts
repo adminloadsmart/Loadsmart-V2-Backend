@@ -123,6 +123,8 @@ export class LoadsmartOpsController {
   // --- Placement console v2: truck, driver and memo ---
   placementChecklist = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementMemo.checklist(req.params.sourcingId));
+  placementAfterAcceptance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.placementMemo.afterAcceptance(req.params.sourcingId));
   placementRemindBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementMemo.remindBroker(req.user!.id, req.params.sourcingId));
 
