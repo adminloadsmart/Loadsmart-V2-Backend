@@ -65,6 +65,8 @@ function setup({
     memoOfMessage: async () => null,
     templateKeyOfMessage: async () => (tappedBid ? 'LS_N_0067' : null),
     bidOfMessage: async () => tappedBid,
+    chargeOfMessage: async () => null,
+    chargeBeingQueried: async () => null,
   };
   const record =
     (name: string) =>

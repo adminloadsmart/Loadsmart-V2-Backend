@@ -470,6 +470,76 @@ export class LsReceivablesService extends LsServiceBase {
     return (await this.storeInvoiceCopy(input, `Invoice ${input.invoiceNumber}.pdf`, merged)).key;
   }
 
+  /** LS_N_0079 — what the shipper still owes on the advance, and when. Null when nothing is owed:
+   *  the invoice is out (it takes the advance off), no advance is agreed, the truck is not loaded,
+   *  or the advance is in (a report waiting to be matched counts, so reminders stop at once).
+   *  Due = the loading date plus the shipper's advance days (none set: the loading date). */
+  private async advanceOwed(sourcing: LsSourcingEntity) {
+    const [fact] = await this.factsFor([sourcing]);
+    const loadedAt = fact.load.loadingConfirmedAt;
+    if (fact.invoice || !loadedAt || fact.advanceExpected <= 0) return null;
+    const reported = round2(
+      fact.advancePayments.reduce((sum, payment) => sum + Number(payment.amount), 0),
+    );
+    const open = round2(fact.advanceExpected - reported);
+    if (open <= 0.005) return null;
+    const dueDate = dueDateFrom(istDateOf(loadedAt), fact.terms?.shipperAdvanceDays ?? 0);
+    const daysOverdue = Math.max(0, daysBetween(dueDate, istDateOf(this.now())));
+    return { tenantId: sourcing.tenantId, loadId: fact.load.id, open, dueDate, daysOverdue };
+  }
+
+  private async sendAdvanceDue(
+    owed: NonNullable<Awaited<ReturnType<LsReceivablesService['advanceOwed']>>>,
+    remindedAt: number | null,
+  ): Promise<void> {
+    await this.notificationTriggers
+      ?.enqueue(
+        owed.daysOverdue > 0 ? 'load.ls_advance_overdue' : 'load.ls_advance_due',
+        owed.tenantId,
+        {
+          loadId: owed.loadId,
+          amount: `₹${owed.open.toLocaleString('en-IN')}`,
+          dueDate: owed.dueDate,
+          daysOverdue: owed.daysOverdue,
+          remindedAt,
+        },
+      )
+      .catch((error) => console.warn('Advance due notification failed', error));
+    await this.notifyParties?.({
+      kind: 'advance_due',
+      tenantId: owed.tenantId,
+      loadId: owed.loadId,
+      amount: String(owed.open),
+      dueDate: owed.dueDate,
+      remindedAt,
+    }).catch((error) => console.warn('Advance due WhatsApp notice failed', error));
+  }
+
+  /** LS_N_0079 — Payables recorded the carrier advance paid: the shipper owes Loadsmart its
+   *  advance. In app and WhatsApp, once, on creation. Best-effort: never fails the payment. */
+  async notifyAdvanceDue(tenantId: string, loadId: string): Promise<void> {
+    try {
+      const owed = await this.advanceOwed(await this.assertWonLoad(loadId, tenantId));
+      if (owed) await this.sendAdvanceDue(owed, null);
+    } catch (error) {
+      console.warn(`Advance due for load ${loadId} could not be sent`, error);
+    }
+  }
+
+  /** LS_N_0079 — Receivables tapped "Remind shipper" on the advance: the same card (P1, "Advance
+   *  overdue by N days", once past the due date) and WhatsApp again. Only the tap sends one.
+   *  Refused when nothing is owed: the advance is in, or reported and waiting to be matched. */
+  async remindAdvance(_actor: LoadsmartActor, loadId: string) {
+    try {
+      const owed = await this.advanceOwed(await this.assertWonLoad(loadId));
+      if (!owed) throw new ConflictError('No advance is owed on this load');
+      await this.sendAdvanceDue(owed, this.now().getTime());
+      return { loadId, daysOverdue: owed.daysOverdue, dueDate: owed.dueDate };
+    } catch (error) {
+      rethrow(error, 'Failed to remind the shipper');
+    }
+  }
+
   /** LS_N_0091 — Receivables tapped "Remind shipper" on a due or overdue invoice. Sends the in-app
    *  card (P1 once overdue) and the WhatsApp reminder with the invoice and POD as one PDF. There
    *  are no automatic reminders: every tap sends one. Refused once the invoice is settled. */

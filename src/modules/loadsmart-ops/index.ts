@@ -19,7 +19,7 @@ import {
   createTrackingSourceResolver,
 } from '../loads/core/tracking-source.hook';
 import { env } from '../../config/env';
-import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
+import { LS_PLACEMENT, LS_SETTINGS_MANAGE, LS_TRACKING } from '../../shared/constants/permissions';
 import { LsCsService } from './ls-cs.service';
 import { createJobQueue } from '../../jobs/queue-registry';
 import { LsPlacementTimelineService } from './ls-placement-timeline.service';
@@ -91,6 +91,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadActivityService,
     deps.auditService,
     deps.loadMemoService,
+    deps.truckCancellationService,
     deps.settings,
   );
   placement.setStaffNotifier(staffNotifier);
@@ -122,6 +123,8 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   tracking.setAdvancePaidHook(async (tenantId, loadId, paidAt) => {
     await deps.loadRepository.update(tenantId, loadId, { partnerAdvancePaidAt: paidAt });
     await deps.loadService.resumeHeldDeparture(tenantId, loadId);
+    // LS_N_0079 — the shipper now owes Loadsmart its advance.
+    await receivables.notifyAdvanceDue(tenantId, loadId);
   });
   // The shipper's approval is final: an approved loading-side charge joins a waiting carrier advance.
   shipper.setLoadingChargeApprovedHook((loadId, chargeId) =>
@@ -208,7 +211,37 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     createDriverAccountMatcher(dataSource),
     createTrackingSourceResolver(dataSource),
   );
+  trackingEdit.setArrivalService(deps.loadingArrivalService);
+  // LS_N_0074 — Tracking's console is told (the staff inbox is the ticket): a disputed arrival,
+  // papers to review, and an e-LR to issue.
+  deps.loadingArrivalService.setStaffNotifier({
+    arrivalDisputed: async (load) => {
+      await staffNotifier.notifyPermission([LS_TRACKING], {
+        type: 'tracking.arrival_disputed',
+        title: `${load.code}: shipper says the truck has not reached`,
+        body: `The shipper tapped Not reached for ${load.vehicleNumber ?? 'the truck'}. Call the driver, then confirm or revert the arrival.`,
+        loadId: load.id,
+      });
+    },
+    papersToReview: async (load, papers) => {
+      await staffNotifier.notifyPermission([LS_TRACKING], {
+        type: 'tracking.papers_to_review',
+        title: `${load.code}: papers to review`,
+        body: `The shipper sent the ${papers.join(', ')}. Check them.`,
+        loadId: load.id,
+      });
+    },
+    elrRequested: async (load) => {
+      await staffNotifier.notifyPermission([LS_TRACKING], {
+        type: 'tracking.issue_elr',
+        title: `${load.code}: issue the e-LR`,
+        body: 'The shipper asked Loadsmart to issue the e-LR instead of uploading an LR.',
+        loadId: load.id,
+      });
+    },
+  });
   if (deps.partyNotifier) trackingEdit.setPartyNotifier(deps.partyNotifier);
+  if (deps.onLoadEvent) trackingEdit.setLoadEventNotifier(deps.onLoadEvent);
   const consoleViews = new LsConsoleService(
     dataSource,
     repository,

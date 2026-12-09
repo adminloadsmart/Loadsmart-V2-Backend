@@ -51,6 +51,7 @@ export const REPLY_TEXTS = {
   rateRequest: (loadRef: string) => `${loadRef}: Type your rate in ₹ and the truck number.`,
   dispatchRequest: (loadRef: string) =>
     `${loadRef}: Reply with the truck number, driver name, driver mobile, DL number and the driver's date of birth.`,
+  slipReceived: (loadRef: string) => `${loadRef}: Got the loading slip. Thank you.`,
   slipRequest: (loadRef: string) => `${loadRef}: Send a photo of the loading slip here.`,
   // LS_N_0129 — the driver's photo replaced the rejected document; it waits for review again.
   driverPhotoSaved: (loadRef: string, documentName: string) =>
@@ -112,8 +113,23 @@ export const REPLY_TEXTS = {
   // The receiver form came without a name or a 10-digit mobile.
   receiverFormNotReadable:
     "Sorry, we couldn't save that. Tap Add contact again and enter the receiver's name and 10-digit mobile.",
+  // LS_N_0074 Not reached (ticket wording): the arrival is flagged and Tracking calls.
+  arrivalDisputed: 'Thanks. Our team will call you in a few minutes.',
+  // LS_N_0074 Not reached on a load that is no longer at the loading point.
+  arrivalNotOpen: (loadRef: string) =>
+    `${loadRef}: This load has already moved on from the loading point. Our team will check it.`,
+  // LS_N_0074 papers form saved (ticket wording).
+  papersReceived: "Thanks. We're checking the papers.",
+  // LS_N_0074 papers form missing a required paper.
+  papersMissing: (missing: string[]) =>
+    `Sorry, we couldn't save that. Tap Upload papers again and add the ${missing.join(', ')}.`,
+  // LS_N_0074 papers form with a file the paper doesn't take.
+  papersUnsupportedFile: (paper: string) =>
+    `Sorry, the ${paper} must be a PDF or a photo (JPG or PNG). Tap Upload papers and send it again.`,
   // LS_N_0091's payment form (artifact wording): saved, waiting to be matched.
   paymentSaved: "Thanks, we've recorded your payment. We'll match it and confirm shortly.",
+  // LS_N_0079's payment form saved (artifact wording).
+  advanceSaved: "Thanks. We'll confirm once it's matched.",
   // The payment form came without an amount or a UTR.
   paymentFormNotReadable:
     "Sorry, we couldn't record that. Tap Record payment again and enter the amount and the UTR or reference.",
@@ -166,6 +182,12 @@ export const REPLY_TEXTS = {
     `${loadRef}: Noted. We'll come back with a better bid.`,
   // CTA sheet: Accept memo (WhatsApp) → "Confirmed. Truck {{vehicle_no}} is on its way."; an
   // expired memo → "This memo has expired. We'll send a new one."
+  // LS_N_0078 Approve charge (load-flow spec wording).
+  chargeApproved: 'Approved. Thank you.',
+  // LS_N_0078 Raise query: the ask, and the reply once the typed question is on the charge.
+  chargeQueryPrompt: 'Type your question',
+  chargeQueryRecorded: 'Got it. Our team will call you.',
+  chargeQueryTooLong: 'Please keep your question under 500 characters. Type it again.',
   memoAccepted: (loadRef: string, vehicleNumber: string) =>
     `${loadRef}: Confirmed. Truck ${vehicleNumber} is on its way.`,
   memoExpired: (loadRef: string) => `${loadRef}: This memo has expired. We'll send a new one.`,

@@ -113,6 +113,9 @@ class FakeActions implements ReplyActions {
     action: OfferAction,
   ): Promise<ActionOutcome> {
     this.calls.push(`${action} ${this.key(context)}`);
+    if (action === 'raise_query') {
+      return { resolution: 'ignored', confirmationText: 'Type your question', asksFor: 'question' };
+    }
     if (action === 'accept') {
       this.stages.set(this.key(context), 'awaiting_dispatch');
       return { resolution: 'accepted', nextPrompt: 'dispatch_request' };
@@ -123,6 +126,10 @@ class FakeActions implements ReplyActions {
     }
     this.stages.set(this.key(context), 'closed');
     return { resolution: 'rejected' };
+  }
+  async applyQuestion(context: RecipientLoadContext, text: string): Promise<ActionOutcome> {
+    this.calls.push(`question "${text}" ${this.key(context)}`);
+    return { resolution: 'accepted', confirmationText: 'Got it. Our team will call you.' };
   }
   async applyRate(
     context: RecipientLoadContext,
@@ -183,7 +190,8 @@ class FakeSender implements ReplySender {
       recipientKind: about.context.recipientKind,
       tenantId: null,
       variables: about.asksFor ? { asksFor: about.asksFor } : null,
-      createdAt: NOW,
+      // Each reply is a second later than the one before, as in life.
+      createdAt: new Date(NOW.getTime() + (this.infoLogs.length + 1) * 1000),
     } as MessageLogEntity;
     this.infoLogs.push(log);
     this.store.messageLogs.push(log);
@@ -290,6 +298,26 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------- tests
+
+describe('Raise query: the typed question', () => {
+  it('asks for the question, takes the next text whatever it says, and then stops listening', async () => {
+    actions.addLoad('LS-2001', 'partner_A', PHONE_A, 'offered');
+    const log = offerLog('LS-2001', 'partner_A', PHONE_A);
+    expect((await route(tap(log, 'raise_query'))).resolution).toBe('ignored');
+    expect(sender.infos.at(-1)).toBe('Type your question');
+
+    const answer = await route(inbound({ body: 'Why is the loading charge 1500?' }));
+    expect(answer.resolution).toBe('accepted');
+    expect(actions.calls.at(-1)).toBe(
+      'question "Why is the loading charge 1500?" LS-2001/partner_A',
+    );
+    expect(sender.infos.at(-1)).toBe('Got it. Our team will call you.');
+
+    // Our closing reply ends the wait: a later text is read the usual way.
+    await route(inbound({ body: 'thanks a lot' }));
+    expect(actions.calls.filter((call) => call.startsWith('question'))).toHaveLength(1);
+  });
+});
 
 describe('offer taps', () => {
   it('routes a tap by context.id, cross-checked by the button id, and asks the next question', async () => {

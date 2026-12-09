@@ -1,4 +1,5 @@
 import { AppError } from '../../../shared/errors';
+import { ADVANCE_FORM_TEMPLATE_KEY } from '../messaging.constants';
 import { PaymentFormReply } from '../messaging.types';
 import type { WhatsappProvider } from '../providers/whatsapp-provider.interface';
 import { ActionOutcome, RecipientLoadContext } from '../router/reply-router.ports';
@@ -29,6 +30,7 @@ export class PaymentFormActions {
   async applyPaymentForm(
     context: RecipientLoadContext,
     form: PaymentFormReply,
+    templateKey: string | null = null,
   ): Promise<ActionOutcome> {
     if (!context.tenantId || !context.loadId || context.recipientKind !== 'shipper_user') {
       return { resolution: 'needs_review', note: 'payment form with no shipper load' };
@@ -41,6 +43,29 @@ export class PaymentFormActions {
       };
     }
     const proof = await this.downloadProof(form.proofRef);
+    if (templateKey === ADVANCE_FORM_TEMPLATE_KEY) {
+      // LS_N_0079: the shipper's advance, reported for Receivables to match.
+      try {
+        await this.payments.reportAdvancePayment({
+          tenantId: context.tenantId,
+          actorId: context.recipientRefId,
+          loadId: context.loadId,
+          utrReference: form.utr,
+          amount: form.amount,
+          proof,
+        });
+        return {
+          resolution: 'details_received',
+          note:
+            `advance ${form.utr} reported (LS_N_0079)` +
+            (form.proofRef && !proof ? '; proof could not be downloaded' : ''),
+          confirmationText: REPLY_TEXTS.advanceSaved,
+        };
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        return { resolution: 'needs_review', note: `advance not recorded: ${error.message}` };
+      }
+    }
     try {
       const { amountDue } = await this.payments.reportInvoicePayment({
         tenantId: context.tenantId,

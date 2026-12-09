@@ -122,7 +122,14 @@ beforeEach(() => {
 
 describe('template registry', () => {
   it('orders variables and refuses a missing one', () => {
-    expect(orderTemplateVariables('LS_N_0117', { load_id: 'LS-1' })).toEqual(['LS-1']);
+    expect(
+      orderTemplateVariables('LS_N_0117', {
+        vehicle_no: 'HR55AB1234',
+        lr_no: 'LR-1',
+        to_area: 'Pune',
+        from_area: 'Delhi',
+      }),
+    ).toEqual(['LR-1', 'Delhi', 'Pune', 'HR55AB1234']);
     expect(() => orderTemplateVariables('LS_N_0105_RATE_OFFER', { from_area: 'Delhi' })).toThrow(
       /to_area/,
     );

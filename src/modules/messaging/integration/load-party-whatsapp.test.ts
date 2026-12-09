@@ -133,6 +133,12 @@ class FakeStore implements LoadNoticeStore {
   async findLoadPayment() {
     return this.loadPayment as LoadPaymentEntity | null;
   }
+  async hasLoadingSlip() {
+    return false;
+  }
+  async findLoadCharge() {
+    return null;
+  }
   async driverHasApp() {
     return this.hasApp;
   }

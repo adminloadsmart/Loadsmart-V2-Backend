@@ -7,6 +7,7 @@ import type {
 } from '../../loads/utils/load-memo.interface';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadPaymentEntity } from '../../loads/entities/load-payment.entity';
+import { LoadChargeEntity } from '../../loads/money/load-charge.entity';
 import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
 import { AcceptMemoInput } from '../../loads/utils/load-memo.interface';
 import type { UnloadingDetailsInput } from '../../loads/utils/load.interface';
@@ -101,6 +102,8 @@ export interface LoadNoticeStore {
   listAccountUsersWithPhone(tenantId: string): Promise<NoticeContact[]>;
   /** What the memo still needs from the transporter (BID-T9 {{missing_items}}), in order. */
   missingDispatchItems(tenantId: string, load: LoadEntity): Promise<string[]>;
+  /** The load has a current (not superseded) loading slip on it, of any review status. */
+  hasLoadingSlip(tenantId: string, loadId: string): Promise<boolean>;
   /** When this template last went to this recipient on the load, or null. */
   lastSentAt(
     loadId: string,
@@ -114,6 +117,7 @@ export interface LoadNoticeStore {
   findMemo(tenantId: string, memoId: string): Promise<LoadMemoEntity | null>;
   findPartnerPayment(partnerPaymentId: string): Promise<LsPartnerPaymentEntity | null>;
   findLoadPayment(tenantId: string, paymentId: string): Promise<LoadPaymentEntity | null>;
+  findLoadCharge(tenantId: string, chargeId: string): Promise<LoadChargeEntity | null>;
   /** The driver with this number is signed in on the driver app (a live session with a push token). */
   driverHasApp(phone: string): Promise<boolean>;
   /** LS_N_0128 — the load's driver (number from the load, else the linked driver's) and where and
@@ -281,6 +285,21 @@ export interface ShipperLoadStore {
   memoOfMessage(
     messageLogId: string,
   ): Promise<{ memoId: string; templateKey: string | null } | null>;
+  /** The charge a sent LS_N_0078 message asked about (its `charge_id`), or null. */
+  chargeOfMessage(messageLogId: string): Promise<string | null>;
+  /** The charge on the LS_N_0078 message this user last tapped Raise query on, or null. */
+  chargeBeingQueried(loadId: string, userId: string): Promise<string | null>;
+}
+
+/** LsShipperService satisfies this: the shipper's decision on a charge Loadsmart raised. */
+export interface ShipperChargeGateway {
+  decideCharge(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    chargeId: string,
+    input: { decision: 'approved' } | { decision: 'queried'; reason: string },
+  ): Promise<unknown>;
 }
 
 /** LoadMemoService satisfies this. */
@@ -337,6 +356,43 @@ export interface PaymentReportGateway {
     amount: number;
     proof: { bytes: Uint8Array; mimeType: string; fileName: string } | null;
   }): Promise<{ amountDue: number | null }>;
+  /** LS_N_0079 — the same form on Advance due: the shipper's advance, matched by Receivables. */
+  reportAdvancePayment(input: {
+    tenantId: string;
+    actorId: string;
+    loadId: string;
+    utrReference: string;
+    amount: number;
+    proof: { bytes: Uint8Array; mimeType: string; fileName: string } | null;
+  }): Promise<void>;
+}
+
+/** LS_N_0074 — the shipper's Not reached tap and papers form, as in the app (loads module). */
+export interface LoadingArrivalGateway {
+  disputeArrival(
+    tenantId: string,
+    userId: string,
+    loadId: string,
+    via: 'whatsapp' | 'web',
+  ): Promise<{ already: boolean }>;
+  submitPapers(input: {
+    tenantId: string;
+    loadId: string;
+    userId: string;
+    files: Partial<
+      Record<
+        'invoice' | 'ewayBill' | 'lr',
+        { bytes: Uint8Array; mimeType: string; fileName: string }
+      >
+    >;
+    requestElr: boolean;
+    via: 'whatsapp' | 'web';
+  }): Promise<
+    | { status: 'saved'; saved: string[]; elrRequested: boolean }
+    | { status: 'missing'; missing: string[] }
+    | { status: 'unsupported_file'; paper: string }
+    | { status: 'not_open' }
+  >;
 }
 
 /** BID-T9's automatic reminder after LS_N_0121 — one per load. */
@@ -349,7 +405,8 @@ export type DetailsReminderScheduler = (job: DetailsReminderJob, delayMs: number
 
 /** The delayed WhatsApp asks on a load: LS_N_0132 Send the POD (3 h after arrival) and LS_N_0081
  *  Add the receiver (4 h before the ETA). One job per load and kind. */
-export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver' | 'counter_offer' | 'driver_form';
+export type LoadNoticeReminderKind =
+  'send_pod' | 'add_receiver' | 'counter_offer' | 'driver_form' | 'send_loading_slip';
 
 export interface LoadNoticeReminderJob {
   tenantId: string;

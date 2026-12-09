@@ -280,6 +280,24 @@ const ROWS: Row[] = [
       'Tracking (or Payables) records the carrier advance Super Admin approved as paid: the UTR, the payment advice (`proofFileKey`, purpose loads/payment-proof), or both; `amount` actually paid (default: the approved net) and `mode` (neft, upi, rtgs). Opens In transit for unloading, and moves a truck tracking already saw leave.',
   },
   {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/partner-advance/forward-to-broker`,
+    op: 'loadsmart.forwardAdvanceToBroker',
+    permissions: [LS_TRACKING],
+    schema: v.load,
+    description:
+      'Tracking taps Forward to broker on the paid carrier advance (LS_N_0112): the broker gets the payment advice PDF on WhatsApp, once. Needs the advance paid with its payment advice attached.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/ls-charges/{chargeId}/forward-to-broker`,
+    op: 'loadsmart.forwardChargeToBroker',
+    permissions: [LS_TRACKING],
+    schema: v.forwardChargeToBroker,
+    description:
+      'Tracking taps Forward to broker on a charge paid now (LS_N_0112): the broker gets the payment advice PDF on WhatsApp with the charge name as the payment head, once.',
+  },
+  {
     method: 'put',
     path: `${OPS}/partners/{partnerId}/claims`,
     op: 'loadsmart.setPartnerClaims',
@@ -685,6 +703,15 @@ const ROWS: Row[] = [
     permissions: [LS_PLACEMENT],
     schema: v.markLost,
     description: 'Mark a load lost with a reason code from settings, a note and the rates heard.',
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/truck-cancellation`,
+    op: 'loadsmart.cancelTruck',
+    permissions: [LS_PLACEMENT],
+    schema: v.cancelTruck,
+    description:
+      'Mark the truck cancelled before loading: back to Bids received (new_truck) or Created (reopen).',
   },
   {
     method: 'post',
@@ -1121,6 +1148,15 @@ const ROWS: Row[] = [
     schema: v.invoice,
     description:
       "Bring an issued invoice in line with the load's approved charges (a charge approved after the invoice went out). Same invoice number, GST treatment and advance; lines, totals and the PDF are redrawn and the open amount re-reconciled. No change when it already matches; refused once settled or while a charge is still undecided.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/advance/remind`,
+    op: 'loadsmart.remindAdvance',
+    permissions: [LS_RECEIVABLES],
+    schema: v.load,
+    description:
+      "Remind shipper (LS_N_0079) on the shipper's advance: the shipper's users get an in-app card (P1 once past the due date, titled \"Advance overdue by N days\") and the WhatsApp Advance due message with a Record payment button. The first one goes out by itself when Payables records the carrier advance paid; after that only on this tap. Due = the loading date plus the shipper's advance days. 409 when nothing is owed: the invoice is out, no advance is agreed, or the advance is in or reported and waiting to be matched.",
   },
   {
     method: 'post',
@@ -1686,6 +1722,15 @@ const ROWS: Row[] = [
     schema: v.changeDriver,
     description:
       "Change the driver's number (and the name, when it is another driver), from Truck assigned until Reached unloading. The load is linked to the driver's app account when the number has exactly one, and its tracking source is worked out again. The SIM consent request goes to the new number (tracking ends the old one's) and the new number gets the trip with the driver app link (LS_N_0128, WhatsApp when not on the app). Returns { driver, trackingSource, simConsent: { requested, consent | reason } } — requested false when the load isn't on SIM or tracking can't be reached.",
+  },
+  {
+    method: 'post',
+    path: `${OPS}/loads/{loadId}/tracking/arrival`,
+    op: 'loadsmart.decideArrival',
+    permissions: [LS_TRACKING],
+    schema: v.decideArrival,
+    description:
+      "LS_N_0074: Tracking answers a shipper's Not reached. `confirm` keeps the load at Reached loading point; `revert` puts it back to In transit to loading. Either clears Arrival disputed. 409 when the arrival is not disputed.",
   },
   {
     method: 'patch',

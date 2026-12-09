@@ -21,6 +21,10 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { LoadMemoService } from '../loads/memo/load-memo.service';
+import {
+  CancelTruckInput,
+  TruckCancellationService,
+} from '../loads/sourcing/truck-cancellation.service';
 import { SettingsReader } from '../settings/settings.types';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LsServiceBase } from './ls-base';
@@ -114,6 +118,7 @@ export class LsPlacementService extends LsServiceBase {
     loadActivityService: LoadActivityService,
     auditService: AuditService,
     private readonly memoService: LoadMemoService,
+    private readonly truckCancellations: TruckCancellationService,
     private readonly settings: SettingsReader,
     now?: () => Date,
   ) {
@@ -618,6 +623,15 @@ export class LsPlacementService extends LsServiceBase {
       shipperRate: expected ? this.tripRateOf(String(expected), load) : null,
       brokerRate: brokerRates.length ? Math.min(...brokerRates) : null,
     };
+  }
+
+  /** "Truck cancelled" — Placement marks the truck cancelled before loading (Truck assigned until
+   *  Loaded): the memo is void and tracking stops. `new_truck` puts the load back at Bids received
+   *  with the award kept, `reopen` back to Created. The shipper is told (LS_N_0100) and so is the
+   *  driver (LS_N_0133). */
+  async cancelTruck(actorId: string, loadId: string, input: CancelTruckInput) {
+    const sourcing = await this.assertWonLoad(loadId);
+    return this.truckCancellations.cancel(sourcing.tenantId, actorId, loadId, input, 'ls_team');
   }
 
   /** "Withdraw memo" — the open memo can no longer be accepted; a new version can go out. */

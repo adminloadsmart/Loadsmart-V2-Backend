@@ -11,6 +11,7 @@ import {
   FailedCheck,
   CancelledTrip,
   EwayBillAtRiskNotice,
+  ChargeToApproveNotice,
   LoadPartyNotice,
   LoadPartyNotifier,
 } from '../../loads/utils/load-party-notifier.interface';
@@ -37,9 +38,13 @@ import {
   DOCUMENT_ID_VARIABLE,
   DRIVER_DOCUMENT_NAMES,
   EWB_CHECK_VARIABLE,
+  CANCELLATION_ID_VARIABLE,
+  CHARGE_ID_VARIABLE,
+  CHARGE_STEP_VARIABLE,
   ISSUE_TYPE_LABELS,
   ADD_RECEIVER_REMINDER_BEFORE_MS,
   LOAD_CANCELLED_NO_TRUCK,
+  LOADING_SLIP_REMINDER_AFTER_MS,
   SEND_POD_REMINDER_AFTER_MS,
   PDF_FILE_PATTERN,
   TEMPLATE_VALUE_NOT_GIVEN,
@@ -141,7 +146,9 @@ export class LoadPartyWhatsapp {
       if (job.kind === 'send_pod') await this.sendPod(job.tenantId, job.loadId);
       else if (job.kind === 'counter_offer') await this.counterOfferReminder(job);
       else if (job.kind === 'driver_form') await this.driverFormReminder(job);
-      else await this.addReceiver(job.tenantId, job.loadId, true);
+      else if (job.kind === 'send_loading_slip') {
+        await this.sendLoadingSlip(job.tenantId, job.loadId);
+      } else await this.addReceiver(job.tenantId, job.loadId, true);
     } catch (error) {
       this.logger.error(`[messaging] ${job.kind} reminder for load ${job.loadId} failed`, error);
     }
@@ -210,7 +217,10 @@ export class LoadPartyWhatsapp {
             values.originalPodPenaltyPerDay,
           );
           await this.send(notice, 'LS_N_0116', recipient, {
-            load_id: notice.load.code,
+            lr_no: valueOr(notice.load.elrNumber),
+            from_area: notice.origin,
+            to_area: notice.destination,
+            vehicle_no: valueOr(notice.load.vehicleNumber),
             penalty_amount: formatRupees(String(penalty)),
           });
           sent += 1;
@@ -227,7 +237,10 @@ export class LoadPartyWhatsapp {
           continue;
         }
         await this.send(notice, 'LS_N_0115', recipient, {
-          load_id: notice.load.code,
+          lr_no: valueOr(notice.load.elrNumber),
+          from_area: notice.origin,
+          to_area: notice.destination,
+          vehicle_no: valueOr(notice.load.vehicleNumber),
           pod_due_date: formatDueDate(dateAfter(pod.deliveredOn, dueDays)),
         });
         sent += 1;
@@ -258,10 +271,19 @@ export class LoadPartyWhatsapp {
       case 'stage_changed':
         if (event.to === 'truck_assigned') return this.memoAccepted(event.tenantId, event.loadId);
         if (event.to === 'bids_received') return this.indentAccepted(event.tenantId, event.loadId);
-        if (event.to === 'loaded') return this.papersApproved(event.tenantId, event.loadId);
+        if (event.to === 'reached_loading') {
+          return this.reachedLoading(event.tenantId, event.loadId);
+        }
+        if (event.to === 'loaded') {
+          return this.truckLoaded(event.tenantId, event.loadId);
+        }
         if (event.to === 'cancelled') return this.loadCancelled(event.tenantId, event.loadId);
         if (event.to === 'delivered_ok') return this.issueSettled(event.tenantId, event.loadId);
         return;
+      case 'truck_cancelled':
+        return this.truckCancelled(event);
+      case 'elr_issued':
+        return this.elrReady(event);
       case 'indent_rejected':
         return this.indentRejected(event.tenantId, event.loadId, event.transporterId);
       case 'bid_rejected':
@@ -849,6 +871,32 @@ export class LoadPartyWhatsapp {
     }
   }
 
+  /** LS_N_0078: a charge waits for the shipper — every shipper user with a phone, once per send
+   *  (at once, 6 hours, the next day). The tap's charge is the message's `charge_id`. */
+  private async chargeToApprove(notice: ChargeToApproveNotice): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    const { load } = loadNotice;
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      const earlier = await this.store.sentVariables(load.id, 'LS_N_0078', user.id);
+      const repeat = earlier.some(
+        (sent) =>
+          sent[CHARGE_ID_VARIABLE] === notice.chargeId &&
+          sent[CHARGE_STEP_VARIABLE] === notice.step,
+      );
+      if (repeat) continue;
+      await this.send(loadNotice, 'LS_N_0078', this.shipperRecipient(user), {
+        load_ref: load.code,
+        charge_head: notice.chargeHead,
+        amount: formatRupees(notice.amount),
+        remark: valueOr(notice.remark),
+        // Not in the template: which charge and which send this is.
+        [CHARGE_ID_VARIABLE]: notice.chargeId,
+        [CHARGE_STEP_VARIABLE]: notice.step,
+      });
+    }
+  }
+
   /** LS_N_0125: the shipper settled the delivery issue (own transporter, indent) — the load left
    *  Delivered with issues for Delivered OK with a settlement on record. Once. */
   private async issueSettled(tenantId: string, loadId: string): Promise<void> {
@@ -964,9 +1012,57 @@ export class LoadPartyWhatsapp {
     );
   }
 
-  /** LS_N_0130: Tracking approved the loading papers on a Loadsmart load — the driver may go.
+  /** LS_N_0074: a Loadsmart load's truck reached the loading point — every shipper user is asked
+   *  for the loading papers, once. Own routes get the in-app LS_N_0075 only. */
+  private async reachedLoading(tenantId: string, loadId: string): Promise<void> {
+    const [notice, trip] = await Promise.all([
+      this.store.findLoad(tenantId, loadId),
+      this.store.findNewTrip(tenantId, loadId),
+    ]);
+    if (!notice || !isLoadsmartLoad(notice.load)) return;
+    for (const user of await this.store.listAccountUsersWithPhone(tenantId)) {
+      await this.send(
+        notice,
+        'LS_N_0074',
+        this.shipperRecipient(user),
+        {
+          vehicle_no: valueOr(notice.load.vehicleNumber),
+          loading_point: valueOr(trip?.trip.loadingPoint ?? notice.origin),
+        },
+        { once: true },
+      );
+    }
+  }
+
+  /** LS_N_0076: Tracking issued the e-LR (or edited it) — every shipper user with a phone gets the
+   *  PDF, once per revision (a user who already got one at or after the event time is skipped, so
+   *  a re-run doesn't double-send; an edit is a later event and goes again). */
+  private async elrReady(event: Extract<LoadEvent, { kind: 'elr_issued' }>): Promise<void> {
+    const notice = await this.store.findLoad(event.tenantId, event.loadId);
+    if (!notice || !isLoadsmartLoad(notice.load)) return;
+    // The template's header is the PDF: without it MSG91 would refuse the send.
+    const headerDocument = await this.proofDocument(event.fileKey, `e-LR ${event.elrNumber}`);
+    if (!headerDocument) return;
+    for (const user of await this.store.listAccountUsersWithPhone(event.tenantId)) {
+      if (await this.store.hasSent(notice.load.id, 'LS_N_0076', user.id, event.at)) continue;
+      await this.send(
+        notice,
+        'LS_N_0076',
+        this.shipperRecipient(user),
+        { lr_no: event.elrNumber, vehicle_no: valueOr(notice.load.vehicleNumber) },
+        { headerDocument },
+      );
+    }
+  }
+
+  /** LS_N_0130: Tracking approved the loading papers on a Loadsmart load (party notice from
+   *  loads' PapersApprovedNotifier) — the driver may go.
    *  WhatsApp only when the driver isn't on the driver app (the channel rules hold it otherwise). */
-  private async papersApproved(tenantId: string, loadId: string): Promise<void> {
+  private async papersApproved(
+    tenantId: string,
+    loadId: string,
+    details: DeliveryPointDetails,
+  ): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
     const load = notice?.load;
     if (!notice || !load || !isLoadsmartLoad(load) || !load.driverNumber) return;
@@ -981,10 +1077,39 @@ export class LoadPartyWhatsapp {
       },
       {
         vehicle_no: valueOr(load.vehicleNumber),
-        destination: notice.destination,
+        destination: valueOr(details.unloadingPoint ?? notice.destination),
+        // With no drop point on file, the drop area keeps the button valid.
+        directions_destination:
+          details.directionsDestination ?? encodeURIComponent(notice.destination || load.code),
       },
       { once: true, driverHasApp: await this.store.driverHasApp(load.driverNumber) },
     );
+  }
+
+  /** LS_N_0111 on a Loadsmart load reaching Loaded, and its 2 h reminder. */
+  private async truckLoaded(tenantId: string, loadId: string): Promise<void> {
+    await this.sendLoadingSlip(tenantId, loadId);
+    await this.scheduleLoadNoticeReminder?.(
+      { tenantId, loadId, kind: 'send_loading_slip' },
+      LOADING_SLIP_REMINDER_AFTER_MS,
+    );
+  }
+
+  /** LS_N_0111: the broker is asked for the loading slip while the Loadsmart load is Loaded with
+   *  none on it. The photo reply lands in the load's chat thread; Tracking attaches it. */
+  private async sendLoadingSlip(tenantId: string, loadId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load || !isLoadsmartLoad(load) || load.status !== 'loaded') return;
+    if (await this.store.hasLoadingSlip(tenantId, loadId)) return;
+    const partner = await this.store.findLoadPartner(loadId);
+    if (!partner) return;
+    await this.send(notice, 'LS_N_0111', this.partnerRecipient(partner.contact), {
+      lr_no: valueOr(load.elrNumber),
+      from_area: notice.origin,
+      to_area: notice.destination,
+      vehicle_no: valueOr(load.vehicleNumber),
+    });
   }
 
   /** LS_N_0124: the shipper's side uploaded the POD (own transporter, indent). */
@@ -1041,7 +1166,10 @@ export class LoadPartyWhatsapp {
       'LS_N_0115',
       recipient,
       {
-        load_id: load.code,
+        lr_no: valueOr(load.elrNumber),
+        from_area: notice.origin,
+        to_area: notice.destination,
+        vehicle_no: valueOr(load.vehicleNumber),
         pod_due_date: formatDueDate(dateAfter(deliveredOn, values.originalPodDueDays)),
       },
       { once: true },
@@ -1062,16 +1190,24 @@ export class LoadPartyWhatsapp {
         return this.truckCheck(notice.tenantId, notice.loadId, notice.memoId, true);
       case 'partner_paid':
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
+      case 'partner_charge_paid':
+        return this.partnerChargePaid(notice);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
       case 'invoice_issued':
         return this.invoiceIssued(notice);
       case 'payment_reminder':
         return this.paymentReminder(notice);
+      case 'advance_due':
+        return this.advanceDue(notice);
+      case 'papers_approved':
+        return this.papersApproved(notice.tenantId, notice.loadId, notice.details);
       case 'delivery_point':
         return this.deliveryPoint(notice.tenantId, notice.loadId, notice.details);
       case 'eway_bill_at_risk':
         return this.ewayBillAtRisk(notice);
+      case 'charge_to_approve':
+        return this.chargeToApprove(notice);
       case 'trip_cancelled':
         return this.tripCancelled(notice.tenantId, notice.loadId, notice.trip);
       case 'document_rejected':
@@ -1184,6 +1320,23 @@ export class LoadPartyWhatsapp {
         },
         { headerDocument },
       );
+    }
+  }
+
+  /** LS_N_0079: Loadsmart paid the broker's advance, so every shipper user is asked to pay theirs
+   *  (template ls_n_0079_advance_due; Record payment opens ls_payment_form). Sent on creation and on
+   *  each Remind shipper tap, never otherwise. */
+  private async advanceDue(
+    notice: Extract<LoadPartyNotice, { kind: 'advance_due' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(loadNotice, 'LS_N_0079', this.shipperRecipient(user), {
+        lr_no: valueOr(loadNotice.load.elrNumber),
+        amount: formatRupees(notice.amount),
+        due_date: formatDueDate(new Date(notice.dueDate)),
+      });
     }
   }
 
@@ -1491,6 +1644,25 @@ export class LoadPartyWhatsapp {
     });
   }
 
+  /** LS_N_0100: Placement cancelled the truck — every shipper user with a phone, once per
+   *  cancellation. Loadsmart loads only (the event is raised for those). */
+  private async truckCancelled(
+    event: Extract<LoadEvent, { kind: 'truck_cancelled' }>,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(event.tenantId, event.loadId);
+    if (!notice || notice.load.route !== 'loadsmart') return;
+    for (const user of await this.store.listAccountUsersWithPhone(event.tenantId)) {
+      const earlier = await this.store.sentVariables(event.loadId, 'LS_N_0100', user.id);
+      if (earlier.some((sent) => sent[CANCELLATION_ID_VARIABLE] === event.cancellationId)) continue;
+      await this.send(notice, 'LS_N_0100', this.shipperRecipient(user), {
+        load_ref: notice.load.code,
+        vehicle_no: valueOr(event.vehicleNumber),
+        // Not in the template: which cancellation this message is for.
+        [CANCELLATION_ID_VARIABLE]: event.cancellationId,
+      });
+    }
+  }
+
   /** LS_N_0104: the contracted transporter rejected the indent and the load opened to the market —
    *  every shipper user with a phone, once per rejection. */
   private async indentRejected(
@@ -1607,24 +1779,61 @@ export class LoadPartyWhatsapp {
       : null;
   }
 
-  /** LS_N_0112: Loadsmart paid its partner — the advance or the balance, with the proof. */
+  /** LS_N_0112: Loadsmart paid its partner — the advance (once Tracking forwards it) or the balance
+   *  (when Payables records it), with the payment advice. */
   private async partnerPaid(
     tenantId: string,
     loadId: string,
     partnerPaymentId: string,
   ): Promise<void> {
-    const notice = await this.store.findLoad(tenantId, loadId);
     const payment = await this.store.findPartnerPayment(partnerPaymentId);
+    if (!payment) return;
+    await this.sendPartnerPaymentAdvice(tenantId, loadId, {
+      head: PARTNER_PAYMENT_HEADS[payment.paymentType],
+      netAmount: payment.netAmount,
+      tdsAmount: payment.tdsAmount,
+      utr: payment.utrReference,
+      proofFileKey: payment.proofFileKey,
+    });
+  }
+
+  /** LS_N_0112 for a charge paid now (Tracking forwarded it): {{payment_head}} is the charge's
+   *  name, with no TDS on it. */
+  private async partnerChargePaid(
+    notice: Extract<LoadPartyNotice, { kind: 'partner_charge_paid' }>,
+  ): Promise<void> {
+    const charge = await this.store.findLoadCharge(notice.tenantId, notice.chargeId);
+    if (!charge?.paidAt) return;
+    await this.sendPartnerPaymentAdvice(notice.tenantId, notice.loadId, {
+      head: notice.head,
+      netAmount: charge.paidAmount ?? charge.amount,
+      tdsAmount: '0',
+      utr: charge.paymentUtr,
+      proofFileKey: charge.paymentProofFileKey,
+    });
+  }
+
+  private async sendPartnerPaymentAdvice(
+    tenantId: string,
+    loadId: string,
+    payment: {
+      head: string;
+      netAmount: string;
+      tdsAmount: string;
+      utr: string | null;
+      proofFileKey: string | null;
+    },
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
     const partner = await this.store.findLoadPartner(loadId);
-    if (!notice || !payment || !partner) return;
-    const head = PARTNER_PAYMENT_HEADS[payment.paymentType];
+    if (!notice || !partner) return;
     const headerDocument = await this.proofDocument(
       payment.proofFileKey,
-      `${notice.load.code} ${head} payment proof`,
+      `Payment advice ${valueOr(notice.load.elrNumber)}`,
     );
     if (!headerDocument) {
       this.logger.warn(
-        `[messaging] LS_N_0112 not sent for ${notice.load.code}: the payment has no proof to attach`,
+        `[messaging] LS_N_0112 not sent for ${notice.load.code}: the payment has no advice to attach`,
       );
       return;
     }
@@ -1633,12 +1842,14 @@ export class LoadPartyWhatsapp {
       'LS_N_0112',
       this.partnerRecipient(partner.contact),
       {
-        load_id: notice.load.code,
+        lr_no: valueOr(notice.load.elrNumber),
+        from_area: notice.origin,
+        to_area: notice.destination,
         vehicle_no: valueOr(notice.load.vehicleNumber),
-        payment_head: head,
+        payment_head: payment.head,
         net_amount: formatRupees(payment.netAmount),
         tds_amount: formatRupees(payment.tdsAmount),
-        utr: valueOr(payment.utrReference),
+        utr: valueOr(payment.utr),
       },
       { headerDocument },
     );
@@ -1728,7 +1939,12 @@ export class LoadPartyWhatsapp {
       notice,
       'LS_N_0117',
       this.partnerRecipient(partner.contact),
-      { load_id: notice.load.code },
+      {
+        lr_no: valueOr(notice.load.elrNumber),
+        from_area: notice.origin,
+        to_area: notice.destination,
+        vehicle_no: valueOr(notice.load.vehicleNumber),
+      },
       { once: true },
     );
   }

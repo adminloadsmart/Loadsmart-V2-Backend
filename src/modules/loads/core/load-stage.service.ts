@@ -210,6 +210,7 @@ export class LoadStageService {
         at,
         actorType,
         loadRoute: updated.route ?? undefined,
+        trigger,
       });
 
       // Award record (Shipper Analytics §5): the memo accepted is the transporter's acceptance of

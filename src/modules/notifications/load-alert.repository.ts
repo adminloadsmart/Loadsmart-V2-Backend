@@ -12,6 +12,7 @@ import {
   SelectQueryBuilder,
 } from 'typeorm';
 import { LoadEntity } from '../loads/entities/load.entity';
+import { LoadChargeEntity } from '../loads/money/load-charge.entity';
 import { RequisitionEntity } from '../loads/entities/requisition.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { CustomerEntity } from '../customers/entities/customer.entity';
@@ -150,9 +151,11 @@ export class LoadAlertRepository {
   private readonly memos: Repository<LoadMemoEntity>;
   private readonly bids: Repository<LoadBidEntity>;
   private readonly transporters: Repository<TransporterEntity>;
+  private readonly charges: Repository<LoadChargeEntity>;
 
   constructor(dataSource: DataSource) {
     this.memos = dataSource.getRepository(LoadMemoEntity);
+    this.charges = dataSource.getRepository(LoadChargeEntity);
     this.bids = dataSource.getRepository(LoadBidEntity);
     this.transporters = dataSource.getRepository(TransporterEntity);
     this.organizations = dataSource.getRepository(OrganizationEntity);
@@ -170,6 +173,11 @@ export class LoadAlertRepository {
     this.products = dataSource.getRepository(ProductEntity);
     this.claims = dataSource.getRepository(LoadClaimEntity);
     this.invoices = dataSource.getRepository(LsInvoiceEntity);
+  }
+
+  /** LS_N_0078 — a charge on the load, or null. */
+  findCharge(tenantId: string, loadId: string, chargeId: string): Promise<LoadChargeEntity | null> {
+    return this.charges.findOneBy({ id: chargeId, tenantId, loadId });
   }
 
   /** LS_N_0069 (in app) — one load memo version, or null. */

@@ -130,6 +130,15 @@ export interface DriverDeliveryPointMessageParams {
   slot: string | null;
 }
 
+/** LS_N_0130 "Papers approved": Tracking approved the loading papers — the driver may leave (the
+ *  app's Get directions opens the unloading location). */
+export interface DriverPapersApprovedMessageParams {
+  loadId: string;
+  loadCode: string;
+  /** Where the driver goes; null when no unloading point is on file. */
+  destination: string | null;
+}
+
 /** LS_N_0133 — the load or its truck was cancelled: the driver mustn't go to the loading point. */
 export interface DriverTripCancelledMessageParams {
   loadId: string;
@@ -179,6 +188,7 @@ export interface DriverMessageParamsByType {
   'driver.trip.document_rejected': DriverDocumentRejectedMessageParams;
   'driver.trip.cancelled': DriverTripCancelledMessageParams;
   'driver.trip.delivery_point': DriverDeliveryPointMessageParams;
+  'driver.trip.papers_approved': DriverPapersApprovedMessageParams;
   'load.assigned': DriverLoadAssignedMessageParams;
   'load.loading_contact_changed': DriverLoadingContactMessageParams;
   'load.loading_point_changed': DriverLoadingPointMessageParams;

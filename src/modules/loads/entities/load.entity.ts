@@ -516,6 +516,21 @@ export class LoadEntity {
   @Column({ name: 'payment_submitted_at', type: 'timestamptz', nullable: true })
   paymentSubmittedAt!: Date | null;
 
+  /** LS_N_0074 Not reached: the shipper says the truck is not at the loading point. Set until
+   *  Tracking confirms or reverts the arrival. */
+  @Column({ name: 'arrival_disputed_at', type: 'timestamptz', nullable: true })
+  arrivalDisputedAt!: Date | null;
+
+  @Column({ name: 'arrival_disputed_by', type: 'uuid', nullable: true })
+  arrivalDisputedBy!: string | null;
+
+  /** LS_N_0074: the shipper asked Loadsmart to issue the e-LR instead of uploading an LR. */
+  @Column({ name: 'elr_requested_at', type: 'timestamptz', nullable: true })
+  elrRequestedAt!: Date | null;
+
+  @Column({ name: 'elr_requested_by', type: 'uuid', nullable: true })
+  elrRequestedBy!: string | null;
+
   /** Tracking team approved the loading papers — Loaded waits on it. */
   @Column({ name: 'ls_papers_approved_at', type: 'timestamptz', nullable: true })
   lsPapersApprovedAt!: Date | null;
