@@ -1,6 +1,8 @@
 import { env } from '../../../config/env';
 
 const SLOT_KEY_PREFIX = 'ulip:vahan:slot';
+/** Redis prefix of the driving-licence (SARATHI) lanes — same ULIP gate, its own slots. */
+export const SARATHI_SLOT_KEY_PREFIX = 'ulip:sarathi:slot';
 
 /** The two Redis calls the gate needs — `redisManager` satisfies it; tests pass a fake. */
 export interface VahanIpRateGateStore {
@@ -20,10 +22,11 @@ export class VahanIpRateGate {
   constructor(
     private readonly store: VahanIpRateGateStore,
     private readonly windowMs: number = env.vahanVerificationRateLimitMs,
+    private readonly keyPrefix: string = SLOT_KEY_PREFIX,
   ) {}
 
   async tryAcquire(clientIp: string): Promise<VahanSlot> {
-    const key = `${SLOT_KEY_PREFIX}:${clientIp}`;
+    const key = `${this.keyPrefix}:${clientIp}`;
     if (await this.store.setIfAbsent(key, String(Date.now()), this.windowMs)) {
       return { ok: true };
     }

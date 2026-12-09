@@ -1,13 +1,19 @@
 import {
+  BUTTON_ID_SEPARATOR,
   LOAD_PICKER_LABELS,
   PROMPT_FALLBACK_TEMPLATES,
   WHATSAPP_INTERACTIVE_LIMITS,
   MESSAGING_ACTORS,
 } from '../messaging.constants';
 import { ReplyPrompt } from '../messaging.types';
-import { encodeLoadRowId } from '../parsers/reply-value.parsers';
+import {
+  encodeBidRowId,
+  encodeLoadRowId,
+  encodeOfferButtonId,
+} from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from '../router/reply-texts';
 import {
+  ComparableBid,
   InfoAbout,
   OpenRecipientLoad,
   RecipientLoadContext,
@@ -115,6 +121,82 @@ export class WhatsappReplySender implements ReplySender {
       actor: MESSAGING_ACTORS.replyRouter,
     });
     return result.status === 'queued' ? result.messageLogId : null;
+  }
+
+  async sendBidList(
+    context: RecipientLoadContext,
+    sender: SenderIdentity,
+    bids: ComparableBid[],
+    replyToInboundId: string,
+  ): Promise<void> {
+    const rows = bids.slice(0, WHATSAPP_INTERACTIVE_LIMITS.listRowsMax).map((bid) => ({
+      id: encodeBidRowId(bid.id),
+      title: truncate(bid.title, WHATSAPP_INTERACTIVE_LIMITS.listRowTitleMaxChars),
+      description: truncate(
+        bid.description,
+        WHATSAPP_INTERACTIVE_LIMITS.listRowDescriptionMaxChars,
+      ),
+    }));
+    await this.outbound.sendSession({
+      recipient: {
+        kind: context.recipientKind,
+        refId: context.recipientRefId,
+        name: null,
+        phone: sender.phone,
+      },
+      tenantId: context.tenantId,
+      loadId: context.loadId,
+      loadRef: context.loadRef,
+      kind: 'picker',
+      content: {
+        type: 'list',
+        message: {
+          bodyText: truncate(
+            REPLY_TEXTS.bidListPrompt(context.loadRef),
+            WHATSAPP_INTERACTIVE_LIMITS.bodyMaxChars,
+          ),
+          buttonText: 'Bids',
+          sectionTitle: 'Open bids',
+          rows,
+        },
+      },
+      replyToInboundId,
+      actor: MESSAGING_ACTORS.replyRouter,
+    });
+  }
+
+  async sendBidDetail(
+    context: RecipientLoadContext,
+    sender: SenderIdentity,
+    bid: ComparableBid,
+    replyToInboundId: string,
+  ): Promise<void> {
+    const button = (action: 'accept' | 'reject', title: string) => ({
+      id: `${encodeOfferButtonId({ action, loadRef: context.loadRef, recipientRef: context.recipientRefId })}${BUTTON_ID_SEPARATOR}${bid.id}`,
+      title,
+    });
+    await this.outbound.sendSession({
+      recipient: {
+        kind: context.recipientKind,
+        refId: context.recipientRefId,
+        name: null,
+        phone: sender.phone,
+      },
+      tenantId: context.tenantId,
+      loadId: context.loadId,
+      loadRef: context.loadRef,
+      kind: 'offer',
+      content: {
+        type: 'buttons',
+        message: {
+          headerText: context.loadRef,
+          bodyText: `${bid.title}\n${bid.description}`,
+          buttons: [button('accept', 'Accept'), button('reject', 'Reject')],
+        },
+      },
+      replyToInboundId,
+      actor: MESSAGING_ACTORS.replyRouter,
+    });
   }
 
   /** The question as a text the user answers by swiping (quoting) it. */

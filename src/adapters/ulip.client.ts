@@ -1,4 +1,7 @@
 import { env } from '../config/env';
+import { SARATHI_DL_PREFIX_LENGTH } from '../modules/loads/verification/verification.constants';
+import { ageFromDateOfBirth } from '../shared/utils/date';
+import { DlVerificationClient, SarathiDrivingLicenceResult } from './sarathi.client';
 
 /**
  * Result of a VAHAN lookup through ULIP. Shaped after vehicle.validators.ts's
@@ -64,12 +67,12 @@ interface UlipLoginPayload {
   token?: string;
 }
 
-interface UlipVahanItem {
+interface UlipRecordItem {
   response?: unknown;
   responseStatus?: string;
 }
 
-// ~15s ceiling, same budget as SarathiClient.
+// ~15s ceiling, same budget as the IDfy client.
 const REQUEST_TIMEOUT_MS = 15_000;
 // Refresh the token this long before its `exp` so an in-flight call never carries a stale one.
 const TOKEN_EXPIRY_SKEW_MS = 60_000;
@@ -77,41 +80,58 @@ const TOKEN_EXPIRY_SKEW_MS = 60_000;
 const FALLBACK_TOKEN_TTL_MS = 25 * 60_000;
 
 /**
- * Wraps ULIP's (DPIIT's Unified Logistics Interface Platform) VAHAN vehicle-registration lookup.
- * Every API call needs a bearer token from POST /user/login; the token is cached in memory and
- * reused until shortly before it expires, and concurrent callers share one in-flight login. A
- * 401/403 from VAHAN drops the cached token and retries once with a fresh login. ULIP only
- * accepts calls from whitelisted server IPs, so this only works from a deployed environment.
+ * Wraps ULIP's (DPIIT's Unified Logistics Interface Platform) VAHAN vehicle-registration and
+ * SARATHI driving-licence lookups. Every API call needs a bearer token from POST /user/login; the
+ * token is cached in memory and reused until shortly before it expires, and concurrent callers
+ * share one in-flight login. A 401/403 drops the cached token and retries once with a fresh login.
+ * ULIP only accepts calls from whitelisted server IPs, so this only works from a deployed
+ * environment.
  */
-export class UlipClient {
+export class UlipClient implements DlVerificationClient {
   private token?: { value: string; expiresAt: number };
   private loginInFlight?: Promise<string>;
 
   async lookupVehicle(vehicleNumber: string): Promise<UlipVahanResult> {
+    const body = await this.post<UlipRecordItem[]>('/VAHAN/04', { vehiclenumber: vehicleNumber });
+    return this.mapResult(vehicleNumber, body);
+  }
+
+  /**
+   * SARATHI driving-licence lookup. A licence the registry doesn't recognise (or one that isn't
+   * Active) resolves `manual_review` — that is a registry answer. A ULIP outage, a timeout or
+   * missing credentials throw a UlipError so the caller can tell "couldn't check" from "checked".
+   */
+  async lookupDrivingLicence(
+    licenseNumber: string,
+    dateOfBirth: string,
+  ): Promise<SarathiDrivingLicenceResult> {
+    const body = await this.post<UlipRecordItem[]>('/SARATHI/01', {
+      dlnumber: spacedLicenceNumber(licenseNumber),
+      dob: dateOfBirth,
+    });
+    return mapDrivingLicence(dateOfBirth, body);
+  }
+
+  /** One authenticated ULIP call: retries once on a stale token and rejects a failed envelope. */
+  private async post<T>(path: string, payload: unknown): Promise<UlipEnvelope<T>> {
     if (!env.ulipUsername || !env.ulipPassword) {
       throw new UlipError('NOT_CONFIGURED', 'ULIP_USERNAME/ULIP_PASSWORD not configured');
     }
 
-    let response = await this.postVahan(vehicleNumber, await this.getToken());
+    let response = await this.request(path, payload, await this.getToken());
     if (response.status === 401 || response.status === 403) {
       this.token = undefined;
-      response = await this.postVahan(vehicleNumber, await this.getToken());
+      response = await this.request(path, payload, await this.getToken());
     }
 
-    const { body, text } = await readBody<UlipEnvelope<UlipVahanItem[]>>(response);
-
+    const { body, text } = await readBody<UlipEnvelope<T>>(response);
     if (!response.ok || !body || body.error === 'true') {
       throw new UlipError(
         'UPSTREAM_ERROR',
-        `ULIP VAHAN/04 failed with status ${response.status}: ${failureReason(body, text)}`,
+        `ULIP ${path} failed with status ${response.status}: ${failureReason(body, text)}`,
       );
     }
-
-    return this.mapResult(vehicleNumber, body);
-  }
-
-  private postVahan(vehicleNumber: string, token: string): Promise<Response> {
-    return this.request('/VAHAN/04', { vehiclenumber: vehicleNumber }, token);
+    return body;
   }
 
   private async getToken(): Promise<string> {
@@ -165,7 +185,7 @@ export class UlipClient {
     }
   }
 
-  private mapResult(vehicleNumber: string, body: UlipEnvelope<UlipVahanItem[]>): UlipVahanResult {
+  private mapResult(vehicleNumber: string, body: UlipEnvelope<UlipRecordItem[]>): UlipVahanResult {
     const item = body.response?.[0];
     const record = parseRecord(item?.response);
 
@@ -236,6 +256,104 @@ export class UlipClient {
       rawResponse: body,
     };
   }
+}
+
+/** ULIP's SARATHI lookup matches the licence number as printed ("HR31 20200006161"), and the
+ *  validators strip whitespace for storage — so the space after the state + RTO code is restored. */
+function spacedLicenceNumber(licenseNumber: string): string {
+  const compact = licenseNumber.replace(/[\s-]+/g, '').toUpperCase();
+  return compact.length > SARATHI_DL_PREFIX_LENGTH
+    ? `${compact.slice(0, SARATHI_DL_PREFIX_LENGTH)} ${compact.slice(SARATHI_DL_PREFIX_LENGTH)}`
+    : compact;
+}
+
+/** SARATHI's long class wording → the short codes the load checks understand (LMV, MCWG, HMV…).
+ *  First match wins; wording not listed is kept upper-cased so nothing is silently dropped. */
+const CLASS_CODES: [RegExp, string][] = [
+  [/HEAVY\s+GOODS/, 'HGMV'],
+  [/HEAVY\s+PASSENGER/, 'HPMV'],
+  [/MEDIUM\s+GOODS/, 'MGV'],
+  [/MEDIUM\s+PASSENGER/, 'MPMV'],
+  [/LIGHT\s+GOODS/, 'LGV'],
+  [/M\/HMV|MEDIUM\/HEAVY|TRANSPORT\s+VEHICLE/, 'HMV'],
+  [/LIGHT\s+MOTOR\s+VEHICLE/, 'LMV'],
+  [/MOTOR\s*CYCLE\s+WITH\s+GEAR/, 'MCWG'],
+  [/MOTOR\s*CYCLE\s+WITHOUT\s+GEAR|GEARLESS/, 'MCWOG'],
+];
+const TRANSPORT_CODES = new Set(['HGMV', 'HPMV', 'MGV', 'MPMV', 'LGV', 'HMV']);
+
+const classCode = (phrase: string): string => {
+  const upper = phrase.toUpperCase();
+  return CLASS_CODES.find(([pattern]) => pattern.test(upper))?.[1] ?? upper;
+};
+
+const splitList = (value: string | undefined): string[] =>
+  (value ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+const unique = (values: string[]): string[] => [...new Set(values)];
+
+/** A SARATHI field, or undefined when it is empty or masked (ULIP stars out personal data). */
+function recordText(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed && !/^\*+$/.test(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * The production SARATHI/01 record is flat at `response[0].response`. Name, date of birth,
+ * addresses and the photo come back fully masked, so none of them are mapped. Only an Active
+ * licence counts as `verified`; expiry and class checks stay with the callers.
+ */
+function mapDrivingLicence(
+  dateOfBirth: string,
+  body: UlipEnvelope<UlipRecordItem[]>,
+): SarathiDrivingLicenceResult {
+  const age = ageFromDateOfBirth(dateOfBirth);
+  const item = body.response?.[0];
+  const record = parseRecord(item?.response);
+
+  if (!record || item?.responseStatus?.toUpperCase() === 'FAILURE') {
+    return { status: 'manual_review', age, rawResponse: { ...body } };
+  }
+
+  // The photo is a large base64 string — kept out of the stored response.
+  const { photograph: _photograph, ...storedRecord } = record;
+  const rawResponse = { ...body, response: [{ ...item, response: storedRecord }] };
+
+  const phrases = splitList(recordText(record, 'classOfVehicleDetails'));
+  const categories = splitList(recordText(record, 'dlCategory')).map((part) => part.toUpperCase());
+  // dlCategory ("NT, NT, TR") lines up with the classes one-to-one; when it doesn't, fall back to
+  // the wording ("Non Transport" vs "Transport Vehicle").
+  const aligned = categories.length === phrases.length;
+  const classes = phrases.map((phrase, index) => {
+    const code = classCode(phrase);
+    const upper = phrase.toUpperCase();
+    const transport = aligned
+      ? categories[index].startsWith('T')
+      : TRANSPORT_CODES.has(code) || (/TRANSPORT/.test(upper) && !/NON[\s-]*TRANSPORT/.test(upper));
+    return { code: transport && code === 'LMV' ? 'LMV-TR' : code, transport };
+  });
+  const transportClasses = unique(classes.filter((cls) => cls.transport).map((cls) => cls.code));
+
+  const transportValidity = toIsoDate(recordText(record, 'transportValidity'));
+  const nonTransportValidity = toIsoDate(recordText(record, 'nonTransportValidity'));
+  const licenseStatus = recordText(record, 'currentLicenseStatus');
+
+  return {
+    status: licenseStatus?.toLowerCase() === 'active' ? 'verified' : 'manual_review',
+    validUntil: transportClasses.length
+      ? (transportValidity ?? nonTransportValidity)
+      : (nonTransportValidity ?? transportValidity),
+    licenseClass: classes.length ? unique(classes.map((cls) => cls.code)).join(', ') : undefined,
+    transportClass: transportClasses.length ? transportClasses.join(', ') : undefined,
+    age,
+    licenseStatus,
+    rawResponse,
+  };
 }
 
 /** Reads the body as text first so a non-JSON error page (gateway/WAF) isn't lost, then parses it. */

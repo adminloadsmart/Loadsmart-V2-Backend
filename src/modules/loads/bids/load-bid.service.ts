@@ -495,6 +495,15 @@ export class LoadBidService {
       });
       await this.bidStep(load, actorId, 'BID_COUNTERED', bid, { counterRate: rate });
       if (bid.source === 'loadsmart') await this.onLoadsmartBidCountered?.(updated, load);
+      // NEG-01: a transporter's bid, countered — he gets the offer on WhatsApp.
+      else
+        await this.onLoadEvent?.({
+          kind: 'bid_countered',
+          tenantId,
+          loadId,
+          bidId: bid.id,
+          at: now,
+        });
       return this.toView(updated, now, null);
     } catch (error) {
       rethrow(error, 'Failed to counter the bid');
@@ -935,10 +944,35 @@ export class LoadBidService {
         revised: Boolean(live),
         channel: 'whatsapp',
       });
+      // NEG-02: his new price answers the shipper's counter — the shipper hears it.
+      if (live?.counterStatus === 'pending' && rateChanged) {
+        await this.onLoadEvent?.({
+          kind: 'counter_replied',
+          tenantId,
+          loadId,
+          bidId: bid.id,
+          at: now,
+        });
+      }
       return this.toView(bid, now, null);
     } catch (error) {
       rethrow(error, 'Failed to record the WhatsApp bid');
     }
+  }
+
+  /** NEG-01 Accept offer: the transporter accepts the shipper's counter on his own bid. The
+   *  counter becomes the bid's rate and the bid is accepted, as the shipper who countered (the
+   *  answer is recorded for them, as when they note a phone answer). Null when he has no live bid
+   *  with a counter waiting. */
+  async acceptCounter(
+    tenantId: string,
+    loadId: string,
+    transporterId: string,
+  ): Promise<LoadEntity | null> {
+    const live = await this.findLiveTransporterBid(tenantId, loadId, transporterId);
+    if (!live || live.counterStatus !== 'pending' || !live.counteredBy) return null;
+    await this.answerCounter(tenantId, live.counteredBy, loadId, live.id, { accepted: true });
+    return this.acceptBid(tenantId, live.counteredBy, loadId, live.id);
   }
 
   /** The transporter's live bid on a load, if any (expired ones excluded). */
@@ -1388,6 +1422,13 @@ export class LoadBidService {
         tenantId: load.tenantId,
         loadId: load.id,
         bidId: bid.id,
+      });
+      await this.onLoadEvent?.({
+        kind: bid.source === 'loadsmart' ? 'loadsmart_bid_sent' : 'bids_received',
+        tenantId: load.tenantId,
+        loadId: load.id,
+        bidId: bid.id,
+        at: this.now(),
       });
     }
   }

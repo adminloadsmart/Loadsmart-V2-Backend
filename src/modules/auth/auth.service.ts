@@ -3,10 +3,12 @@ import { DataSource, IsNull } from 'typeorm';
 import bcrypt from 'bcryptjs';
 import { env } from '../../config/env';
 import {
+  AppError,
   AuthenticationError,
   AuthorizationError,
   ConflictError,
   NotFoundError,
+  ServiceUnavailableError,
   ValidationError,
   rethrow,
 } from '../../shared/errors';
@@ -53,6 +55,7 @@ import {
   type StaffTeam,
 } from '../../shared/constants/roles';
 import { StaffInviteSender } from './staff-invite.sender';
+import { generateStaffPassword } from './staff-password';
 import {
   SignupInput,
   RequestLoginOtpInput,
@@ -144,7 +147,7 @@ function staffPasswordError() {
 const STAFF_UNIQUE_INDEX_MESSAGES: Record<string, string> = {
   users_phone_active_unique: 'A user with this phone number already exists',
   users_email_active_unique: 'A user with this email already exists',
-  users_employee_id_team_active_unique: 'This employee ID is already in use',
+  users_employee_id_team_active_unique: 'This Employee ID is already used',
 };
 function rethrowStaffUniqueViolation(error: unknown): never {
   const failure = error as {
@@ -458,6 +461,8 @@ export class AuthService {
       email: input.email,
       employeeId: input.employeeId,
     });
+    // Typed by the admin, or made here when they left it empty; emailed below, stored only hashed.
+    const password = input.password || generateStaffPassword();
 
     const user = await this.authRepository
       .createUser({
@@ -465,13 +470,24 @@ export class AuthService {
         tenantId: null,
         roleId: role.id,
         email: input.email,
-        passwordHash: await bcrypt.hash(input.password, 10),
+        passwordHash: await bcrypt.hash(password, 10),
         fullName: input.fullName,
         region: input.region,
         employeeId: input.employeeId,
         ...profile,
       })
       .catch(rethrowStaffUniqueViolation);
+
+    // The password must reach them: if the email can't go, the member isn't created.
+    try {
+      await this.sendStaffPassword(user, password, 'created');
+    } catch (error) {
+      await this.authRepository.softDeleteUser(user.id);
+      console.warn(`Failed to email the password to new team member ${user.id}`, error);
+      throw new ServiceUnavailableError(
+        "The password email couldn't be sent, so the team member was not added. Try again.",
+      );
+    }
 
     await this.auditService.log({
       tenantId: null,
@@ -544,7 +560,7 @@ export class AuthService {
       throw new ConflictError('A user with this email already exists');
     }
     if (byEmployeeId && byEmployeeId.id !== staffId) {
-      throw new ConflictError('This employee ID is already in use');
+      throw new ConflictError('This Employee ID is already used');
     }
   }
 
@@ -623,6 +639,52 @@ export class AuthService {
     };
   }
 
+  /** Emails the member their password — throws when it can't go (see StaffInviteSender). */
+  private async sendStaffPassword(
+    user: Pick<UserEntity, 'email' | 'fullName' | 'phoneNumber'>,
+    password: string,
+    reason: 'created' | 'reset',
+  ): Promise<void> {
+    if (!this.staffInviteSender) throw new ServiceUnavailableError('Email is not set up');
+    if (!user.email) throw new ValidationError('This team member has no work email to send it to');
+    await this.staffInviteSender.sendCredentials({
+      email: user.email,
+      fullName: user.fullName,
+      phoneNumber: user.phoneNumber,
+      password,
+      reason,
+    });
+  }
+
+  /** Super Admin resets a team member's password (POST /admin/staff/:id/reset-password): the one
+   *  they type, or a generated one when they leave it empty. Either way it is emailed to the
+   *  member's work email — and only then saved, so a failed email changes nothing. Their open
+   *  sessions end at once. The password is never returned. */
+  async resetStaffPassword(actingUser: AuthenticatedUser, staffId: string, password?: string) {
+    const member = await this.authRepository.findStaffUserById(staffId);
+    if (!member) throw new NotFoundError(`Staff member ${staffId} not found`);
+    const next = password || generateStaffPassword();
+    try {
+      await this.sendStaffPassword(member, next, 'reset');
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      console.warn(`Failed to email the reset password to team member ${staffId}`, error);
+      throw new ServiceUnavailableError(
+        "The password email couldn't be sent, so the password was not changed. Try again.",
+      );
+    }
+    await this.authRepository.setUserPassword(staffId, await bcrypt.hash(next, 10));
+    await this.roleService.invalidateUserSession(staffId);
+    await this.auditService.log({
+      tenantId: null,
+      userId: actingUser.id,
+      action: 'STAFF_UPDATED',
+      resourceType: 'user',
+      newData: { passwordReset: true, generated: !password, team: member.role.name },
+    });
+    return { success: true, emailedTo: member.email, generated: !password };
+  }
+
   /** The SMS/email "you've been added — sign in with your mobile number" invite. Never fails the
    *  hire (StaffInviteSender is itself best-effort; anything before it is caught here too). */
   private async sendStaffInvite(actingUser: AuthenticatedUser, user: UserEntity): Promise<void> {
@@ -639,6 +701,8 @@ export class AuthService {
         fullName: user.fullName,
         inviterName: inviter?.fullName || 'Loadsmart',
         capabilitySummary: joinCapabilities(capabilities),
+        // The password email (sendStaffPassword) already told them they were added.
+        skipEmail: true,
       });
     } catch (error) {
       console.warn(`Failed to send the team-member invite for user ${user.id}`, error);
@@ -1302,14 +1366,11 @@ export class AuthService {
       ...(input.email !== undefined ? { email: input.email } : {}),
       ...(input.region !== undefined ? { region: input.region } : {}),
       ...(employeeIdChanged ? { employeeId: input.employeeId } : {}),
-      ...(input.password !== undefined
-        ? { passwordHash: await bcrypt.hash(input.password, 10) }
-        : {}),
       ...profile,
     };
     await this.authRepository.updateUser(staffId, changes).catch(rethrowStaffUniqueViolation);
-    if (phoneChanged || input.password !== undefined) {
-      // The old number or password must stop working at once: a permissions_version bump rejects
+    if (phoneChanged) {
+      // The old number must stop working at once: a permissions_version bump rejects
       // the live access token on its next request, and the refresh tokens are revoked.
       await this.roleService.invalidateUserSession(staffId);
     }
@@ -1341,12 +1402,7 @@ export class AuthService {
         state: existing.state,
         asmUserId: existing.asmUserId,
       },
-      // Never the hash: only whether the password was reset.
-      newData: {
-        ...Object.fromEntries(Object.entries(changes).filter(([key]) => key !== 'passwordHash')),
-        ...(input.password !== undefined ? { passwordReset: true } : {}),
-        team: nextTeam,
-      },
+      newData: { ...changes, team: nextTeam },
     });
 
     return {

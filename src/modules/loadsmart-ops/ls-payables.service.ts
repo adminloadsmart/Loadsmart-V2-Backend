@@ -12,7 +12,6 @@ import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
 import {
-  DEFAULT_TDS_PERCENT,
   INVOICE_SETTLED_STATUSES,
   ORIGINAL_POD_STATUSES,
   OriginalPodStatus,
@@ -348,7 +347,7 @@ export class LsPayablesService extends LsServiceBase {
       advanceGross: advance?.status === 'paid' ? Number(advance.grossAmount) : 0,
       lateOriginalPodPenalty: penalty,
       claimRecovery: Number(claim?.partnerRecovery ?? 0),
-      tdsPercent: Number(sourcing.partner?.tdsPercent ?? DEFAULT_TDS_PERCENT),
+      tdsPercent: await this.carrierTdsPercent(sourcing.partnerId),
     });
     return { amounts, holds };
   }

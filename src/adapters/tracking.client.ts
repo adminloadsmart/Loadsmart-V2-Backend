@@ -5,6 +5,7 @@ import {
   REQUEST_TIMEOUT_MS,
   SERVICE_TOKEN_TTL_SECONDS,
   SERVICE_USER_ID,
+  SHARE_LINK_PERMISSION,
   SIM_CONSENT_REQUEST_TIMEOUT_MS,
   SIM_CONSENT_RESEND_PERMISSION,
 } from './tracking.constants';
@@ -18,6 +19,8 @@ import type {
   TripPosition,
   TripResponse,
   TripSimConsent,
+  TripLookupOptions,
+  TrackingActionResult,
 } from './tracking.types';
 
 // Callers import the client's types from here.
@@ -27,6 +30,8 @@ export type {
   TripEta,
   TripPosition,
   TripSimConsent,
+  TripLookupOptions,
+  TrackingActionResult,
 } from './tracking.types';
 
 function toSimConsent(body: SimConsentResponse): TripSimConsent {
@@ -64,12 +69,14 @@ export class HttpTrackingClient implements TrackingClient {
   async getTrip(
     tenantId: string,
     loadId: string,
+    options: TripLookupOptions = {},
   ): Promise<{ eta: TripEta | null; position: TripPosition | null }> {
     const none = { eta: null, position: null };
     try {
+      const query = options.address === false ? '?address=false' : '';
       const body = await this.get<TripResponse>(
         tenantId,
-        `/v1/trips/${encodeURIComponent(loadId)}`,
+        `/v1/trips/${encodeURIComponent(loadId)}${query}`,
       );
       if (!body) return none;
       const data = body.data;
@@ -131,6 +138,24 @@ export class HttpTrackingClient implements TrackingClient {
       return body ? toSimConsent(body) : null;
     } catch (error) {
       console.warn(`Tracking SIM consent lookup failed for load ${loadId}`, error);
+      return null;
+    }
+  }
+
+  async getShareLinkUrl(tenantId: string, loadId: string): Promise<string | null> {
+    if (!this.baseUrl) return null;
+    try {
+      // POST returns the trip's active link when there is one, so this never piles up links.
+      const response = await this.request(
+        tenantId,
+        `/v1/trips/${encodeURIComponent(loadId)}/share-links`,
+        { method: 'POST', permissions: [SHARE_LINK_PERMISSION] },
+      );
+      if (!response.ok) return null;
+      const body = (await response.json()) as { data?: { url?: string } };
+      return body.data?.url ?? null;
+    } catch (error) {
+      console.warn(`Tracking share link lookup failed for load ${loadId}`, error);
       return null;
     }
   }
@@ -214,6 +239,38 @@ export class HttpTrackingClient implements TrackingClient {
       console.warn(`Tracking trip create failed for tenant ${tenantId}`, error);
       return { ok: false, status: 503, message: "Tracking can't be reached right now" };
     }
+  }
+
+  closeAlert(
+    tenantId: string,
+    actorId: string,
+    alertId: string,
+    remark: string,
+  ): Promise<TrackingActionResult> {
+    return this.action(tenantId, actorId, `/v1/alerts/${encodeURIComponent(alertId)}/close`, {
+      reason: remark,
+    });
+  }
+
+  /** POST an action to tracking as `actorId`; tracking's refusal comes back as `ok: false`, and
+   *  a network failure throws. */
+  private async action(
+    tenantId: string,
+    actorId: string,
+    path: string,
+    body: unknown,
+  ): Promise<TrackingActionResult> {
+    if (!this.baseUrl) {
+      return { ok: false, status: 503, message: 'Tracking is not configured on this server' };
+    }
+    const response = await this.request(tenantId, path, { method: 'POST', userId: actorId, body });
+    if (response.ok) return { ok: true };
+    const json = (await response.json().catch(() => ({}))) as ErrorResponse;
+    return {
+      ok: false,
+      status: response.status,
+      message: json.error?.message ?? json.message ?? `Tracking refused it (${response.status})`,
+    };
   }
 
   /** GET against tracking as this tenant; null when tracking isn't configured or answers non-2xx. */

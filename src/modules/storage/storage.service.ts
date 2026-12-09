@@ -231,6 +231,16 @@ export class StorageService {
     }
   }
 
+  // The bytes of a key the caller read from its own already-authorized record (like
+  // getPresignedDownloadUrlForKey). Never pass a client-supplied key here.
+  async readBytesForKey(key: string): Promise<Uint8Array> {
+    try {
+      return await this.s3.getObjectBytes(key);
+    } catch (error) {
+      rethrow(error, 'Failed to read file');
+    }
+  }
+
   // The one method with two lookup paths: a tenant-scoped caller is always scoped to their own
   // tenant in SQL; a platform-scope caller (PLATFORM_SCOPE_ROLES), which has no tenant of its own,
   // may read another tenant's file only as STAFF_CROSS_TENANT_READS allows (see staffMayRead). Any other tenant-less caller is denied, same

@@ -10,11 +10,48 @@ import { EMAIL_CTA_URL_KEY } from '../notifications.constants';
  * `templates.email` entry in the notification catalog are actually emailed. Any other type keeps
  * channel skips them until they get a template of their own.
  */
+/** Turns a stored file's key into a link MSG91 can fetch it from. Set by composition-root, which
+ *  owns storage (this module is built before it). */
+export interface EmailAttachmentLinks {
+  link?: (fileKey: string) => Promise<string>;
+}
+
+/** A file attached to a notification's email, kept in the notification's `email_attachments`
+ *  metadata. */
+interface EmailAttachment {
+  key: string;
+  name: string;
+}
+
 export class EmailChannel implements NotificationChannel {
   constructor(
     private readonly msg91Client: Msg91Client,
     private readonly templateIds: TemplatesRepository,
+    private readonly attachmentLinks: EmailAttachmentLinks = {},
   ) {}
+
+  /** Fresh signed links for the files the notification carries; none when no linker is set. */
+  private async attachmentsOf(
+    notification: NotificationEntity,
+  ): Promise<{ filePath: string; fileName: string }[]> {
+    const link = this.attachmentLinks.link;
+    const raw = notification.metadata?.email_attachments;
+    if (!link || typeof raw !== 'string') return [];
+    let files: unknown;
+    try {
+      files = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(files)) return [];
+    const attachments: { filePath: string; fileName: string }[] = [];
+    for (const file of files as EmailAttachment[]) {
+      if (file?.key && file?.name) {
+        attachments.push({ filePath: await link(file.key), fileName: file.name });
+      }
+    }
+    return attachments;
+  }
 
   async send(notification: NotificationEntity, destination: string): Promise<void> {
     const template = getNotificationTemplates(notification.type)?.email;
@@ -33,6 +70,7 @@ export class EmailChannel implements NotificationChannel {
         [EMAIL_CTA_URL_KEY]: String(notification.metadata?.[EMAIL_CTA_URL_KEY] ?? ''),
       },
       id,
+      await this.attachmentsOf(notification),
     );
   }
 }

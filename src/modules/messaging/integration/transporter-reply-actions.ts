@@ -7,7 +7,12 @@ import { LoadPostingType, LoadStatus } from '../../loads/utils/loads.types';
 import { PriceMode, RecipientReply } from '../../loads/load-posting/utils/load-posting.types';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import { INDENT_REJECTED_ON_WHATSAPP_REASON } from '../messaging.constants';
-import { InboundResolution, OfferAction, RecipientLoadStage } from '../messaging.types';
+import {
+  InboundResolution,
+  OfferAction,
+  RateFormReply,
+  RecipientLoadStage,
+} from '../messaging.types';
 import { DispatchDetails } from '../parsers/reply-value.parsers';
 import {
   ActionOutcome,
@@ -84,6 +89,9 @@ export interface TransporterBidWriter {
     loadId: string,
     transporterId: string,
   ): Promise<{ vehicleNumber: string | null } | null>;
+  /** NEG-01 Accept offer: the counter on his live bid becomes its rate and the bid is accepted.
+   *  Null when no counter is waiting. */
+  acceptCounter(tenantId: string, loadId: string, transporterId: string): Promise<unknown>;
 }
 
 /** The truck and driver a transporter sends after LS_N_0121 — LoadMemoService.nameDriver, the
@@ -198,6 +206,43 @@ export class TransporterReplyActions implements ReplyActions {
     if (!offer || (await this.stageOfOffer(offer, this.now())) === 'closed')
       return closedOutcome(context.loadRef);
 
+    if (action === 'accept_offer') {
+      // NEG-01 Accept offer: the shipper's counter becomes his rate and the bid is accepted.
+      const live = await this.bids.findLiveTransporterBid(
+        offer.tenantId,
+        offer.loadId,
+        offer.transporterId,
+      );
+      if (live && !live.vehicleNumber) {
+        // A bid is accepted only with its truck: ask for the number first.
+        return {
+          resolution: 'needs_review',
+          note: 'Accept offer on a bid with no truck number',
+          confirmationText: REPLY_TEXTS.offerNeedsTruck(offer.loadCode),
+          asksFor: 'truck',
+        };
+      }
+      return this.write(offer, async () => {
+        const accepted = await this.bids.acceptCounter(
+          offer.tenantId,
+          offer.loadId,
+          offer.transporterId,
+        );
+        if (!accepted) {
+          return {
+            resolution: 'late',
+            note: 'Accept offer with no counter waiting on his bid',
+            confirmationText: REPLY_TEXTS.noOfferWaiting(offer.loadCode),
+          };
+        }
+        return {
+          resolution: 'accepted',
+          note: "shipper's counter accepted on WhatsApp",
+          confirmationText: REPLY_TEXTS.counterAgreed,
+        };
+      });
+    }
+
     if (action === 'reject') {
       if (offer.postingType === 'indent') {
         // Same write as the shipper recording the rejection: the load becomes a market load at
@@ -309,6 +354,60 @@ export class TransporterReplyActions implements ReplyActions {
         resolution: 'bid_recorded',
         note: truckNumber ? `rate ${rate}, truck ${truckNumber}` : `rate ${rate}`,
         confirmationText: REPLY_TEXTS.rateRecorded(offer.loadCode, rate),
+      };
+    });
+  }
+
+  /** The Give rate form on BID-T1 / BID-T8 (BID-T3): rate required, truck number optional. Saved
+   *  as the transporter's bid, a revision when it already has one; a bid with a truck number
+   *  ranks above one at the same rate without. The driver details come only after the shipper
+   *  accepts (LS_N_0121). Not taken once bidding has closed (1 h before reporting). */
+  async applyRateForm(
+    context: RecipientLoadContext,
+    form: RateFormReply,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const offer = await this.offerFor(context);
+    if (!offer) return closedOutcome(context.loadRef);
+    if (offer.postingType !== 'market_fleet') {
+      return {
+        resolution: 'needs_review',
+        note: 'rate form on an indent — it has a contract rate',
+        confirmationText: REPLY_TEXTS.indentFixedRate(offer.loadCode),
+      };
+    }
+    const closesAt = bidWindowClosesAt({
+      sentAt: offer.postedAt,
+      reportingAt: offer.reportingAt,
+      extraMinutes: offer.bidWindowExtraMinutes,
+    });
+    if (this.now() >= closesAt) {
+      return {
+        resolution: 'late',
+        note: `rate form after bidding closed at ${closesAt.toISOString()}`,
+        confirmationText: REPLY_TEXTS.biddingClosed,
+      };
+    }
+    if (form.rate === null) {
+      return {
+        resolution: 'validation_failed',
+        note: 'rate form without a usable rate',
+        confirmationText: REPLY_TEXTS.rateFormNotReadable,
+      };
+    }
+    const rate = form.rate;
+    return this.write(offer, async () => {
+      await this.bids.recordWhatsappBid(offer.tenantId, offer.loadId, {
+        transporterId: offer.transporterId,
+        rate,
+        ...(form.truckNumber ? { vehicleNumber: form.truckNumber } : {}),
+      });
+      return {
+        resolution: 'bid_recorded',
+        note: form.truckNumber
+          ? `rate form ${rate}, truck ${form.truckNumber}`
+          : `rate form ${rate}`,
+        confirmationText: REPLY_TEXTS.rateIn,
       };
     });
   }

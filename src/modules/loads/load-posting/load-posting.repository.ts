@@ -276,6 +276,28 @@ export class LoadPostingRepository {
     });
   }
 
+  findRecipient(tenantId: string, postingId: string, recipientId: string) {
+    return this.recipients.findOne({
+      where: { id: recipientId, tenantId, postingId },
+      relations: { transporter: true },
+    });
+  }
+
+  /** One more nudge, at `at` — only while the count is still under `max` (two quick taps can't
+   *  both get through). False when it was not recorded. */
+  async recordNudge(
+    tenantId: string,
+    recipientId: string,
+    expectedCount: number,
+    at: Date,
+  ): Promise<boolean> {
+    const result = await this.recipients.update(
+      { id: recipientId, tenantId, nudgeCount: expectedCount },
+      { nudgeCount: expectedCount + 1, lastNudgedAt: at },
+    );
+    return (result.affected ?? 0) > 0;
+  }
+
   async setRecipientStatus(
     tenantId: string,
     recipientId: string,

@@ -3,6 +3,7 @@ import {
   MessageRecipientKind,
   OfferAction,
   RateFormReply,
+  PaymentFormReply,
   ReceiverFormReply,
   RecipientLoadStage,
   ReplyValueKind,
@@ -17,6 +18,7 @@ import {
   SenderIdentity,
 } from '../router/reply-router.ports';
 import { TruckAvailabilityActions } from './truck-availability-actions';
+import { PaymentFormActions } from './payment-form-actions';
 import { ReceiverFormActions } from './receiver-form-actions';
 import { TruckReplacementActions } from './truck-replacement-actions';
 
@@ -34,7 +36,19 @@ export class CompositeReplyActions implements ReplyActions {
     private readonly truckReplacement?: TruckReplacementActions,
     /** LS_N_0081 receiver forms — shipper users. */
     private readonly receiverForm?: ReceiverFormActions,
+    /** LS_N_0091 payment forms — shipper users. */
+    private readonly paymentForm?: PaymentFormActions,
   ) {}
+
+  async applyPaymentForm(
+    context: RecipientLoadContext,
+    form: PaymentFormReply,
+  ): Promise<ActionOutcome> {
+    if (!this.paymentForm) {
+      return { resolution: 'needs_review', note: 'payment forms are not taken on WhatsApp' };
+    }
+    return this.paymentForm.applyPaymentForm(context, form);
+  }
 
   async applyReceiverForm(
     context: RecipientLoadContext,

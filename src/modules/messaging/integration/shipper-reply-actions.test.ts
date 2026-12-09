@@ -59,8 +59,11 @@ function setup({
     findLoadsWithLoadsmartBid: async () => (bid ? [LOAD] : []),
     findLoad: async () => LOAD,
     findLiveLoadsmartBid: async () => bid,
+    listLiveBids: async () =>
+      bid ? [{ ...bid, vehicleNumber: null, source: 'loadsmart', bidderName: null }] : [],
     latestAnswer: async () => latestAnswer,
     memoOfMessage: async () => null,
+    templateKeyOfMessage: async () => (tappedBid ? 'LS_N_0067' : null),
     bidOfMessage: async () => tappedBid,
   };
   const record =
@@ -102,7 +105,8 @@ describe("ShipperReplyActions — Loadsmart's bid (LS_N_0067)", () => {
     expect(calls).toEqual([['acceptBid', 'tenant-1', 'user-1', 'load-1', 'bid-ls']]);
     expect(outcome).toMatchObject({
       resolution: 'accepted',
-      confirmationText: "Done. We'll send you the load memo with the driver details shortly.",
+      confirmationText:
+        "LD-1001: Done. We'll send you the load memo with the driver details shortly. Check it and accept it, and we'll send the truck to the loading point.",
     });
   });
 
@@ -119,11 +123,11 @@ describe("ShipperReplyActions — Loadsmart's bid (LS_N_0067)", () => {
     ]);
     expect(outcome).toMatchObject({
       resolution: 'bid_recorded',
-      confirmationText: 'Thanks. Our representative will call you shortly.',
+      confirmationText: 'LD-1001: Thanks. Our representative will call you shortly.',
     });
   });
 
-  it('Reject rejects the bid, with no reply to him', async () => {
+  it('Reject rejects the bid and sends the shipper no reply', async () => {
     const { actions, calls } = setup({ bid: LS_BID });
     const outcome = await actions.applyOfferAction(CONTEXT, 'reject', inbound);
     expect(calls).toEqual([['rejectBid', 'tenant-1', 'user-1', 'load-1', 'bid-ls']]);

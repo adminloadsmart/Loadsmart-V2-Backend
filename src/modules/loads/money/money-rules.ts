@@ -64,6 +64,8 @@ export interface MoneyLoad {
 export interface MoneyPayment {
   paymentType: 'advance' | 'balance';
   amount: string;
+  /** A Loadsmart load's payment Receivables sent back counts for nothing. */
+  verificationStatus?: string | null;
 }
 
 export interface MoneyCharge {
@@ -102,7 +104,9 @@ export function moneySummary(
   const freightTotal = freightTotalOf(load);
   const advancePaid = round2(
     payments
-      .filter((payment) => payment.paymentType === 'advance')
+      .filter(
+        (payment) => payment.paymentType === 'advance' && payment.verificationStatus !== 'rejected',
+      )
       .reduce((sum, payment) => sum + Number(payment.amount), 0),
   );
   const byHead: Partial<Record<TransporterChargeHead, number>> = {};

@@ -9,11 +9,17 @@ import { createDriverInviteTrackingRoutes } from './driver-invite-tracking.route
 import { DriverInviteTrackingController } from './driver-invite-tracking.controller';
 import { DriverController } from './driver.controller';
 import { DriverImportService } from './driver-import.service';
+import {
+  DriverSarathiVerificationService,
+  SARATHI_VERIFICATION_QUEUE,
+} from './driver-sarathi-verification.service';
+import { createJobQueue } from '../../jobs/queue-registry';
 import { DriverImportController } from './driver-import.controller';
 import { DriverAnalyticsRepository } from '../analytics/driver-analytics/driver-analytics.repository';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
-import { SarathiClient, DlVerificationClient } from '../../adapters/sarathi.client';
+import { DlVerificationClient } from '../../adapters/sarathi.client';
+import { UlipClient } from '../../adapters/ulip.client';
 import { OtpService } from '../../shared/services/otp.service';
 import { OrganizationService } from '../organization/organization.service';
 import { LoadService } from '../loads/core/load.service';
@@ -54,7 +60,7 @@ export function createDriverModule(
 ) {
   const driverRepository = new DriverRepository(dataSource);
   const driverTenantRelationRepository = new DriverTenantRelationRepository(dataSource);
-  const sarathiClient = new SarathiClient();
+  const sarathiClient = new UlipClient();
   const driverSessionRepository = new DriverSessionRepository(dataSource);
   const driverPushNotifier = new DriverPushNotifier(
     driverSessionRepository,
@@ -80,12 +86,21 @@ export function createDriverModule(
     deps.masterApprovalNotifier,
   );
   const driverController = new DriverController(driverService);
+  // Bulk-imported drivers' licences are checked against SARATHI in the background.
+  const sarathiVerification = new DriverSarathiVerificationService(
+    driverRepository,
+    dataSource,
+    sarathiClient,
+    deps.auditService,
+    createJobQueue(SARATHI_VERIFICATION_QUEUE),
+  );
   const driverImportController = new DriverImportController(
     new DriverImportService(
       driverService,
       driverRepository,
       driverTenantRelationRepository,
       deps.auditService,
+      sarathiVerification,
     ),
   );
 
@@ -97,6 +112,7 @@ export function createDriverModule(
     driverImportController,
     idfyClient,
     dlVerificationClient: sarathiClient,
+    sarathiVerification,
     driverPushNotifier,
     // Public: the invite WhatsApp's tracked link and MSG91's delivery-report webhook.
     inviteTrackingRouter: createDriverInviteTrackingRoutes(

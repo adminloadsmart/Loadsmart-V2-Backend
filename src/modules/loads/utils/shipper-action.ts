@@ -52,6 +52,8 @@ export interface ShipperActionInput {
   invoiceOpen: number | null;
   /** A balance payment the shipper reported that Receivables hasn't matched yet. */
   paymentPendingMatch: boolean;
+  /** A Loadsmart load: the advance the shipper reported that Receivables hasn't confirmed yet. */
+  advancePendingMatch?: boolean;
   /** A memo is out for the shipper to accept. */
   memoWaiting: boolean;
 }
@@ -92,6 +94,18 @@ export function shipperActionFor(load: ShipperActionInput): ShipperAction {
   }
   if (pays && load.status !== 'created' && !load.advancePaidAt && loadedOrLater(load.status)) {
     if (Number(load.advancePercentage ?? 0) > 0) return { kind: 'record_advance' };
+  }
+  // A Loadsmart load: the shipper pays Loadsmart its advance once Loaded, until Loadsmart's invoice
+  // takes over. This is the shipper's advance to Loadsmart — Loadsmart pays the truck's own
+  // advance itself, which is what lets the truck leave.
+  if (
+    load.route === 'loadsmart' &&
+    !load.advancePaidAt &&
+    !load.advancePendingMatch &&
+    LOADSMART_ADVANCE_STAGES.includes(load.status) &&
+    Number(load.advancePercentage ?? 0) > 0
+  ) {
+    return { kind: 'record_advance' };
   }
   if (load.status === 'reached_unloading' && (!load.podFileKey || load.podStatus === 'rejected')) {
     return { kind: 'upload_pod' };
@@ -136,6 +150,9 @@ export function shipperActionFor(load: ShipperActionInput): ShipperAction {
       return { kind: 'pay_invoice', amount: load.invoiceOpen };
     }
   }
+  if (load.route === 'loadsmart' && load.advancePendingMatch) {
+    return { kind: 'none', reason: 'Loadsmart is matching your advance against its bank' };
+  }
   return { kind: 'none' };
 }
 
@@ -149,3 +166,12 @@ const LOADED_OR_LATER: readonly LoadStatus[] = [
   'payment',
 ];
 const loadedOrLater = (status: LoadStatus) => LOADED_OR_LATER.includes(status);
+
+/** A Loadsmart load: when the shipper pays its advance — from Loaded until Loadsmart's invoice. */
+const LOADSMART_ADVANCE_STAGES: readonly LoadStatus[] = [
+  'loaded',
+  'in_transit_unloading',
+  'reached_unloading',
+  'delivered_ok',
+  'delivered_with_issues',
+];

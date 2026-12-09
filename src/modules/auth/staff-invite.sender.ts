@@ -2,6 +2,8 @@ import { TemplatesRepository } from '../notifications/templates/templates.reposi
 import { Msg91Client } from '../../adapters/msg91.client';
 import { appUrl } from '../notifications/utils/app-url';
 import { FRONTEND_PATHS } from '../notifications/notifications.constants';
+import { env } from '../../config/env';
+import { useDevOtpBypass } from './auth.constants';
 
 export interface StaffInvite {
   phoneNumber: string;
@@ -10,6 +12,17 @@ export interface StaffInvite {
   inviterName: string;
   // Plain-language list of what the team can do (RoleService.describePermissions), never the role.
   capabilitySummary: string;
+  /** The password email already told them they were added — only the SMS goes. */
+  skipEmail?: boolean;
+}
+
+export interface StaffCredentials {
+  email: string;
+  fullName: string | null;
+  phoneNumber: string;
+  password: string;
+  /** Added by the admin, or the password was reset by the admin. */
+  reason: 'created' | 'reset';
 }
 
 // The org name the shared team-invite templates print — staff join Loadsmart itself.
@@ -47,7 +60,7 @@ export class StaffInviteSender {
         ),
       );
     }
-    if (invite.email && emailTemplateId) {
+    if (invite.email && emailTemplateId && !invite.skipEmail) {
       sends.push(
         this.msg91Client.sendEmail(
           { email: invite.email, name: invite.fullName },
@@ -68,5 +81,42 @@ export class StaffInviteSender {
         console.warn('Failed to send a team-member invite', result.reason);
       }
     }
+  }
+
+  /**
+   * Emails a team member their password (new hire, or an admin's reset): the login link, their
+   * login details, the password, and a line asking them to change it after the first login.
+   * Unlike the invite this THROWS when the email can't go — the caller must not leave a member
+   * whose password nobody received. Template: MSG91_EMAIL_TEMPLATE_STAFF_CREDENTIALS, with
+   * variables first_name, headline, login_url, login_email, login_mobile, password, change_note.
+   * With the dev OTP bypass (no MSG91 key) nothing is sent: the password is logged instead.
+   */
+  async sendCredentials(credentials: StaffCredentials): Promise<void> {
+    if (useDevOtpBypass()) {
+      console.warn(
+        `[dev] team member password for ${credentials.email} (${credentials.phoneNumber}): ${credentials.password}`,
+      );
+      return;
+    }
+    const templateId = await this.templateIds.getTemplateId(
+      'MSG91_EMAIL_TEMPLATE_STAFF_CREDENTIALS',
+    );
+    const baseUrl = env.adminConsoleBaseUrl ?? env.frontendBaseUrl;
+    await this.msg91Client.sendEmail(
+      { email: credentials.email, name: credentials.fullName },
+      {
+        first_name: (credentials.fullName ?? '').trim().split(/\s+/)[0] || 'there',
+        headline:
+          credentials.reason === 'created'
+            ? 'Your Loadsmart team account is ready'
+            : 'Your Loadsmart password was reset',
+        login_url: baseUrl ? `${baseUrl}${FRONTEND_PATHS.login}` : '',
+        login_email: credentials.email,
+        login_mobile: credentials.phoneNumber,
+        password: credentials.password,
+        change_note: 'Please change this password after you sign in for the first time.',
+      },
+      templateId,
+    );
   }
 }

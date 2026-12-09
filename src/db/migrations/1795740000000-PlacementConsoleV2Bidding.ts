@@ -18,7 +18,7 @@ export class PlacementConsoleV2Bidding1795740000000 implements MigrationInterfac
        ADD COLUMN "cuts_used" integer NOT NULL DEFAULT 0,
        ADD COLUMN "locked" boolean NOT NULL DEFAULT false,
        ADD COLUMN "kept" boolean NOT NULL DEFAULT false,
-       ADD COLUMN "truck_asked_at" TIMESTAMP WITH TIME ZONE`,
+       ADD COLUMN IF NOT EXISTS "truck_asked_at" TIMESTAMP WITH TIME ZONE`,
     );
     // A bid Placement logged from the console came from a call.
     await queryRunner.query(
@@ -53,7 +53,7 @@ export class PlacementConsoleV2Bidding1795740000000 implements MigrationInterfac
     );
     await queryRunner.query(
       `ALTER TABLE "loads"."ls_partner_bids"
-       DROP COLUMN "truck_asked_at", DROP COLUMN "kept", DROP COLUMN "locked",
+       DROP COLUMN IF EXISTS "truck_asked_at", DROP COLUMN "kept", DROP COLUMN "locked",
        DROP COLUMN "cuts_used", DROP COLUMN "source"`,
     );
   }

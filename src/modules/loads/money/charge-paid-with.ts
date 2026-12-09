@@ -1,19 +1,23 @@
 import { LoadEntity } from '../entities/load.entity';
-import { LOADING_SIDE_HEADS } from './charge.types';
+import { ChargePaidWith, LOADING_SIDE_HEADS } from './charge.types';
 import { LoadChargeEntity } from './load-charge.entity';
 
 export type PaidWith = 'advance' | 'balance';
 
 type ChargeFacts = Pick<LoadChargeEntity, 'chargeType' | 'status' | 'amount' | 'decidedAt'>;
 
-/** Does the shipper see this charge? A Loadsmart-raised charge reaches the shipper only once
- *  Super Admin (platform admin) approves it: not while it waits for them (`pending_admin`), and
- *  not when they rejected it before the shipper ever saw it. */
+/** Does the shipper see this charge? Every one Loadsmart raises goes to the shipper first — except
+ *  one Super Admin rejected under the old order (before 8 Dec 2026), before the shipper ever saw it
+ *  (rejected by Super Admin with no shipper approval of any kind). */
 export function shownToShipper(
-  charge: Pick<LoadChargeEntity, 'status' | 'adminDecidedBy' | 'decidedBy'>,
+  charge: Pick<LoadChargeEntity, 'status' | 'adminDecidedBy' | 'decidedBy' | 'shipperApprovalVia'>,
 ): boolean {
-  if (charge.status === 'pending_admin') return false;
-  return !(charge.status === 'rejected' && charge.adminDecidedBy && !charge.decidedBy);
+  return !(
+    charge.status === 'rejected' &&
+    charge.adminDecidedBy &&
+    !charge.decidedBy &&
+    !charge.shipperApprovalVia
+  );
 }
 
 /** Loading-side charges go with the advance, the rest with the balance — but only while that
@@ -43,18 +47,23 @@ export function shipperAdvanceCharges(
   return Math.round(total * 100) / 100;
 }
 
-/** The carrier side: nothing before the charge is approved; then a charge goes with the carrier
- *  advance once it is attached to it, and a loading-side charge still can while that advance is
- *  not raised yet or waits for Super Admin (the shipper approving the charge re-raises it —
- *  LsTrackingService.attachChargeToWaitingAdvance). */
+/** The carrier side: nothing before the charge is approved (shipper, then Super Admin). Then what
+ *  Tracking chose when raising it: paid now on its own, with the advance (once it is attached to
+ *  it, or while that advance is still open — LsTrackingService.attachChargeToWaitingAdvance), or with
+ *  the balance. Charges raised before the choice existed follow the head: loading-side ones with an
+ *  open advance, the rest with the balance. */
 export function carrierPaidWith(
-  charge: ChargeFacts & Pick<LoadChargeEntity, 'partnerPaymentId'>,
+  charge: ChargeFacts & Pick<LoadChargeEntity, 'partnerPaymentId' | 'paidWith'>,
   /** The Loadsmart carrier advance (ls_partner_payments), if raised. */
   carrierAdvance: { status: string } | null | undefined,
-): PaidWith | null {
+): ChargePaidWith | null {
   if (charge.status !== 'approved') return null;
+  if (charge.paidWith === 'now') return 'now';
   if (charge.partnerPaymentId) return 'advance';
-  if (!LOADING_SIDE_HEADS.includes(charge.chargeType)) return 'balance';
+  if (charge.paidWith === 'balance') return 'balance';
+  if (charge.paidWith !== 'advance' && !LOADING_SIDE_HEADS.includes(charge.chargeType)) {
+    return 'balance';
+  }
   const open =
     !carrierAdvance ||
     carrierAdvance.status === 'raised' ||

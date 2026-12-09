@@ -1,12 +1,12 @@
 import { ValidationError } from '../../shared/errors';
 import { PermissionHolder } from '../../shared/middleware/require-permission.middleware';
-import { SarathiDrivingLicenceResult } from '../../adapters/sarathi.client';
 import { AuditService } from '../audit/audit.service';
 import {
   describeIssue,
   describeServiceError,
   labelFor,
 } from '../masters/vehicle/vehicle-import.errors';
+import { DriverSarathiVerificationService } from './driver-sarathi-verification.service';
 import { DriverService } from './driver.service';
 import { DriverRepository } from './driver.repository';
 import { DriverTenantRelationRepository } from './driver-tenant-relation.repository';
@@ -52,15 +52,12 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-function sameName(a: string, b: string): boolean {
-  const normalise = (value: string) => value.toLowerCase().replace(/[^a-z]/g, '');
-  return normalise(a) === normalise(b);
-}
-
 /**
  * Bulk "Add a driver", in two steps so an admin sees the Sarathi results before anything is saved:
- * `preview` reads the .xlsx, validates every row and runs the licence lookup, saving nothing;
- * `import` saves the rows the admin approved, each through the same onboardDriver as the form.
+ * `preview` reads the .xlsx and validates every row, saving nothing; `import` saves the rows the
+ * admin approved, each through the same onboardDriver as the form. The licence is not looked up
+ * inline (ULIP is rate-limited): each saved driver's licence is `pending` and checked in the
+ * background by the 'sarathi-verification' worker.
  */
 export class DriverImportService {
   constructor(
@@ -68,6 +65,7 @@ export class DriverImportService {
     private readonly driverRepository: DriverRepository,
     private readonly driverTenantRelationRepository: DriverTenantRelationRepository,
     private readonly audit: AuditService,
+    private readonly sarathiVerification: Pick<DriverSarathiVerificationService, 'enqueue'>,
   ) {}
 
   async preview(tenantId: string, buffer: Buffer): Promise<DriverImportPreview> {
@@ -198,59 +196,12 @@ export class DriverImportService {
         }
         if (errors.length) return { row: item.row, status: 'invalid', warnings: [], errors };
 
-        let lookup: SarathiDrivingLicenceResult;
-        try {
-          lookup = await this.drivers.checkDrivingLicenceForImport(
-            tenantId,
-            input.licenseNumber,
-            input.dateOfBirth,
-          );
-        } catch (error) {
-          const { code, message } = describeServiceError(error);
-          return {
-            row: item.row,
-            status: 'invalid',
-            warnings: [],
-            errors: [rowError('licenseNumber', code, message)],
-          };
-        }
-
-        // Mirrors onboardDriver: Sarathi's name wins over the sheet's.
-        const fullName = lookup.holderName ?? input.fullName;
-        if (!fullName && !existingProfile)
-          return {
-            row: item.row,
-            status: 'invalid',
-            warnings: [],
-            errors: [
-              rowError(
-                'fullName',
-                'missing_required',
-                'Full name is required — the licence lookup did not return the holder name',
-              ),
-            ],
-          };
-        if (lookup.holderName && input.fullName && !sameName(lookup.holderName, input.fullName))
-          warnings.push(
-            `Name in the sheet ("${input.fullName}") differs from Sarathi ("${lookup.holderName}") — ` +
-              'the Sarathi name will be saved.',
-          );
-        if (lookup.validUntil && lookup.validUntil < new Date().toISOString().slice(0, 10))
-          warnings.push(`Driving licence expired on ${lookup.validUntil}.`);
-
         return {
           row: item.row,
-          status: lookup.status === 'manual_review' ? 'needs_review' : 'ready',
-          data: { ...input, fullName },
-          licenceCheck: {
-            status: lookup.status,
-            holderName: lookup.holderName,
-            validUntil: lookup.validUntil,
-            licenseClass: lookup.licenseClass,
-            transportClass: lookup.transportClass,
-            licenseStatus: lookup.licenseStatus,
-            age: lookup.age,
-          },
+          status: 'ready',
+          data: input,
+          // Checked against Sarathi in the background once the admin approves and imports the rows.
+          licenceCheck: { status: 'pending' },
           warnings,
           errors: [],
         };
@@ -272,6 +223,7 @@ export class DriverImportService {
     actorId: string,
     actor: PermissionHolder,
     drivers: OnboardDriverInput[],
+    clientIp: string,
   ): Promise<DriverImportReport> {
     // Two rows for the same person would race each other into createDriver — fail the later one
     // up front instead, the same way the preview flags it.
@@ -298,8 +250,19 @@ export class DriverImportService {
             message: `Duplicate entry — same driver as drivers[${earlier}]`,
           };
         try {
-          const created = await this.drivers.onboardDriver(tenantId, actorId, actor, driver);
-          return { ...base, status: 'created', driverId: created.id };
+          const created = await this.drivers.onboardDriver(tenantId, actorId, actor, driver, {
+            queueLicenceVerification: true,
+          });
+          // A reused profile keeps its own licence record — nothing was left pending to check.
+          const queued =
+            !created.profileReused &&
+            (await this.sarathiVerification.enqueue({
+              tenantId,
+              recordId: created.id,
+              actorId,
+              clientIp,
+            }));
+          return { ...base, status: 'created', driverId: created.id, licenceCheckQueued: queued };
         } catch (error) {
           return { ...base, status: 'failed', ...describeServiceError(error) };
         }
@@ -310,6 +273,7 @@ export class DriverImportService {
       total: results.length,
       created: results.filter((result) => result.status === 'created').length,
       failed: results.filter((result) => result.status === 'failed').length,
+      licenceCheckQueued: results.filter((result) => result.licenceCheckQueued).length,
       results,
     };
 

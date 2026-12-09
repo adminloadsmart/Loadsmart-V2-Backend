@@ -816,6 +816,11 @@ export interface CreateDriverVerificationData {
   createdBy: string | null;
 }
 
+/** What the background Sarathi check writes back onto its `pending` verification row. */
+export type UpdateDriverVerificationData = Partial<
+  Omit<CreateDriverVerificationData, 'tenantId' | 'driverId' | 'verificationType' | 'createdBy'>
+>;
+
 export interface CreateDriverBankDetailsData {
   tenantId: string | null;
   driverId: string;
@@ -943,7 +948,8 @@ export interface DriverImportRowError {
 
 /** The parts of the Sarathi result the preview screen shows next to the typed-in row. */
 export interface DriverImportLicenceCheck {
-  status: SarathiDrivingLicenceResult['status'];
+  /** `pending` for every previewed row — the licence is checked in the background after import. */
+  status: SarathiDrivingLicenceResult['status'] | 'pending';
   holderName?: string;
   validUntil?: string;
   licenseClass?: string;
@@ -982,6 +988,8 @@ export interface DriverImportResult {
   phoneNumber: string;
   status: 'created' | 'failed';
   driverId?: string;
+  /** True when the driver's licence check was queued for the background worker. */
+  licenceCheckQueued?: boolean;
   code?: DriverImportErrorCode;
   message?: string;
 }
@@ -990,6 +998,8 @@ export interface DriverImportReport {
   total: number;
   created: number;
   failed: number;
+  /** Created drivers whose licence is being checked in the background ('sarathi-verification'). */
+  licenceCheckQueued: number;
   results: DriverImportResult[];
 }
 

@@ -97,6 +97,7 @@ export const loadSourcingValidators = {
   }),
 
   rerunChecks: z.object({ params }),
+  askForAnotherTruck: z.object({ params }),
   verifyTruckManually: z.object({ params, body: manualTruckCheckBody }),
   verifyDriverManually: z.object({ params, body: manualDriverCheckBody }),
 

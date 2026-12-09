@@ -69,7 +69,8 @@ export const LOADSMART_SEQUENCE_SCOPE = '00000000-0000-0000-0000-000000000000';
 /** The office the original POD is couriered to. */
 export const ORIGINAL_POD_OFFICE = 'Mohali';
 
-export const CLAIM_STATUSES = ['open', 'settled'] as const;
+/** `resolved`: CS has agreed the outcome and the shipper has yet to accept it (LS_N_0089). */
+export const CLAIM_STATUSES = ['open', 'resolved', 'settled'] as const;
 export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
 
 /** Who bears the agreed claim: the carrier's balance in full, split, or Loadsmart absorbs it. */

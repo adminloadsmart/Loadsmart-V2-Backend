@@ -166,6 +166,9 @@ export type LoadEvent =
       decision: PodReviewDecision;
       at: Date;
     }
+  /** LS_N_0095 — the shipper marked the transporter's original POD received (own transporter):
+   *  LS_N_0096 (Upload the transporter's invoice) goes now. */
+  | { kind: 'original_pod_received'; tenantId: string; loadId: string; at: Date }
   /** LS_N_0022 — the vehicle reached the loading point: the manual "At plant" step (driver app or
    *  staff) or tracking's geofence entry, whichever came first. */
   | { kind: 'at_plant'; tenantId: string; loadId: string; at: Date }
@@ -198,9 +201,30 @@ export type LoadEvent =
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */
   | { kind: 'loadsmart_bid_accepted'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** LS_N_0067 — Placement sent Loadsmart's bid (new or revised) to the shipper:
+   *  load.loadsmart_bid. An older card of the load is closed as replaced. */
+  | { kind: 'loadsmart_bid_sent'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** LS_N_0103 — a transporter's bid (new or revised) on a market load: load.bids_received. */
+  | { kind: 'bids_received'; tenantId: string; loadId: string; bidId: string; at: Date }
   /** The shipper rejected a live bid (in the app or on WhatsApp) — the bidder is told on
    *  WhatsApp when its 24-h window is open (load-party-whatsapp.ts). */
   | { kind: 'bid_rejected'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** NEG-01 — the shipper countered a transporter's bid (app, Compare bids, or after NEG-02):
+   *  the transporter gets the offer on WhatsApp. */
+  | { kind: 'bid_countered'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** NEG-02 — the transporter answered the counter with his own price: load.transporter_replied. */
+  | { kind: 'counter_replied'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** BID-S1 — bidding closes in 15 minutes with bids in and none accepted: load.bidding_closing. */
+  | { kind: 'bidding_closing'; tenantId: string; loadId: string; closesAt: Date; at: Date }
+  /** BID-S2 — bidding closed with no bid accepted (`close`), and its reminder 20 min later. */
+  | {
+      kind: 'bidding_closed';
+      tenantId: string;
+      loadId: string;
+      step: 'close' | 'reminder';
+      reportingAt: Date;
+      at: Date;
+    }
   /** LS_N_0066 — a market-fleet or indent load was posted (by the shipper, or by Loadsmart staff
    *  for the shipper). load.load_posted. Own-fleet posts don't send it. */
   | { kind: 'load_posted'; tenantId: string; loadId: string; at: Date }
@@ -330,6 +354,11 @@ export interface LoadAlertSnapshot {
   podReviewedBy: string | null;
   podRejectionReason: string | null;
   podReceiverName: string | null;
+  /** The POD's front and back in storage (LS_N_0087 attaches them). */
+  podFileKey: string | null;
+  podBackFileKey: string | null;
+  /** The transporter's original POD was marked received (LS_N_0095). */
+  originalPodReceivedAt: Date | null;
   podQuantityReceived: string | null;
   numberOfTonnesShort: string | null;
   shortageOrDamage: string | null;
@@ -978,4 +1007,12 @@ export interface NotificationSentEntry {
  *  into the dispatch. */
 export interface NotificationSentLog {
   record(entries: NotificationSentEntry[]): Promise<void>;
+}
+
+/** A market load still taking bids — what the bidding sweep (bidding-checks.ts) works from. */
+export interface BiddingLoad extends LoadRef {
+  /** When the posting went out, and the reporting time and extension that set its close. */
+  sentAt: Date;
+  reportingAt: Date;
+  extraMinutes: number;
 }

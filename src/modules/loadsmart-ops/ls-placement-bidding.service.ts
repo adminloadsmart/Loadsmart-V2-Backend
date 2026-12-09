@@ -360,7 +360,9 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
       }
       if (!this.messenger) throw new ConflictError('WhatsApp is not set up');
       const offer = await this.sourcingService.boardOfferFor(sourcingId);
-      const sent = await this.messenger.askTruckNumber(offer, partnerOf(bid));
+      const sent = await this.messenger.askTruckNumber(offer, partnerOf(bid), {
+        rate: this.tripRateOf(bid.rate, sourcing.load) ?? Number(bid.rate),
+      });
       if (sent.status !== 'sent') {
         throw new ConflictError(`Not sent: ${sent.failReason ?? 'WhatsApp refused it'}`);
       }
@@ -539,7 +541,7 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
         });
       }
       const told = await this.tellRecipients(sourcing, (offer, partners) =>
-        this.messenger!.biddingExtended(offer, partners),
+        this.messenger!.biddingExtended(offer, partners, { previousCloseAt: currentClose }),
       );
       return { closesAt, reportingAt, brokersTold: told };
     } catch (error) {

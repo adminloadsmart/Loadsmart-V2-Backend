@@ -1,6 +1,7 @@
 import type { TruckCancellationService } from '../loads/sourcing/truck-cancellation.service';
 import type { PlacementBidSource, PositionedBid } from './placement-bidding';
-import type { ChargeReplyTag } from '../loads/money/charge.types';
+import type { PlacesService } from '../places/places.service';
+import type { ChargeReplyTag, PaymentMode } from '../loads/money/charge.types';
 import type {
   BrokerResponse,
   BrokerResponseChannel,
@@ -76,6 +77,16 @@ export interface BundleDocument {
 }
 
 /** The loading papers Tracking attaches itself (the shipper's copy always takes precedence). */
+/** Tracking's Add document (Scope of Work §6): one file of one type, with that type's fields. */
+export type TrackingDocumentInput =
+  | { docType: 'signed_lr'; fileKey: string; lrNumber?: string }
+  | { docType: 'invoice'; fileKey: string; invoiceNumber: string }
+  | { docType: 'eway_bill'; fileKey: string; ewayBillNumber: string; expiresAt: Date }
+  | { docType: 'loading_slip'; fileKey: string }
+  | { docType: 'weighing_slip'; fileKey: string; weighingSlipNumber: string }
+  | { docType: 'loading_photo'; fileKey: string }
+  | { docType: 'other'; fileKey: string; documentName: string };
+
 export interface PapersInput {
   invoiceNumber?: string;
   invoiceFileKey?: string;
@@ -98,6 +109,8 @@ export interface ConsolePodInput {
   receiverName?: string;
   quantityReceived?: number;
   numberOfTonnesShort?: number;
+  /** Photos of the damage, shortage or pilferage (purpose trips/pod) — as many as needed. */
+  issuePhotoKeys?: string[];
 }
 
 export interface DocumentsPageQuery {
@@ -119,6 +132,8 @@ export interface PartnerInput {
   partnerType: PartnerType;
   status?: PartnerStatus;
   tdsPercent?: number;
+  /** A no-TDS declaration is on file — the carrier advance takes 0% TDS. */
+  tdsDeclarationOnFile?: boolean;
   bankAccountNumber?: string;
   bankIfsc?: string;
   upiId?: string;
@@ -305,6 +320,12 @@ export interface LoadBoardOffer {
   truckPick: TruckPick | null;
   /** When brokers' bidding closes (1 h before reporting plus Placement's extensions). */
   biddingClosesAt: Date | null;
+  /** LS_N_0105 v2: the goods, how they are packed, ODC, the delivery time and the shipper's note. */
+  goods: string | null;
+  packaging: string | null;
+  isOdc: boolean;
+  deliverByAt: Date | null;
+  note: string | null;
   /** The brokers on the load's lane (lane-matching) — the only ones the offer goes to. */
   partners: BoardPartner[];
 }
@@ -343,6 +364,45 @@ export interface LoadBoardNotifier {
   postedToBoard(offer: LoadBoardOffer): Promise<void>;
   /** Sends the offer to each of `offer.partners` and says, per partner, whether it went. */
   sendRequirement(offer: LoadBoardOffer): Promise<RequirementSendResult[]>;
+  /** PLC-01: asks a broker for the truck number on his rate. */
+  askForTruck(request: BrokerTruckRequest): Promise<RequirementSendResult>;
+  /** PLC-02: Placement's rate offer on a broker's bid. */
+  sendRateOffer(request: BrokerRateOffer): Promise<RequirementSendResult>;
+  /** PLC-03: the rate deadline moved — tells each of `change.offer.partners`. */
+  rateDeadlineExtended(change: RateDeadlineChange): Promise<RequirementSendResult[]>;
+}
+
+/** PLC-01: the broker's bid has no truck yet. */
+export interface BrokerTruckRequest {
+  tenantId: string;
+  loadId: string;
+  loadCode: string;
+  partner: BoardPartner;
+  fromArea: string;
+  toArea: string;
+  reportingAt: Date | null;
+  /** The broker's rate, a trip total. */
+  rate: number;
+}
+
+/** PLC-02: Placement's offer (trip total) on the broker's own bid (trip total). */
+export interface BrokerRateOffer {
+  tenantId: string;
+  loadId: string;
+  loadCode: string;
+  partner: BoardPartner;
+  fromArea: string;
+  toArea: string;
+  truckLabel: string;
+  bid: number;
+  offer: number;
+}
+
+/** PLC-03: bidding was extended from `oldCloseAt` to `newCloseAt`. */
+export interface RateDeadlineChange {
+  offer: LoadBoardOffer;
+  oldCloseAt: Date;
+  newCloseAt: Date;
 }
 
 /**
@@ -358,7 +418,7 @@ export interface PlacementBrokerMessenger {
     partner: BoardPartner,
     values: { bid: number; position: string; minStep: number; cutsLeft: number },
   ): Promise<RequirementSendResult>;
-  /** BID-T8 — the rate Placement logged after a call with him. */
+  /** BID-T8-CALL — the rate Placement logged after a call with him. */
   callRateLogged(
     offer: LoadBoardOffer,
     partner: BoardPartner,
@@ -371,12 +431,18 @@ export interface PlacementBrokerMessenger {
     partner: BoardPartner,
     values: { rate: number; currentRate: number },
   ): Promise<RequirementSendResult>;
-  /** PLC-01 — "Add truck number" for his bid. */
-  askTruckNumber(offer: LoadBoardOffer, partner: BoardPartner): Promise<RequirementSendResult>;
-  /** PLC-03 — bidding extended: the new close (and reporting time); Give or update rate. */
+  /** PLC-01 — "Add truck number" for his bid, with his rate (trip total). */
+  askTruckNumber(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: { rate: number },
+  ): Promise<RequirementSendResult>;
+  /** PLC-03 — bidding extended: the new close beside the old one (and the reporting time); Give or
+   *  update rate. */
   biddingExtended(
     offer: LoadBoardOffer,
     partners: BoardPartner[],
+    values: { previousCloseAt: Date },
   ): Promise<RequirementSendResult[]>;
   /** PLC-04 — the load changed (reporting time, address or truck type) or bidding reopened. */
   loadUpdated(offer: LoadBoardOffer, partners: BoardPartner[]): Promise<RequirementSendResult[]>;
@@ -438,7 +504,19 @@ export interface UtrInput {
 /** What Payables records when it pays a carrier: the UTR, the payment advice, or both. */
 export interface PartnerPayInput {
   utrReference?: string;
-  /** Uploaded by the Payables member for purpose loads/payment-proof. */
+  /** Uploaded by the member recording it, for purpose loads/payment-proof. */
+  proofFileKey?: string;
+  /** What was actually paid; defaults to the approved net amount. */
+  amount?: number;
+  mode?: PaymentMode;
+}
+
+/** Tracking records paying the carrier for an approved charge paid now. */
+export interface ChargePaymentInput {
+  amount: number;
+  mode: PaymentMode;
+  utrReference?: string;
+  /** Uploaded by the Tracking member for purpose loads/payment-proof. */
   proofFileKey?: string;
 }
 
@@ -556,6 +634,8 @@ export interface LoadsmartOpsModuleDeps {
   loadPostingService: LoadPostingService;
   loadPostingLookupService: LoadPostingLookupService;
   elrService: ElrService;
+  /** Tracking's Update location: a Google Places pick turned into a point. */
+  placesService: Pick<PlacesService, 'getDetails'>;
   /** The live map reads each trip's last position and ETA from the tracking service. */
   trackingClient: TrackingClient;
   /** Super Admin approves or rejects a shipper's cancellation of a load Loadsmart has won. */

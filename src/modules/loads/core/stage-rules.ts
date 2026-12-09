@@ -93,6 +93,8 @@ export interface StageRuleLoad {
   advancePercentage: string | null;
   advancePaidAt: Date | null;
   balancePaidAt: Date | null;
+  /** A Loadsmart load: the carrier advance is paid (In transit for unloading waits on it). */
+  partnerAdvancePaidAt: Date | null;
   partnerBalancePaidAt: Date | null;
   cancelledAt: Date | null;
 }
@@ -134,8 +136,9 @@ export function missingLoadingPapers(load: StageRuleLoad): string[] {
   );
 }
 
-/** A Loadsmart load's loading papers: invoice and e-way bill, and the LR — the signed LR
- *  uploaded, or the e-LR Tracking issued from inside the load (either is enough, as at close). */
+/** A Loadsmart load's loading papers: the goods invoice and the e-way bill. The signed LR is not
+ *  needed to load and release the truck: the driver can upload it on the way, and delivery
+ *  waits for it (missingLoadsmartSignedLr). The loading slip is needed only for the advance. */
 export function missingLoadsmartLoadingPapers(
   load: Pick<
     StageRuleLoad,
@@ -152,9 +155,13 @@ export function missingLoadsmartLoadingPapers(
     [!!load.invoiceFileKey, 'invoice'],
     [!!load.ewayBillNumber, 'e-way bill number'],
     [!!load.ewayBillFileKey, 'e-way bill'],
-    [!!load.elrFileKey || !!load.elrDocumentFileKey, 'e-LR or signed LR'],
   );
 }
+
+/** A Loadsmart load is marked delivered only with the signed LR on it (an issued e-LR alone is
+ *  not the signed copy). Released without one, the driver uploads it before the POD. */
+export const missingLoadsmartSignedLr = (load: Pick<StageRuleLoad, 'elrFileKey'>): string[] =>
+  need([!!load.elrFileKey, 'signed LR']);
 
 const podDecided = (load: StageRuleLoad) =>
   need([!!load.podFileKey, 'POD'], [load.podStatus === 'accepted', 'POD accepted']);
@@ -356,8 +363,8 @@ export const STAGE_RULES: readonly StageRule[] = [
   },
   {
     // "Truck waits for approval": on a Loadsmart load Loadsmart's Tracking team approves the
-    // invoice, e-way bill and signed LR in the documents register (or issues the e-LR itself);
-    // the last of these moves it.
+    // invoice and the e-way bill in the documents register; the last of these moves it. The
+    // signed LR can follow (delivery needs it).
     trigger: 'papers_complete',
     from: ['reached_loading'],
     to: 'loaded',
@@ -390,8 +397,18 @@ export const STAGE_RULES: readonly StageRule[] = [
     trigger: 'left_loading',
     from: ['loaded'],
     to: 'in_transit_unloading',
-    routes: ALL_ROUTES,
+    routes: NOT_LOADSMART,
     actors: EXECUTION_ACTORS,
+  },
+  {
+    // A Loadsmart truck leaves the loading point only once the carrier
+    // advance is paid — by hand or by the geofence exit (which waits, LoadService.markDepartedPickup).
+    trigger: 'left_loading',
+    from: ['loaded'],
+    to: 'in_transit_unloading',
+    routes: ['loadsmart'],
+    actors: EXECUTION_ACTORS,
+    requires: (load) => need([!!load.partnerAdvancePaidAt, 'carrier advance payment']),
   },
   {
     trigger: 'reached_unloading',
@@ -418,7 +435,7 @@ export const STAGE_RULES: readonly StageRule[] = [
     // The shipper only reaches this by recording the POD themselves (LoadService.uploadPod) —
     // deciding a driver's POD on a Loadsmart load stays Loadsmart's call (reviewPod).
     actors: ['ls_team', 'shipper'],
-    requires: podDecided,
+    requires: (load) => [...missingLoadsmartSignedLr(load), ...podDecided(load)],
   },
   {
     trigger: 'pod_issue',
@@ -438,6 +455,7 @@ export const STAGE_RULES: readonly StageRule[] = [
     routes: ['loadsmart'],
     actors: ['ls_team', 'shipper'],
     requires: (load) => [
+      ...missingLoadsmartSignedLr(load),
       ...podDecided(load),
       ...need([!!load.shortageOrDamage && load.shortageOrDamage !== 'none', 'the issue']),
     ],

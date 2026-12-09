@@ -242,8 +242,8 @@ const at = new Date('2026-11-18T05:00:00Z');
 
 describe('LoadPartyWhatsapp — bids and the memo', () => {
   it("LS_N_0107: the shipper accepted Loadsmart's bid → the partner behind it, once", async () => {
-    const { store, requests, notices } = setup();
-    store.load = loadOf({ route: null, awardedParty: 'loadsmart' });
+    const { store, requests, noticeReminders, notices } = setup();
+    store.load = loadOf({ route: null, awardedParty: 'loadsmart', driverName: null });
     store.bids['bid-1'] = { source: 'loadsmart', rate: '47000.00', vehicleNumber: 'PB10AB1234' };
     await notices.onLoadEvent({
       kind: 'assigned',
@@ -267,13 +267,24 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
       templateKey: 'LS_N_0107_V2',
       recipient: { kind: 'partner', refId: PARTNER.id, phone: PARTNER.phone },
       variables: {
-        rate: '41,000',
         from_area: 'Gurugram 122001',
         to_area: 'Ludhiana',
         vehicle_no: 'PB10AB1234',
+        rate: '41,000',
       },
       loadRef: 'LD-1001',
     });
+    // The form reminder is queued for 15 minutes on; it sends the message again while no driver
+    // is on the load.
+    expect(noticeReminders[0]).toMatchObject({
+      job: { kind: 'driver_form', loadId: 'load-1' },
+      delayMs: 15 * 60 * 1000,
+    });
+    await notices.runLoadNoticeReminder(noticeReminders[0].job);
+    expect(requests).toHaveLength(2);
+    store.load = loadOf({ route: null, awardedParty: 'loadsmart', driverName: 'Ramesh' });
+    await notices.runLoadNoticeReminder(noticeReminders[0].job);
+    expect(requests).toHaveLength(2);
   });
 
   it("LS_N_0121: a transporter's bid accepted, and an indent accepted at the contract rate", async () => {
@@ -681,7 +692,13 @@ describe('LoadPartyWhatsapp — papers, POD and payments', () => {
       at,
     });
     expect(requests.map((request) => request.templateKey)).toEqual(['LS_N_0114', 'LS_N_0115']);
-    expect(requests[0].variables).toEqual({ load_id: 'LD-1001', issue_type: 'damage' });
+    expect(requests[0].variables).toEqual({
+      lr_no: '-',
+      vehicle_no: 'PB10AB1234',
+      from_area: 'Gurugram 122001',
+      to_area: 'Ludhiana',
+      issue_type: 'Damage',
+    });
     // Delivered 10 Nov (IST) + 20 days.
     expect(requests[1].variables).toEqual({ load_id: 'LD-1001', pod_due_date: '30 Nov' });
   });
@@ -798,21 +815,22 @@ describe('LoadPartyWhatsapp — daily original POD follow-up (due in 20 days)', 
 });
 
 describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
-  it("LS_N_0067: Loadsmart's bid to the shipper user who posted the load, every time it is sent", async () => {
+  it("LS_N_0067: Loadsmart's bid with the broker's truck, every time it is sent", async () => {
     const { store, requests, notices } = setup();
-    store.bids['bid-ls'] = { source: 'loadsmart', rate: '47500.00', vehicleNumber: 'PB10AB1234' };
-    await notices.notify({
-      kind: 'loadsmart_bid_sent',
+    store.bids['bid-ls'] = {
+      source: 'loadsmart',
+      rate: '47500.00',
+      vehicleNumber: 'PB10AB1234',
+      truckVerified: true,
+    };
+    const event = {
+      kind: 'loadsmart_bid_sent' as const,
       tenantId: TENANT,
       loadId: 'load-1',
       bidId: 'bid-ls',
-    });
-    await notices.notify({
-      kind: 'loadsmart_bid_sent',
-      tenantId: TENANT,
-      loadId: 'load-1',
-      bidId: 'bid-ls',
-    });
+    };
+    await notices.notify(event);
+    await notices.notify(event);
     expect(requests).toHaveLength(2);
     // v2: the truck number, Negotiate; the bid it was for rides along (not in the template).
     expect(requests[0]).toMatchObject({
@@ -830,46 +848,64 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
     });
   });
 
-  it('LS_N_0103: the first bid at once, then one roll-up per 30 minutes, only when the count changed', async () => {
-    const { store, requests, notices, rollups, clock } = setup();
+  it("LS_N_0067: nothing goes until the broker's bid has a truck VAHAN has not failed", async () => {
+    const { store, requests, notices } = setup();
+    const event = {
+      kind: 'loadsmart_bid_sent' as const,
+      tenantId: TENANT,
+      loadId: 'load-1',
+      bidId: 'bid-ls',
+    };
+    store.bids['bid-ls'] = { source: 'loadsmart', rate: '47500.00', vehicleNumber: null };
+    await notices.notify(event);
+    store.bids['bid-ls'] = {
+      source: 'loadsmart',
+      rate: '47500.00',
+      vehicleNumber: 'PB10AB1234',
+      truckVerified: false,
+    };
+    await notices.notify(event);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('LS_N_0103: every new bid at once; a revised bid only when it is the new lowest', async () => {
+    const { store, requests, notices } = setup();
     store.load = loadOf({ status: 'bids_received', awardedBidId: null });
-    const bid = {
+    store.bids['bid-1'] = { source: 'transporter', rate: '42000.00' };
+    store.bids['bid-2'] = { source: 'transporter', rate: '41000.00' };
+    const bid = (bidId: string) => ({
       kind: 'bid_received' as const,
       tenantId: TENANT,
       loadId: 'load-1',
-      bidId: 'bid-1',
-    };
-    await notices.notify(bid);
+      bidId,
+    });
+    await notices.notify(bid('bid-1'));
     expect(requests[0]).toMatchObject({
       templateKey: 'LS_N_0103',
-      variables: { bid_count: '1', best_rate: '42,000', load_uuid: 'load-1' },
+      variables: { bid_count: '1', best_rate: '42,000' },
     });
 
-    // 10 minutes later a second bid: queued for the end of the 30 minutes, not sent now.
-    clock.now = new Date(clock.now.getTime() + 10 * 60_000);
+    // A second bid, minutes later: no waiting for a roll-up.
     store.liveBids = { count: 2, bestRate: '41000' };
-    await notices.notify(bid);
-    expect(requests).toHaveLength(1);
-    expect(rollups[0]).toEqual({
-      job: { tenantId: TENANT, loadId: 'load-1' },
-      delayMs: 20 * 60_000,
-    });
-
-    // The roll-up runs: 2 bids now.
-    clock.now = new Date(clock.now.getTime() + 20 * 60_000);
-    await notices.runBidsRollup({ tenantId: TENANT, loadId: 'load-1' });
+    await notices.notify(bid('bid-2'));
     expect(requests[1]).toMatchObject({ variables: { bid_count: '2', best_rate: '41,000' } });
 
-    // Nothing new → no message.
-    clock.now = new Date(clock.now.getTime() + 31 * 60_000);
-    await notices.runBidsRollup({ tenantId: TENANT, loadId: 'load-1' });
+    // bid-1 is revised upwards: same count, not the lowest → nothing.
+    await notices.notify(bid('bid-1'));
     expect(requests).toHaveLength(2);
+
+    // bid-2 is revised lower: the new lowest → sent.
+    store.bids['bid-2'] = { source: 'transporter', rate: '40000.00' };
+    store.liveBids = { count: 2, bestRate: '40000' };
+    await notices.notify(bid('bid-2'));
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toMatchObject({ variables: { best_rate: '40,000' } });
 
     // Not once the load is awarded.
     store.load = loadOf({ status: 'bids_received', awardedBidId: 'bid-1' });
-    store.liveBids = { count: 3, bestRate: '40000' };
-    await notices.runBidsRollup({ tenantId: TENANT, loadId: 'load-1' });
-    expect(requests).toHaveLength(2);
+    store.liveBids = { count: 3, bestRate: '39000' };
+    await notices.notify(bid('bid-2'));
+    expect(requests).toHaveLength(3);
   });
 
   it('memo accepted: LS_N_0122 to the other transporters who bid, LS_N_0109 to the other brokers', async () => {

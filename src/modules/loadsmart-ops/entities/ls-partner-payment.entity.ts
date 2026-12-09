@@ -5,6 +5,7 @@ import {
   PartnerPaymentStatus,
   PartnerPaymentType,
 } from '../loadsmart.types';
+import { PaymentMode } from '../../loads/money/charge.types';
 
 /** Money Loadsmart pays its partner on a load — the trucker advance once Loaded, the balance once
  *  the original POD is in. Kept apart from loads.load_payments, which is the shipper's side. */
@@ -47,6 +48,13 @@ export class LsPartnerPaymentEntity {
    *  passes it to the broker. A UTR, a proof, or both are recorded when it is paid. */
   @Column({ name: 'proof_file_key', type: 'varchar', length: 500, nullable: true })
   proofFileKey!: string | null;
+
+  /** What was actually paid (Tracking records it; defaults to the net amount) and how. */
+  @Column({ name: 'paid_amount', type: 'numeric', precision: 12, scale: 2, nullable: true })
+  paidAmount!: string | null;
+
+  @Column({ name: 'payment_mode', type: 'varchar', length: 10, nullable: true })
+  paymentMode!: PaymentMode | null;
 
   @Column({ name: 'paid_by', type: 'uuid', nullable: true })
   paidBy!: string | null;

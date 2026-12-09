@@ -123,6 +123,11 @@ export const OFFER_ACTIONS = [
   'not_confirmed',
   // Placed elsewhere on LS_N_0138 (no truck yet).
   'placed_elsewhere',
+  'compare_bids',
+  /** NEG-01 Accept offer: the transporter accepts the shipper's counter. */
+  'accept_offer',
+  /** PLC-02 Reject: the broker turns down Loadsmart's offer; his earlier rate stays. */
+  'reject_offer',
 ] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 
@@ -162,6 +167,16 @@ export interface PartnerDriverChecks {
   /** The check couldn't confirm (not reachable / not found): Placement may pass it by hand. */
   truckManualAllowed: boolean;
   driverManualAllowed: boolean;
+}
+
+/** A submitted payment form (ls_payment_form, LS_N_0091). */
+export interface PaymentFormReply {
+  /** Rupees; null when missing or not a positive number. */
+  amount: number | null;
+  /** Trimmed; null when empty. */
+  utr: string | null;
+  /** Where the proof photo or PDF can be downloaded; null when none could be found. */
+  proofRef: string | null;
 }
 
 /** A submitted receiver form (ls_receiver_form, LS_N_0081). */

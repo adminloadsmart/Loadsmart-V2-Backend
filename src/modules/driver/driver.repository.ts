@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 import { DriverEntity } from './entities/driver.entity';
 import { DriverDocumentEntity } from './entities/driver-document.entity';
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { DriverVerificationEntity } from './entities/driver-verification.entity';
 import { DriverBankDetailsEntity } from './entities/driver-bank-details.entity';
 import { DriverOperationalStatusEntity } from './entities/driver-operational-status.entity';
@@ -25,6 +26,7 @@ import {
   CreateDriverProfileData,
   CreateDriverTripMetricsData,
   CreateDriverVerificationData,
+  UpdateDriverVerificationData,
   UpdateDriverOperationalStatusData,
   UpdateDriverProfileData,
   UpdateDriverTripMetricsData,
@@ -150,6 +152,33 @@ export class DriverRepository {
       : this.verifications;
     const verification = verifications.create({ ...data, deletedAt: null });
     return verifications.save(verification);
+  }
+
+  /** The driver's newest licence check still waiting on the background 'sarathi-verification' job. */
+  findPendingLicenceVerification(driverId: string): Promise<DriverVerificationEntity | null> {
+    return this.verifications.findOne({
+      where: {
+        driverId,
+        verificationType: 'sarathi_dl',
+        verificationStatus: 'pending',
+        deletedAt: IsNull(),
+      },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async updateVerification(
+    id: string,
+    data: UpdateDriverVerificationData,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const verifications = manager
+      ? manager.getRepository(DriverVerificationEntity)
+      : this.verifications;
+    await verifications.update(
+      { id, deletedAt: IsNull() },
+      data as QueryDeepPartialEntity<DriverVerificationEntity>,
+    );
   }
 
   listVerifications(driverId: string): Promise<DriverVerificationEntity[]> {

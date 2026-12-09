@@ -45,6 +45,11 @@ export class LsPartnerBidEntity {
   @Column({ name: 'truck_verified', type: 'boolean', nullable: true })
   truckVerified!: boolean | null;
 
+  /** PLC-01: when Placement last asked this broker for the truck number on WhatsApp — at most once
+   *  every 10 minutes. */
+  @Column({ name: 'truck_asked_at', type: 'timestamptz', nullable: true })
+  truckAskedAt!: Date | null;
+
   @Column({ type: 'enum', enum: [...PARTNER_BID_STATUSES], default: 'received' })
   status!: PartnerBidStatus;
 
@@ -92,10 +97,6 @@ export class LsPartnerBidEntity {
   /** "No, keep my bid" on BID-T5: no more position messages to him on this load. */
   @Column({ type: 'boolean', default: false })
   kept!: boolean;
-
-  /** When Placement last asked him for a truck number (PLC-01) — at most once every 10 minutes. */
-  @Column({ name: 'truck_asked_at', type: 'timestamptz', nullable: true })
-  truckAskedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

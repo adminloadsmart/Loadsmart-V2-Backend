@@ -25,11 +25,16 @@ const employeeId = z
   .trim()
   .toUpperCase()
   .regex(EMPLOYEE_ID_REGEX, EMPLOYEE_ID_FORMAT_MESSAGE);
-// The password the admin sets for a team member — they sign in with it (or an OTP).
+// A password the admin types for a team member (hire, or Super Admin's reset) — they sign in with
+// it, or an OTP.
 const staffPassword = z
   .string()
   .min(8, 'Password must be at least 8 characters long')
   .max(72, 'Password must be at most 72 characters long');
+// An empty field means "generate one", same as leaving it out.
+const optionalStaffPassword = z
+  .union([z.literal('').transform(() => undefined), staffPassword])
+  .optional();
 const staffSalesBody = z
   .object({
     salesType: z.enum(SALES_TYPES),
@@ -177,7 +182,8 @@ export const adminValidators = {
       .object({
         fullName: trimmed,
         employeeId,
-        password: staffPassword,
+        // Optional: left empty, the backend generates one. Either way it is emailed to them.
+        password: optionalStaffPassword,
         phoneNumber: z.string().min(10),
         email: z.string().email(),
         roleId: uuid,
@@ -195,7 +201,6 @@ export const adminValidators = {
       .object({
         fullName: trimmed.optional(),
         employeeId: employeeId.optional(),
-        password: staffPassword.optional(),
         phoneNumber: z.string().min(10).optional(),
         email: z.string().email().optional(),
         roleId: uuid.optional(),
@@ -209,6 +214,10 @@ export const adminValidators = {
 
   getStaff: z.object({ params: staffParams }),
   deleteStaff: z.object({ params: staffParams }),
+  resetStaffPassword: z.object({
+    params: staffParams,
+    body: z.object({ password: optionalStaffPassword }).strict(),
+  }),
 
   // team narrows to one team — e.g. the KYC assignment dropdowns ask for ls_approval. `role` is the
   // pre-teams name for the same filter, kept for one release.

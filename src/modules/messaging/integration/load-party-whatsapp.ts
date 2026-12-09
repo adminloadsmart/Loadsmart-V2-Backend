@@ -34,7 +34,6 @@ import {
   ORIGINAL_POD_PENALTY_REPEAT_DAYS,
   ORIGINAL_POD_REMINDER_DAYS_BEFORE_DUE,
   PARTNER_PAYMENT_HEADS,
-  POD_ISSUE_LABELS,
   DOCUMENT_ID_VARIABLE,
   DRIVER_DOCUMENT_NAMES,
   EWB_CHECK_VARIABLE,
@@ -46,9 +45,11 @@ import {
   TEMPLATE_VALUE_NOT_GIVEN,
   TRACKING_CODE_PENDING,
   WHATSAPP_ANSWERABLE_LOAD_STATUSES,
+  BIDDING_STEP_VARIABLE,
+  COUNTER_OFFER_REMINDER_AFTER_MS,
+  DRIVER_FORM_REMINDER_AFTER_MS,
 } from '../messaging.constants';
 import { OutboundMessageService, OutboundRecipient } from '../outbound/outbound-message.service';
-import { NOTICE_TEXTS } from '../router/reply-texts';
 import { TemplateKey } from '../templates/template-registry';
 import type { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
 import type { DetailsReminderResult } from '../../loads/utils/load-memo.interface';
@@ -127,6 +128,8 @@ export class LoadPartyWhatsapp {
   async runLoadNoticeReminder(job: LoadNoticeReminderJob): Promise<void> {
     try {
       if (job.kind === 'send_pod') await this.sendPod(job.tenantId, job.loadId);
+      else if (job.kind === 'counter_offer') await this.counterOfferReminder(job);
+      else if (job.kind === 'driver_form') await this.driverFormReminder(job);
       else await this.addReceiver(job.tenantId, job.loadId, true);
     } catch (error) {
       this.logger.error(`[messaging] ${job.kind} reminder for load ${job.loadId} failed`, error);
@@ -252,6 +255,14 @@ export class LoadPartyWhatsapp {
         return this.indentRejected(event.tenantId, event.loadId, event.transporterId);
       case 'bid_rejected':
         return this.bidRejected(event.tenantId, event.loadId, event.bidId);
+      case 'bid_countered':
+        return this.counterOffer(event.tenantId, event.loadId, event.bidId);
+      case 'counter_replied':
+        return this.counterReplied(event.tenantId, event.loadId, event.bidId);
+      case 'bidding_closing':
+        return this.biddingClosing(event.tenantId, event.loadId, event.closesAt);
+      case 'bidding_closed':
+        return this.biddingClosed(event.tenantId, event.loadId, event.step, event.reportingAt);
       case 'assigned':
         return this.bidAccepted(event.tenantId, event.loadId);
       case 'in_transit':
@@ -433,6 +444,11 @@ export class LoadPartyWhatsapp {
         driverDetailsVariables(notice, load, partner.partnerRate, bid.vehicleNumber),
         { once: true },
       );
+      // The form reminder, 15 minutes on, if the driver details are still not in.
+      await this.scheduleLoadNoticeReminder?.(
+        { tenantId, loadId, kind: 'driver_form' },
+        DRIVER_FORM_REMINDER_AFTER_MS,
+      );
       return;
     }
     await this.rateAcceptedToTransporter(notice, bid.rate);
@@ -595,24 +611,177 @@ export class LoadPartyWhatsapp {
     }
   }
 
-  /** The shipper rejected a transporter's bid: that transporter is told (free text). Loadsmart's
-   *  own bid is not passed on — the partner's rate goes back to Placement, who may quote again. */
+  /** NEG-03: the shipper turned down a transporter's bid (or his price in a negotiation) — that
+   *  own transporter is told, once per rejected bid. Loadsmart's own bid is not passed on: the
+   *  partner's rate goes back to Placement, who may quote again. */
   private async bidRejected(tenantId: string, loadId: string, bidId: string): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
     const bid = await this.store.findBid(tenantId, bidId);
     if (!notice || bid?.source !== 'transporter' || !bid.transporterId) return;
     const transporter = await this.store.findTransporter(tenantId, bid.transporterId);
     if (!transporter) return;
-    await this.sendText(
-      notice,
-      this.transporterRecipient(transporter),
-      NOTICE_TEXTS.bidRejected(
-        notice.load.code,
-        formatRupees(bid.rate),
-        notice.origin,
-        notice.destination,
-      ),
+    const earlier = await this.store.sentVariables(loadId, 'NEG_03', transporter.id);
+    if (earlier.some((sent) => sent[BID_ID_VARIABLE] === bid.id)) return;
+    await this.send(notice, 'NEG_03', this.transporterRecipient(transporter), {
+      origin: notice.origin,
+      destination: notice.destination,
+      bid: formatRupees(bid.rate),
+      buyer_name: await this.shipperNameOf(notice),
+      // Not in the template: which bid this was for (once per rejected bid).
+      [BID_ID_VARIABLE]: bid.id,
+    });
+  }
+
+  /** NEG-01: the shipper's counter offer to the transporter whose bid it is. Accept offer / Send
+   *  my price on it act on his live bid; a reminder follows after 15 minutes if the counter is
+   *  still waiting. */
+  private async counterOffer(tenantId: string, loadId: string, bidId: string): Promise<void> {
+    const sent = await this.sendCounterOffer(tenantId, loadId, bidId);
+    if (!sent || !this.scheduleLoadNoticeReminder) return;
+    await this.scheduleLoadNoticeReminder(
+      { tenantId, loadId, kind: 'counter_offer', bidId, counteredAtMs: sent.getTime() },
+      COUNTER_OFFER_REMINDER_AFTER_MS,
     );
+  }
+
+  /** The LS_N_0107 form reminder: the same message again, once, while the load still has no driver
+   *  and the truck memo hasn't gone (Placement calls after 30 minutes — console side). */
+  private async driverFormReminder(job: LoadNoticeReminderJob): Promise<void> {
+    const notice = await this.store.findLoad(job.tenantId, job.loadId);
+    const load = notice?.load;
+    if (!notice || !load?.awardedBidId || load.driverName || load.memoAcceptedAt) return;
+    const bid = await this.store.findBid(job.tenantId, load.awardedBidId);
+    const partner = await this.store.findLoadPartner(job.loadId);
+    if (!bid || bid.source !== 'loadsmart' || !partner) return;
+    await this.send(notice, 'LS_N_0107', this.partnerRecipient(partner.contact), {
+      from_area: notice.origin,
+      to_area: notice.destination,
+      vehicle_no: valueOr(bid.vehicleNumber),
+      rate: formatRupees(partner.partnerRate),
+    });
+  }
+
+  /** The NEG-01 reminder: the same offer again, only while that counter is still unanswered. */
+  private async counterOfferReminder(job: LoadNoticeReminderJob): Promise<void> {
+    if (!job.bidId) return;
+    const bid = await this.store.findBid(job.tenantId, job.bidId);
+    if (
+      !bid ||
+      bid.status !== 'received' ||
+      bid.counterStatus !== 'pending' ||
+      bid.counteredAt?.getTime() !== job.counteredAtMs
+    ) {
+      return;
+    }
+    await this.sendCounterOffer(job.tenantId, job.loadId, job.bidId);
+  }
+
+  /** NEG-01 to the bid's transporter; when the counter was made, or null when nothing went. */
+  private async sendCounterOffer(
+    tenantId: string,
+    loadId: string,
+    bidId: string,
+  ): Promise<Date | null> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const bid = await this.store.findBid(tenantId, bidId);
+    if (!notice || notice.load.awardedBidId || bid?.source !== 'transporter') return null;
+    if (!bid.transporterId || bid.status !== 'received') return null;
+    if (bid.counterStatus !== 'pending' || !bid.counterRate || !bid.counteredAt) return null;
+    const transporter = await this.store.findTransporter(tenantId, bid.transporterId);
+    if (!transporter) return null;
+    await this.send(notice, 'NEG_01', this.transporterRecipient(transporter), {
+      shipper_name: await this.shipperNameOf(notice),
+      origin: notice.origin,
+      destination: notice.destination,
+      bid: formatRupees(bid.rate),
+      counter: formatRupees(bid.counterRate),
+      // Not in the template: the bid the buttons act on.
+      [BID_ID_VARIABLE]: bid.id,
+    });
+    return bid.counteredAt;
+  }
+
+  /** NEG-02: the transporter's own price after the shipper's counter, to the shipper user who
+   *  posted the load. Accept / Counter / Reject on it act on that bid. */
+  private async counterReplied(tenantId: string, loadId: string, bidId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const bid = await this.store.findBid(tenantId, bidId);
+    if (!notice || notice.load.awardedBidId || bid?.source !== 'transporter') return;
+    if (!bid.transporterId || bid.status !== 'received') return;
+    const user = await this.postedBy(notice);
+    const transporter = await this.store.findTransporter(tenantId, bid.transporterId);
+    if (!user || !transporter) return;
+    // His reply cleared the counter on the bid; the offer it answers is in the rate history.
+    const offer = [...(bid.rateHistory ?? [])].reverse().find((step) => step.kind === 'counter');
+    if (!offer) return;
+    await this.send(notice, 'NEG_02', this.shipperRecipient(user), {
+      transporter_name: transporter.name ?? valueOr(null),
+      origin: notice.origin,
+      destination: notice.destination,
+      counter: formatRupees(offer.rate),
+      price: formatRupees(bid.rate),
+      // Not in the template: the bid the buttons act on.
+      [BID_ID_VARIABLE]: bid.id,
+    });
+  }
+
+  /** BID-S1: bidding closes in 15 minutes with bids in and none accepted — the shipper user who
+   *  posted the load, once per load. Compare bids opens the list of bids. */
+  private async biddingClosing(tenantId: string, loadId: string, closesAt: Date): Promise<void> {
+    const target = await this.biddingTarget(tenantId, loadId);
+    if (!target) return;
+    const { notice, user, summary } = target;
+    await this.send(
+      notice,
+      'BID_S1',
+      this.shipperRecipient(user),
+      {
+        origin: notice.origin,
+        destination: notice.destination,
+        bid_count: String(summary.count),
+        best_rate: formatRupees(summary.bestRate),
+        close_time: formatReportingTime(closesAt),
+      },
+      { once: true },
+    );
+  }
+
+  /** BID-S2: bidding closed with no bid accepted, at close and once more 20 minutes later. Nothing
+   *  goes when there were no bids; transporters are not messaged at close. */
+  private async biddingClosed(
+    tenantId: string,
+    loadId: string,
+    step: 'close' | 'reminder',
+    reportingAt: Date,
+  ): Promise<void> {
+    const target = await this.biddingTarget(tenantId, loadId);
+    if (!target) return;
+    const { notice, user, summary } = target;
+    const earlier = await this.store.sentVariables(loadId, 'BID_S2', user.id);
+    if (earlier.some((sent) => sent[BIDDING_STEP_VARIABLE] === step)) return;
+    await this.send(notice, 'BID_S2', this.shipperRecipient(user), {
+      origin: notice.origin,
+      destination: notice.destination,
+      bid_count: String(summary.count),
+      best_rate: formatRupees(summary.bestRate),
+      reporting_time: formatReportingTime(reportingAt),
+      // Not in the template: which of the two sends this was.
+      [BIDDING_STEP_VARIABLE]: step,
+    });
+  }
+
+  /** The load, its posting shipper user and live bids for BID-S1 / BID-S2; null when the load is
+   *  no longer waiting for a pick (a bid is accepted, it left Bids received) or has no bids. */
+  private async biddingTarget(tenantId: string, loadId: string) {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load || load.postingType !== 'market_fleet' || load.awardedBidId) return null;
+    if (load.status !== 'bids_received') return null;
+    const user = await this.postedBy(notice);
+    if (!user) return null;
+    const summary = await this.store.liveBidSummary(tenantId, loadId);
+    if (summary.count === 0) return null;
+    return { notice, user, summary };
   }
 
   /** The shipper (or Loadsmart's admin) cancelled or withdrew the load. LS_N_0118: only the
@@ -842,7 +1011,13 @@ export class LoadPartyWhatsapp {
         notice,
         'LS_N_0114',
         recipient,
-        { load_id: load.code, issue_type: POD_ISSUE_LABELS[issue] ?? issue },
+        {
+          lr_no: valueOr(load.elrNumber),
+          from_area: notice.origin,
+          to_area: notice.destination,
+          vehicle_no: valueOr(load.vehicleNumber),
+          issue_type: ISSUE_TYPE_LABELS[issue] ?? issue,
+        },
         { once: true },
       );
     }
@@ -876,6 +1051,10 @@ export class LoadPartyWhatsapp {
         return this.partnerPaid(notice.tenantId, notice.loadId, notice.partnerPaymentId);
       case 'transporter_payment_recorded':
         return this.transporterPaid(notice.tenantId, notice.loadId, notice.paymentId);
+      case 'invoice_issued':
+        return this.invoiceIssued(notice);
+      case 'payment_reminder':
+        return this.paymentReminder(notice);
       case 'delivery_point':
         return this.deliveryPoint(notice.tenantId, notice.loadId, notice.details);
       case 'eway_bill_at_risk':
@@ -890,10 +1069,12 @@ export class LoadPartyWhatsapp {
           notice.docType,
           notice.reason,
         );
+      case 'original_pod_sent':
+        return this.originalPodSent(notice);
       case 'original_pod_received':
         return this.originalPodReceived(notice.tenantId, notice.loadId);
       case 'bid_received':
-        return this.bidsReceived(notice.tenantId, notice.loadId);
+        return this.bidsReceived(notice.tenantId, notice.loadId, notice.bidId);
       case 'loadsmart_bid_sent':
         return this.loadsmartBidSent(notice.tenantId, notice.loadId, notice.bidId);
       case 'no_truck_yet':
@@ -912,6 +1093,82 @@ export class LoadPartyWhatsapp {
         );
       case 'check_failed':
         return this.checkFailed(notice.tenantId, notice.loadId, notice.failures);
+    }
+  }
+
+  /** LS_N_0090: Receivables issued the invoice and ticked WhatsApp — every shipper user gets the
+   *  invoice and the POD as one PDF, once each. */
+  private async invoiceIssued(
+    notice: Extract<LoadPartyNotice, { kind: 'invoice_issued' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    const headerDocument = {
+      link: await this.linkFile(notice.mergedFileKey),
+      filename: `Invoice ${notice.invoiceNumber}.pdf`,
+    };
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(
+        loadNotice,
+        'LS_N_0090',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(loadNotice.load.elrNumber),
+          invoice_no: notice.invoiceNumber,
+          amount: formatRupees(notice.amount),
+          due_date: notice.dueDate ? formatDueDate(new Date(notice.dueDate)) : '-',
+        },
+        { once: true, headerDocument },
+      );
+    }
+  }
+
+  /** LS_N_0091: Receivables tapped Remind shipper — every shipper user gets the invoice and the
+   *  POD as one PDF with a Record payment button. Not once-only: each tap is a reminder. */
+  /** LS_N_0092: Payables couriered the original POD to the shipper who needs the hard copy — to
+   *  the account's users with a phone, once each per load. */
+  private async originalPodSent(
+    notice: Extract<LoadPartyNotice, { kind: 'original_pod_sent' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(
+        loadNotice,
+        'LS_N_0092',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(loadNotice.load.elrNumber),
+          courier_name: valueOr(notice.courierName),
+          docket_no: valueOr(notice.docketNumber),
+        },
+        { once: true },
+      );
+    }
+  }
+
+  private async paymentReminder(
+    notice: Extract<LoadPartyNotice, { kind: 'payment_reminder' }>,
+  ): Promise<void> {
+    const loadNotice = await this.store.findLoad(notice.tenantId, notice.loadId);
+    if (!loadNotice) return;
+    const headerDocument = {
+      link: await this.linkFile(notice.mergedFileKey),
+      filename: `Invoice ${notice.invoiceNumber}.pdf`,
+    };
+    for (const user of await this.store.listAccountUsersWithPhone(notice.tenantId)) {
+      await this.send(
+        loadNotice,
+        'LS_N_0091',
+        this.shipperRecipient(user),
+        {
+          lr_no: valueOr(loadNotice.load.elrNumber),
+          invoice_no: notice.invoiceNumber,
+          amount: formatRupees(notice.amount),
+          due_date: notice.dueDate ? formatDueDate(new Date(notice.dueDate)) : '-',
+        },
+        { headerDocument },
+      );
     }
   }
 
@@ -943,46 +1200,53 @@ export class LoadPartyWhatsapp {
       const repeat = earlier.some(
         (sent) => sent[FAILED_ITEM_VARIABLE] === failure.item && sent.check_issue === failure.issue,
       );
-      if (!repeat) await this.send(notice, templateKey, recipient, variables);
+      if (failure.requested || !repeat) await this.send(notice, templateKey, recipient, variables);
     }
   }
 
   /**
-   * LS_N_0103 to the shipper user who posted the load: the first bid at once, then at most one
-   * roll-up per 30 minutes — a bid inside the interval queues the roll-up for its end, and the
-   * roll-up goes only if the count changed.
+   * LS_N_0103 to the shipper user who posted the load, in real time (artifact, 8 Dec: no
+   * batching). Every new bid goes out; a revised bid only when it becomes the new lowest. Stops
+   * once the load is awarded or bidding closes. `bidId` is absent on an old queued roll-up job,
+   * which is dropped.
    */
-  private async bidsReceived(tenantId: string, loadId: string): Promise<void> {
+  private async bidsReceived(tenantId: string, loadId: string, bidId?: string): Promise<void> {
+    if (!bidId) return;
     const notice = await this.store.findLoad(tenantId, loadId);
     const load = notice?.load;
     if (!notice || !load || load.postingType !== 'market_fleet' || load.awardedBidId) return;
     if (!(WHATSAPP_ANSWERABLE_LOAD_STATUSES as readonly string[]).includes(load.status)) return;
     const user = await this.postedBy(notice);
     if (!user) return;
-    const last = await this.store.lastSent(loadId, 'LS_N_0103', user.id);
-    const elapsed = last ? this.now().getTime() - last.createdAt.getTime() : Infinity;
-    if (elapsed < BIDS_ROLLUP_INTERVAL_MS) {
-      await this.scheduleRollup({ tenantId, loadId }, BIDS_ROLLUP_INTERVAL_MS - elapsed);
-      return;
-    }
     const summary = await this.store.liveBidSummary(tenantId, loadId);
     if (summary.count === 0) return;
-    if (last && String(last.variables?.bid_count) === String(summary.count)) return;
+    const bid = await this.store.findBid(tenantId, bidId);
+    const last = await this.store.lastSent(loadId, 'LS_N_0103', user.id);
+    if (last && String(last.variables?.bid_count) === String(summary.count)) {
+      // No new bid: a revision counts only when it is now the lowest.
+      const previousBest = Number(last.variables?.best_rate_value);
+      const becameLowest =
+        bid && summary.bestRate !== null && Number(bid.rate) === Number(summary.bestRate);
+      if (!becameLowest || !(Number(summary.bestRate) < previousBest)) return;
+    }
     await this.send(notice, 'LS_N_0103', this.shipperRecipient(user), {
       origin: notice.origin,
       destination: notice.destination,
       bid_count: String(summary.count),
       best_rate: formatRupees(summary.bestRate),
-      load_uuid: load.id,
+      // Not in the template: the number the revised-bid rule compares against.
+      best_rate_value: String(summary.bestRate ?? ''),
     });
   }
 
   /** LS_N_0067: Loadsmart's bid (new or revised) to the shipper user who posted the load; Accept,
-   *  Counter and Reject on it act on the bid as that user (ShipperReplyActions). */
+   *  Negotiate and Reject on it act on the bid as that user (ShipperReplyActions). Held until
+   *  the broker's bid has a truck number VAHAN has not failed. */
   private async loadsmartBidSent(tenantId: string, loadId: string, bidId: string): Promise<void> {
     const notice = await this.store.findLoad(tenantId, loadId);
     const bid = await this.store.findBid(tenantId, bidId);
     if (!notice || !bid || bid.source !== 'loadsmart') return;
+    if (!bid.vehicleNumber || bid.truckVerified === false) return;
     const user = await this.postedBy(notice);
     if (!user) return;
     // v2 (truck number, Negotiate); the approved v1 goes out until v2 has its MSG91 name.

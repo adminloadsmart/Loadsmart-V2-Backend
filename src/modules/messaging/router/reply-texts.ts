@@ -103,19 +103,43 @@ export const REPLY_TEXTS = {
   // The receiver form came without a name or a 10-digit mobile.
   receiverFormNotReadable:
     "Sorry, we couldn't save that. Tap Add contact again and enter the receiver's name and 10-digit mobile.",
+  // LS_N_0091's payment form (artifact wording): saved, waiting to be matched.
+  paymentSaved: "Thanks, we've recorded your payment. We'll match it and confirm shortly.",
+  // The payment form came without an amount or a UTR.
+  paymentFormNotReadable:
+    "Sorry, we couldn't record that. Tap Record payment again and enter the amount and the UTR or reference.",
   // The truck form (ls_truck_form) on LS_N_0120 came without a truck number we can read.
   truckFormNotReadable:
     "Sorry, we couldn't read that truck number. Tap Accept again and enter it, for example MH12AB1234.",
-  // CTA sheet, Loadsmart's bid to the shipper (LS_N_0067): Accept → "Done. Truck details will
-  // follow."; Counter → "Type your price in ₹", then "Got it. We'll come back to you."; Reject →
-  // "Noted. We'll come back with a better bid."
-  // Placement console spec (30 Nov 2026), Loadsmart's bid card and LS_N_0067.
-  loadsmartBidAccepted: (_loadRef: string) =>
-    "Done. We'll send you the load memo with the driver details shortly.",
+  // LS_N_0067 (artifact, 8 Dec): Accept → the memo is next; a counter (Negotiate form or typed
+  // price) → a representative calls; Reject → no reply to the shipper; a tap on an old card says
+  // so. Compare bids (LS_N_0103) texts follow.
+  loadsmartBidAccepted: (loadRef: string) =>
+    `${loadRef}: Done. We'll send you the load memo with the driver details shortly. Check it and accept it, and we'll send the truck to the loading point.`,
+  priceFormNotReadable:
+    "Sorry, we couldn't read that price. Tap Negotiate again and enter it in whole rupees.",
   priceRequest: (loadRef: string) => `${loadRef}: Type your price in ₹.`,
-  /** Negotiate: the price he wants is noted; Placement calls him. */
-  counterRecorded: (_loadRef: string, _price: number) =>
-    'Thanks. Our representative will call you shortly.',
+  counterRecorded: (loadRef: string, _price: number) =>
+    `${loadRef}: Thanks. Our representative will call you shortly.`,
+  offerSent: (loadRef: string) =>
+    `${loadRef}: Thanks. Your offer has been sent to the transporter.`,
+  offerNeedsTruck: (loadRef: string) =>
+    `Could not accept, ${loadRef}: Truck details are not available yet.`,
+  driverFormReceived: "Thanks. We're checking the driver details.",
+  offerAcceptedRate: (loadRef: string, rate: number) =>
+    `${loadRef}: Done. Your rate is now ₹${rate.toLocaleString('en-IN')}.`,
+  offerDeclinedKept: 'Noted. Your earlier rate stays.',
+  noRateOfferWaiting: (loadRef: string) =>
+    `${loadRef}: There is no offer waiting for you on this load any more.`,
+  partnerTruckChecking: 'Thanks. We are checking the truck.',
+  counterAgreed: 'Done. The price is agreed.',
+  noOfferWaiting: (loadRef: string) =>
+    `${loadRef}: There is no offer waiting for you on this load any more.`,
+  loadsmartBidAlreadyAccepted: (loadRef: string) => `${loadRef}: This bid is already accepted.`,
+  loadsmartBidUpdated: (loadRef: string) =>
+    `${loadRef}: This bid has been updated. Check the latest one.`,
+  bidListPrompt: (loadRef: string) => `${loadRef}: Pick a bid to see its details.`,
+  noBidsToCompare: (loadRef: string) => `${loadRef}: There are no open bids to compare now.`,
   /** A tap on an older LS_N_0067 after a revised bid went out. */
   bidUpdated: 'This bid has been updated. Check the latest one.',
   bidAlready: (state: 'accepted' | 'rejected' | 'expired') => `This bid is already ${state}.`,
@@ -181,15 +205,4 @@ export const REPLY_TEXTS = {
     kind === 'slip'
       ? 'Which load is this loading slip for? Pick it from the list or type the load code.'
       : `Which load is "${sourceText}" for? Pick it from the list or type the load code.`,
-} as const;
-
-/**
- * Free-text notices the shipper's own actions trigger (load-party-whatsapp.ts). Session messages
- * with no approved template: they reach a transporter / broker only inside its 24-h window
- * (it wrote to us in the last 24 h); outside it they are logged as suppressed.
- */
-export const NOTICE_TEXTS = {
-  // The shipper rejected this transporter's bid.
-  bidRejected: (loadRef: string, rate: string, origin: string, destination: string) =>
-    `${loadRef}: Your rate of ₹${rate} for ${origin} to ${destination} was not accepted.`,
 } as const;

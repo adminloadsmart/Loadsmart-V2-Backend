@@ -12,7 +12,7 @@ import { formatFullAddress, formatReportingTime, formatTruckType } from './offer
 const rupees = (amount: number) => Math.round(amount).toLocaleString('en-IN');
 
 /**
- * Placement console v2's WhatsApp to brokers (BID-T5, BID-T8, PLC-01, PLC-03, PLC-04, PLC-05). Each goes
+ * Placement console v2's WhatsApp to brokers (BID-T5, BID-T8-CALL, PLC-01, PLC-03, PLC-04, PLC-05). Each goes
  * against the load and the broker, so a tap or form reply routes back to his bid. While a template
  * has no approved MSG91 name the send is logged as not configured (release is not held — Q12);
  * one with buttons goes as session buttons inside the 24-h window. Never throws.
@@ -42,7 +42,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
     partner: BoardPartner,
     values: { rate: number },
   ): Promise<RequirementSendResult> {
-    return this.send(offer, partner, 'BID_T8', false, {
+    return this.send(offer, partner, 'BID_T8_CALL', false, {
       origin: offer.pickupLabel,
       destination: offer.dropLabel,
       rate: rupees(values.rate),
@@ -63,23 +63,34 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
     });
   }
 
-  askTruckNumber(offer: LoadBoardOffer, partner: BoardPartner): Promise<RequirementSendResult> {
+  /** PLC-01 (MSG91 plc_01_truck_no_needed): his rate on the bid; Add truck number opens the
+   *  truck form. */
+  askTruckNumber(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: { rate: number },
+  ): Promise<RequirementSendResult> {
     return this.send(offer, partner, 'PLC_01', true, {
-      origin: offer.pickupLabel,
-      destination: offer.dropLabel,
+      from_area: offer.pickupLabel,
+      to_area: offer.dropLabel,
       reporting_time: formatReportingTime(offer.pickupAt),
+      rate: rupees(values.rate),
     });
   }
 
+  /** PLC-03: the new close time beside the old one; Give or update rate opens the rate form. */
   async biddingExtended(
     offer: LoadBoardOffer,
     partners: BoardPartner[],
+    values: { previousCloseAt: Date },
   ): Promise<RequirementSendResult[]> {
     const variables = {
-      origin: offer.pickupLabel,
-      destination: offer.dropLabel,
+      from_area: offer.pickupLabel,
+      to_area: offer.dropLabel,
+      truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
       reporting_time: formatReportingTime(offer.pickupAt),
-      close_time: formatReportingTime(offer.biddingClosesAt),
+      newclosetime: formatReportingTime(offer.biddingClosesAt),
+      oldclosetime: formatReportingTime(values.previousCloseAt),
     };
     const results: RequirementSendResult[] = [];
     for (const partner of partners) {

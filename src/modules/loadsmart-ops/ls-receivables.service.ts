@@ -2,6 +2,8 @@ import { DataSource, In } from 'typeorm';
 import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../shared/errors';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
+import { bundleIntoPdf } from '../../shared/utils/pdf-bundle';
+import type { NotificationTriggers } from '../notifications/notifications.interface';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.repository';
 import { LoadRepository } from '../loads/core/load.repository';
@@ -16,6 +18,7 @@ import { SettingsReader } from '../settings/settings.types';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
 import { LsCommercialTermsEntity } from './entities/ls-commercial-terms.entity';
 import { LsInvoiceEntity } from './entities/ls-invoice.entity';
+import { ORIGINAL_POD_REMINDER_DELAY_MS } from './loadsmart.constants';
 import { LsOriginalPodEntity } from './entities/ls-original-pod.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LsUnclaimedPaymentEntity } from './entities/ls-unclaimed-payment.entity';
@@ -196,6 +199,34 @@ export class LsReceivablesService extends LsServiceBase {
     super(repository, loadActivityService, auditService, now);
   }
 
+  private notificationTriggers?: NotificationTriggers;
+  setNotificationTriggers(triggers: NotificationTriggers | undefined): void {
+    this.notificationTriggers = triggers;
+  }
+
+  /** LS_N_0093 — tells the shipper a payment was matched. Best-effort: a notification that fails
+   *  must not undo the receipt. One card per payment (the dedupe key is the payment's id). */
+  private async notifyPaymentMatched(input: {
+    tenantId: string;
+    loadId: string;
+    paymentId: string;
+    amount: number;
+    matchedTo: string;
+    paymentKind: 'advance' | 'invoice';
+  }): Promise<void> {
+    if (!this.notificationTriggers) return;
+    await this.notificationTriggers
+      .enqueue('load.payment_matched', input.tenantId, {
+        loadId: input.loadId,
+        paymentId: input.paymentId,
+        amount: `₹${input.amount.toLocaleString('en-IN')}`,
+        matchedTo: input.matchedTo,
+        paymentKind: input.paymentKind,
+        matchedAt: this.now().toISOString(),
+      })
+      .catch((error) => console.warn('Payment matched notification failed', error));
+  }
+
   // --- Inbox (R01) ---------------------------------------------------------------------------
 
   async inbox() {
@@ -262,7 +293,12 @@ export class LsReceivablesService extends LsServiceBase {
     return this.buildPreview(sourcing, gstTreatment);
   }
 
-  async issue(actor: LoadsmartActor, loadId: string, gstTreatment?: GstTreatment) {
+  async issue(
+    actor: LoadsmartActor,
+    loadId: string,
+    gstTreatment?: GstTreatment,
+    options: { sendWhatsapp?: boolean } = {},
+  ) {
     try {
       const sourcing = await this.assertWonLoad(loadId);
       const load = sourcing.load;
@@ -331,11 +367,188 @@ export class LsReceivablesService extends LsServiceBase {
         auditAction: 'LS_INVOICE_GENERATED',
         metadata: { invoiceNumber, balanceDue: draft.balanceDue },
       });
+      // LS_N_0090 — the shipper's "Invoice ready": the in-app card and the email always, the
+      // WhatsApp copy only when Receivables ticked it. Best-effort: never undoes the invoice.
+      await this.notifyInvoiceReady({
+        tenantId: sourcing.tenantId,
+        load,
+        invoiceId: invoice.id,
+        invoiceNumber,
+        invoiceFileKey: file.key,
+        amount: draft.balanceDue,
+        dueDate: invoice.dueDate ?? null,
+        sendWhatsapp: options.sendWhatsapp === true,
+        actorId: actor.id,
+      });
       // Credit notes already issued (a claim closed before billing) count at once.
       return await this.refreshInvoice(actor.id, invoice);
     } catch (error) {
       rethrow(error, 'Failed to issue the invoice');
     }
+  }
+
+  /** LS_N_0090. The POD as one PDF (front, then back) for the email, and — when Receivables
+   *  ticked WhatsApp — the invoice and the POD merged into one PDF for the template's document
+   *  header. A copy that cannot be built is left off (the card and the email still go). */
+  private async notifyInvoiceReady(input: {
+    tenantId: string;
+    load: LoadEntity;
+    invoiceId: string;
+    invoiceNumber: string;
+    invoiceFileKey: string;
+    amount: number;
+    dueDate: string | null;
+    sendWhatsapp: boolean;
+    actorId: string;
+  }): Promise<void> {
+    const { load } = input;
+    let podFileKey: string | null = null;
+    let mergedFileKey: string | null = null;
+    try {
+      const podParts = await this.podPartsOf(load);
+      if (podParts.length) {
+        const podPdf = await bundleIntoPdf(podParts);
+        podFileKey = (await this.storeInvoiceCopy(input, `POD ${load.code}.pdf`, podPdf)).key;
+        if (input.sendWhatsapp) {
+          mergedFileKey = await this.storeMergedInvoice(input, podParts);
+        }
+      }
+    } catch (error) {
+      console.warn(`Invoice PDFs for ${input.invoiceNumber} could not be built`, error);
+    }
+    await this.notificationTriggers
+      ?.enqueue('load.invoice_ready', input.tenantId, {
+        loadId: load.id,
+        invoiceId: input.invoiceId,
+        invoiceNumber: input.invoiceNumber,
+        amount: `₹${input.amount.toLocaleString('en-IN')}`,
+        dueDate: input.dueDate,
+        invoiceFileKey: input.invoiceFileKey,
+        podFileKey,
+      })
+      .catch((error) => console.warn('Invoice ready notification failed', error));
+    if (input.sendWhatsapp && mergedFileKey && this.notifyParties) {
+      await this.notifyParties({
+        kind: 'invoice_issued',
+        tenantId: input.tenantId,
+        loadId: load.id,
+        invoiceNumber: input.invoiceNumber,
+        amount: String(input.amount),
+        dueDate: input.dueDate,
+        mergedFileKey,
+      }).catch((error) => console.warn('Invoice WhatsApp notice failed', error));
+    }
+  }
+
+  /** The POD front, then back, as PDF source parts (none when the load has no POD). */
+  private async podPartsOf(load: LoadEntity) {
+    const podKeys = [load.podFileKey, load.podBackFileKey].filter((key): key is string => !!key);
+    return Promise.all(
+      podKeys.map(async (key, index) => ({
+        bytes: await this.storageService.readBytesForKey(key),
+        label: index === 0 ? 'POD front' : 'POD back',
+      })),
+    );
+  }
+
+  /** The invoice, then the POD front and back, as one stored PDF for a WhatsApp document header
+   *  (LS_N_0090, LS_N_0091). Returns its file key. */
+  private async storeMergedInvoice(
+    input: {
+      tenantId: string;
+      actorId: string;
+      invoiceNumber: string;
+      invoiceFileKey: string;
+    },
+    podParts: readonly { bytes: Uint8Array; label: string }[],
+  ): Promise<string> {
+    const invoiceBytes = await this.storageService.readBytesForKey(input.invoiceFileKey);
+    const merged = await bundleIntoPdf([
+      { bytes: invoiceBytes, label: 'The invoice' },
+      ...podParts,
+    ]);
+    return (await this.storeInvoiceCopy(input, `Invoice ${input.invoiceNumber}.pdf`, merged)).key;
+  }
+
+  /** LS_N_0091 — Receivables tapped "Remind shipper" on a due or overdue invoice. Sends the in-app
+   *  card (P1 once overdue) and the WhatsApp reminder with the invoice and POD as one PDF. There
+   *  are no automatic reminders: every tap sends one. Refused once the invoice is settled. */
+  async remindShipper(actor: LoadsmartActor, invoiceId: string) {
+    try {
+      const invoice = await this.assertInvoice(invoiceId);
+      if (INVOICE_SETTLED_STATUSES.includes(invoice.status)) {
+        throw new ConflictError(`This invoice is already ${invoice.status.replace('_', ' ')}`);
+      }
+      const sourcing = await this.assertWonLoad(invoice.loadId);
+      const { load, tenantId } = sourcing;
+      const amount = Number(invoice.openAmount);
+      const today = istDateOf(this.now());
+      const daysOverdue = invoice.dueDate ? Math.max(0, daysBetween(invoice.dueDate, today)) : 0;
+      let mergedFileKey: string | null = null;
+      try {
+        const podParts = await this.podPartsOf(load);
+        if (podParts.length && invoice.fileKey) {
+          mergedFileKey = await this.storeMergedInvoice(
+            {
+              tenantId,
+              actorId: actor.id,
+              invoiceNumber: invoice.invoiceNumber,
+              invoiceFileKey: invoice.fileKey,
+            },
+            podParts,
+          );
+        }
+      } catch (error) {
+        console.warn(`Reminder PDF for ${invoice.invoiceNumber} could not be built`, error);
+      }
+      await this.notificationTriggers
+        ?.enqueue(
+          daysOverdue > 0 ? 'load.payment_overdue_reminder' : 'load.payment_reminder',
+          tenantId,
+          {
+            loadId: load.id,
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            amount: `₹${amount.toLocaleString('en-IN')}`,
+            dueDate: invoice.dueDate ?? null,
+            daysOverdue,
+            remindedAt: this.now().getTime(),
+          },
+        )
+        .catch((error) => console.warn('Payment reminder notification failed', error));
+      if (mergedFileKey && this.notifyParties) {
+        await this.notifyParties({
+          kind: 'payment_reminder',
+          tenantId,
+          loadId: load.id,
+          invoiceNumber: invoice.invoiceNumber,
+          amount: String(amount),
+          dueDate: invoice.dueDate ?? null,
+          mergedFileKey,
+        }).catch((error) => console.warn('Payment reminder WhatsApp notice failed', error));
+      }
+      return { invoiceId: invoice.id, daysOverdue, whatsappSent: mergedFileKey !== null };
+    } catch (error) {
+      rethrow(error, 'Failed to remind the shipper');
+    }
+  }
+
+  private storeInvoiceCopy(
+    input: { tenantId: string; actorId: string },
+    fileName: string,
+    pdf: Buffer,
+  ) {
+    return this.storageService.uploadTenantFile(
+      input.tenantId,
+      input.actorId,
+      {
+        purpose: 'loads/invoice',
+        fileName,
+        mimeType: 'application/pdf',
+        sizeBytes: pdf.length,
+      },
+      pdf,
+    );
   }
 
   /** Renders Loadsmart's tax invoice PDF and stores it under the shipper. */
@@ -992,6 +1205,14 @@ export class LsReceivablesService extends LsServiceBase {
         resourceType: 'load_payment',
         newData: { id: paymentId, loadId, paymentType: 'advance', amount: input.amount },
       });
+      await this.notifyPaymentMatched({
+        tenantId: sourcing.tenantId,
+        loadId,
+        paymentId,
+        amount: input.amount,
+        matchedTo: 'the advance',
+        paymentKind: 'advance',
+      });
       return this.loadDetail(loadId);
     } catch (error) {
       rethrow(error, 'Failed to record the receipt');
@@ -1042,10 +1263,58 @@ export class LsReceivablesService extends LsServiceBase {
         oldData: { id: invoice.id, payerPodStatus: invoice.payerPodStatus },
         newData: { id: invoice.id, ...input },
       });
+      if (input.status === 'in_transit') await this.notifyOriginalPodSent(invoice, input, at);
       return this.loadDetail(invoice.loadId);
     } catch (error) {
       rethrow(error, 'Failed to update the original POD');
     }
+  }
+
+  /** LS_N_0092 — the shipper marks the original POD Loadsmart sent them received (the card's and
+   *  the WhatsApp button's Mark received). Only while it is in transit; the courier and docket stay
+   *  as Payables recorded them. */
+  async markOwnOriginalPodReceived(tenantId: string, actorId: string, loadId: string) {
+    const invoice = await this.repository.findInvoice(tenantId, loadId);
+    if (!invoice || invoice.payerPodStatus !== 'in_transit') {
+      throw new ConflictError('No original POD is on its way for this load');
+    }
+    return this.recordPayerPod(actorId, invoice.id, { status: 'received' });
+  }
+
+  /** LS_N_0092 — tell the shipper the original POD is on its way: the in-app card, a reminder after
+   *  5 days (dropped once marked received) and the WhatsApp copy. Best-effort: never undoes the
+   *  update. */
+  private async notifyOriginalPodSent(
+    invoice: LsInvoiceEntity,
+    input: PayerPodInput,
+    sentAt: Date,
+  ): Promise<void> {
+    const courierName = input.courierName ?? invoice.payerPodCourier ?? null;
+    const docketNumber = input.docketNumber ?? invoice.payerPodDocket ?? null;
+    const context = {
+      loadId: invoice.loadId,
+      courierName,
+      docketNumber,
+      sentAt: sentAt.toISOString(),
+    };
+    await this.notificationTriggers
+      ?.enqueue('load.original_pod_sent', invoice.tenantId, context)
+      .catch((error) => console.warn('Original POD sent notification failed', error));
+    await this.notificationTriggers
+      ?.enqueue(
+        'load.original_pod_sent_reminder',
+        invoice.tenantId,
+        { ...context, reminder: true },
+        { delayMs: ORIGINAL_POD_REMINDER_DELAY_MS },
+      )
+      .catch((error) => console.warn('Original POD reminder failed', error));
+    await this.notifyParties?.({
+      kind: 'original_pod_sent',
+      tenantId: invoice.tenantId,
+      loadId: invoice.loadId,
+      courierName,
+      docketNumber,
+    }).catch((error) => console.warn('Original POD sent WhatsApp notice failed', error));
   }
 
   /** Gathers what the board and the load page need for these loads, a few queries for all. */
@@ -1257,6 +1526,14 @@ export class LsReceivablesService extends LsServiceBase {
       );
     }
     const refreshed = await this.refreshInvoice(actorId, invoice);
+    await this.notifyPaymentMatched({
+      tenantId: invoice.tenantId,
+      loadId: invoice.loadId,
+      paymentId: receipt.id,
+      amount: Number(receipt.amount),
+      matchedTo: `invoice ${invoice.invoiceNumber}`,
+      paymentKind: 'invoice',
+    });
     await this.auditService.log({
       tenantId: invoice.tenantId,
       userId: actorId,

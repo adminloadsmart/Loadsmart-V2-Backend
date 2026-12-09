@@ -237,7 +237,21 @@ export interface LiveLoadsmartBid {
   rate: string;
 }
 
+/** A live bid on the load, for the Compare bids list. */
+export interface LiveBidSummaryRow {
+  id: string;
+  rate: string;
+  vehicleNumber: string | null;
+  source: 'transporter' | 'loadsmart' | string;
+  /** The bidding transporter's name; null on Loadsmart's bid. */
+  bidderName: string | null;
+}
+
 export interface ShipperLoadStore {
+  /** The template a sent message used, or null. */
+  templateKeyOfMessage(messageLogId: string): Promise<string | null>;
+  /** The load's live bids, lowest rate first. */
+  listLiveBids(tenantId: string, loadId: string): Promise<LiveBidSummaryRow[]>;
   findUser(userId: string): Promise<ShipperUser | null>;
   findUsersByPhone(phones: string[]): Promise<ShipperUser[]>;
   /** Loads on this user's shipper account that wait at Bids received with the memo not yet
@@ -249,7 +263,8 @@ export interface ShipperLoadStore {
   findLiveLoadsmartBid(tenantId: string, loadId: string): Promise<LiveLoadsmartBid | null>;
   /** The user's latest answer (Accept / Counter / Reject) on this load. */
   latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null>;
-  /** The Loadsmart bid a sent LS_N_0067 message was for (its bid_id) and where it stands. */
+  /** The bid a sent message names (its stored `bid_id` — on LS_N_0067 Loadsmart's bid, on NEG-02
+   *  the transporter's) and where it stands, or null. */
   bidOfMessage(messageLogId: string): Promise<TappedBid | null>;
   /** The memo version a sent LS_N_0069 message was for (its memo_id), or null. */
   /** The memo a message was sent for (`memo_id` in its variables) and its template, or null. */
@@ -299,6 +314,21 @@ export interface ReceiverContactGateway {
   ): Promise<unknown>;
 }
 
+/** LS_N_0091 — records what the shipper paid on Loadsmart's invoice, as the in-app Record payment
+ *  does: the balance payment is reported (pending), and Receivables matches it. */
+export interface PaymentReportGateway {
+  reportInvoicePayment(input: {
+    tenantId: string;
+    /** The shipper user who submitted the form. */
+    actorId: string;
+    loadId: string;
+    utrReference: string;
+    /** Rupees the shipper says they paid. */
+    amount: number;
+    proof: { bytes: Uint8Array; mimeType: string; fileName: string } | null;
+  }): Promise<{ amountDue: number | null }>;
+}
+
 /** BID-T9's automatic reminder after LS_N_0121 — one per load. */
 export interface DetailsReminderJob {
   tenantId: string;
@@ -309,12 +339,15 @@ export type DetailsReminderScheduler = (job: DetailsReminderJob, delayMs: number
 
 /** The delayed WhatsApp asks on a load: LS_N_0132 Send the POD (3 h after arrival) and LS_N_0081
  *  Add the receiver (4 h before the ETA). One job per load and kind. */
-export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver';
+export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver' | 'counter_offer' | 'driver_form';
 
 export interface LoadNoticeReminderJob {
   tenantId: string;
   loadId: string;
   kind: LoadNoticeReminderKind;
+  /** NEG-01 reminders: the countered bid and when it was countered (a newer counter replaces it). */
+  bidId?: string;
+  counteredAtMs?: number;
 }
 
 export type LoadNoticeReminderScheduler = (

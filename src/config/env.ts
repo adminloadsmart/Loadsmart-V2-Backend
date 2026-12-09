@@ -123,7 +123,7 @@ export const env = {
   s3Bucket: required('S3_BUCKET'),
   s3AccessKeyId: required('S3_ACCESS_KEY_ID'),
   s3SecretAccessKey: required('S3_SECRET_ACCESS_KEY'),
-  // Throttles POST /drivers/verify-dl — it fans out to IDfy's paid Sarathi lookup.
+  // Throttles POST /drivers/verify-dl — it fans out to a ULIP SARATHI lookup.
   driverVerifyDlRateLimitMax: numberWithDefault('DRIVER_VERIFY_DL_RATE_LIMIT_MAX', 3),
   driverVerifyDlRateLimitWindowSeconds: numberWithDefault(
     'DRIVER_VERIFY_DL_RATE_LIMIT_WINDOW_SECONDS',
@@ -156,6 +156,10 @@ export const env = {
   // Jobs the 'vahan-verification' worker runs at once — roughly how many IP lanes progress in
   // parallel; a job whose lane is busy is re-delayed rather than holding a slot.
   vahanVerificationConcurrency: numberWithDefault('VAHAN_VERIFICATION_CONCURRENCY', 10),
+  // Background SARATHI licence checks of bulk-imported drivers ('sarathi-verification' worker): one
+  // ULIP lookup per window per client IP, across every API instance.
+  sarathiVerificationRateLimitMs: numberWithDefault('SARATHI_VERIFICATION_RATE_LIMIT_MS', 120_000),
+  sarathiVerificationConcurrency: numberWithDefault('SARATHI_VERIFICATION_CONCURRENCY', 10),
   // ULIP (DPIIT) VAHAN vehicle lookup (UlipClient). Optional: POST /vehicles/verify-vahan fails
   // loudly per-request when the credentials are unset instead of crashing boot. ULIP only accepts
   // whitelisted server IPs, so this only works from a deployed environment.
@@ -218,6 +222,9 @@ export const env = {
   // The web app's address, e.g. https://app.loadsmart.in (no trailing slash needed) — emails send
   // `cta_url` = this + the type's emailCtaPath. Unset → `cta_url` goes out empty.
   frontendBaseUrl: process.env.FRONTEND_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
+  // The super-admin console's address — the login link in a team member's password email. Falls
+  // back to the web app's when unset.
+  adminConsoleBaseUrl: process.env.ADMIN_CONSOLE_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
   // The loadsmart-tracking service's REST API (e.g. http://localhost:4100) — LS_N_0025/0026 read a
   // load's ETA from it. Optional: unset means no ETA (the notifications still go out without it).
   trackingApiUrl: process.env.TRACKING_API_URL || undefined,

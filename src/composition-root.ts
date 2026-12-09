@@ -1,4 +1,9 @@
-import { WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS } from './modules/storage/storage.constants';
+import { ORG_ADMIN_ROLE } from './shared/constants/roles';
+import { istDateOf } from './modules/loads/verification/verification-rules';
+import {
+  EMAIL_ATTACHMENT_LINK_EXPIRY_SECONDS,
+  WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS,
+} from './modules/storage/storage.constants';
 import { TemplatesRepository } from './modules/notifications/templates/templates.repository';
 import { Router, RequestHandler } from 'express';
 import { DataSource } from 'typeorm';
@@ -69,7 +74,11 @@ import { createDigests, digestJobs, scheduleDigests } from './modules/notificati
 import { createJobQueue } from './jobs/queue-registry';
 import { createGstVerificationWorker } from './modules/masters/gst/workers/gst-verification.worker';
 import { createVehicleVahanVerificationWorker } from './modules/masters/vehicle/workers/vehicle-vahan-verification.worker';
-import { VahanIpRateGate } from './modules/masters/vehicle/vahan-ip-rate-gate';
+import {
+  SARATHI_SLOT_KEY_PREFIX,
+  VahanIpRateGate,
+} from './modules/masters/vehicle/vahan-ip-rate-gate';
+import { createDriverSarathiVerificationWorker } from './modules/driver/workers/driver-sarathi-verification.worker';
 import {
   GstBackgroundVerification,
   GstTargetRecord,
@@ -101,6 +110,11 @@ import {
   scheduleTripTimingChecks,
   TRIP_TIMING_JOB,
 } from './modules/notifications/trip-timing';
+import {
+  BIDDING_CHECK_JOB,
+  createBiddingChecks,
+  scheduleBiddingChecks,
+} from './modules/notifications/bidding/bidding-checks';
 import {
   createLateDeliveryCheck,
   LATE_DELIVERY_JOB,
@@ -188,6 +202,9 @@ export function buildContainer(dataSource: DataSource): Container {
   // Standalone — built before auth because the post-submission organization photo endpoint
   // validates an already-confirmed tenant-owned upload through storage.service.
   const storage = createStorageModule(dataSource);
+  // LS_N_0090 — emails carry files (the invoice and POD PDFs) as signed links MSG91 fetches.
+  notifications.emailAttachmentLinks.link = (fileKey) =>
+    storage.service.getPresignedDownloadUrlForKey(fileKey, EMAIL_ATTACHMENT_LINK_EXPIRY_SECONDS);
 
   // No cross-module deps of its own — owns the organization/organization-document/referral-code
   // schema. Built before auth: auth.service.ts orchestrates org onboarding on top of these
@@ -382,6 +399,11 @@ export function buildContainer(dataSource: DataSource): Container {
     tracking: trackingClient,
     triggers: notifications.triggers,
   });
+  // BID-S1 / BID-S2 — the 1-minute bidding-window sweep. Its events reach the in-app cards and
+  // the WhatsApp notices through the same fan-out as every other load event (loadEventFanOut).
+  const biddingChecks = createBiddingChecks(notifications.loadAlertRepository, (event) =>
+    loadEventFanOut(event),
+  );
   const notificationScheduleWorker = createNotificationScheduleWorker(
     vehicleDocumentAlerts,
     {
@@ -395,6 +417,7 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0021 not reported / LS_N_0023 detention at loading — every 5 minutes.
       [TRIP_TIMING_JOB]: () => tripTimingChecks.run(),
       [LATE_DELIVERY_JOB]: () => lateDeliveryCheck.run(),
+      [BIDDING_CHECK_JOB]: () => biddingChecks.run(),
       // Drivers whose "fit to drive again from" date has come go back to Available (00:05 IST).
       [DRIVER_AVAILABILITY_RETURN_JOB]: (today) =>
         driver.driverService.returnFitDriversToAvailable(today),
@@ -408,6 +431,9 @@ export function buildContainer(dataSource: DataSource): Container {
   );
   scheduleTripTimingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register trip-timing schedule', error),
+  );
+  scheduleBiddingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
+    console.error('Failed to register bidding-window schedule', error),
   );
   scheduleLateDeliveryChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register late-delivery schedule', error),
@@ -527,6 +553,22 @@ export function buildContainer(dataSource: DataSource): Container {
       // Generic in-app card for stage moves without a type of their own (spec p.30).
       'load.stage_changed': loadAlertResolvers.stageChanged,
       'load.closed': loadAlertResolvers.loadClosed,
+      // LS_N_0090 — Receivables issued the invoice on a Loadsmart load.
+      'load.invoice_ready': loadAlertResolvers.invoiceReady,
+      // LS_N_0089 — CS marked the claim resolved: the shipper accepts (and 24 h / 72 h reminders).
+      'load.accept_resolution': loadAlertResolvers.acceptResolution,
+      'load.accept_resolution_reminder': loadAlertResolvers.acceptResolution,
+      // LS_N_0088 — Tracking approved the POD with an issue noted (Loadsmart loads).
+      'load.delivered': loadAlertResolvers.delivered,
+      'load.waiting_original_pod': loadAlertResolvers.waitingOriginalPod,
+      'load.original_pod_sent': loadAlertResolvers.originalPodSent,
+      'load.original_pod_sent_reminder': loadAlertResolvers.originalPodSent,
+      'load.delivery_issue': loadAlertResolvers.deliveryIssue,
+      // LS_N_0091 — Receivables tapped Remind shipper on a due or overdue invoice.
+      'load.payment_reminder': loadAlertResolvers.paymentReminder,
+      'load.payment_overdue_reminder': loadAlertResolvers.paymentReminder,
+      // LS_N_0093 — Receivables matched a payment (advance or invoice) on a Loadsmart load.
+      'load.payment_matched': loadAlertResolvers.paymentMatched,
       'load.upload_pod': loadAlertResolvers.uploadPod,
       'load.upload_pod_reminder': loadAlertResolvers.uploadPod,
       'load.upload_transporter_invoice': loadAlertResolvers.uploadTransporterInvoice,
@@ -535,6 +577,12 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.record_payment_reminder': loadAlertResolvers.recordPayment,
       // LS_N_0068 — the shipper accepted Loadsmart's bid; truck, driver and memo follow.
       'load.loadsmart_bid_accepted': loadAlertResolvers.loadsmartBidAccepted,
+      // LS_N_0067 / LS_N_0103 (in app) — Loadsmart's bid, and bids received.
+      'load.loadsmart_bid': loadAlertResolvers.loadsmartBid,
+      'load.bids_received': loadAlertResolvers.bidsReceived,
+      'load.bidding_closing': loadAlertResolvers.biddingWindow,
+      'load.bidding_closed': loadAlertResolvers.biddingWindow,
+      'load.transporter_replied': loadAlertResolvers.transporterReplied,
       // LS_N_0066 — a market-fleet or indent load was posted.
       'load.load_posted': loadAlertResolvers.loadPosted,
       // LS_N_0138 / LS_N_0100 (in app) — no truck yet; truck cancelled after the memo.
@@ -639,6 +687,12 @@ export function buildContainer(dataSource: DataSource): Container {
     notifications.triggers,
     notifications.loadAlertRepository,
   );
+  const loadEventFanOut = async (event: Parameters<typeof notifyLoadEventInApp>[0]) => {
+    await notifyLoadEventInApp(event);
+    await loadNotices.onLoadEvent(event);
+    // Placement console v2: the memo's status and alerts on the console.
+    await loadsmart.placementMemo.onLoadEvent(event);
+  };
   const loads = createLoadsModule(dataSource, {
     auditService: audit.service,
     authService: auth.service,
@@ -656,12 +710,7 @@ export function buildContainer(dataSource: DataSource): Container {
     // Stage handoffs, e-way bill expiry, E-POD uploaded, advance due, truck assigned / blocked
     // (notifications/load-alerts.ts).
     // …and the same events drive the load-flow WhatsApp notices.
-    onLoadEvent: async (event) => {
-      await notifyLoadEventInApp(event);
-      await loadNotices.onLoadEvent(event);
-      // Placement console v2: the memo's status and alerts on the console.
-      await loadsmart.placementMemo.onLoadEvent(event);
-    },
+    onLoadEvent: (event) => loadEventFanOut(event),
     // Load-time truck (VAHAN via ULIP) and driver (Sarathi) checks.
     vehicleRegistry: ulipClient,
     dlVerificationClient: driver.dlVerificationClient,
@@ -704,6 +753,7 @@ export function buildContainer(dataSource: DataSource): Container {
     loadPostingService: loads.loadPosting.postingService,
     loadPostingLookupService: loads.loadPosting.lookupService,
     elrService: loads.elrService,
+    placesService: places.service,
     trackingClient,
     loadCancelService: loads.loadCancelService,
     truckCancellationService: loads.truckCancellationService,
@@ -750,6 +800,37 @@ export function buildContainer(dataSource: DataSource): Container {
     // LS_N_0137 Not confirmed by me; LS_N_0138 Placed elsewhere / Still need it (Placement v2).
     callRates: loadsmart.placementOffer,
     noTruck: loadsmart.placementBidding,
+    // LS_N_0091 — the WhatsApp payment form reports the payment like the app's Record payment.
+    paymentReports: {
+      reportInvoicePayment: async (input) => {
+        const proofFile = input.proof
+          ? await storage.service.uploadTenantFile(
+              input.tenantId,
+              input.actorId,
+              {
+                purpose: 'loads/payment-proof',
+                fileName: input.proof.fileName,
+                mimeType: input.proof.mimeType,
+                sizeBytes: input.proof.bytes.length,
+              },
+              input.proof.bytes,
+            )
+          : null;
+        const payment = await loads.loadPaymentService.recordBalance(
+          input.tenantId,
+          input.actorId,
+          ORG_ADMIN_ROLE,
+          input.loadId,
+          {
+            utrReference: input.utrReference,
+            proofFileKey: proofFile?.key,
+            paymentDate: istDateOf(new Date()),
+          },
+        );
+        // The payment is for what is open on the invoice; the form's amount is only compared.
+        return { amountDue: Number(payment.amount) };
+      },
+    },
   });
   // The memo's and bids' WhatsApp notices also raise Placement's alerts (check failed, memo
   // rejected, shipper still wants the truck).
@@ -970,6 +1051,14 @@ export function buildContainer(dataSource: DataSource): Container {
       createVehicleVahanVerificationWorker(
         masters.vehicleVahanVerification,
         new VahanIpRateGate(redisManager),
+      ),
+      createDriverSarathiVerificationWorker(
+        driver.sarathiVerification,
+        new VahanIpRateGate(
+          redisManager,
+          env.sarathiVerificationRateLimitMs,
+          SARATHI_SLOT_KEY_PREFIX,
+        ),
       ),
       loads.loadRemindersWorker,
     ],

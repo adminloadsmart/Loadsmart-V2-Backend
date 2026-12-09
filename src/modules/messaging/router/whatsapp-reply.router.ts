@@ -5,6 +5,8 @@ import {
   ASKS_FOR_VARIABLE,
   FLOW_FORM_TEMPLATE_KEYS,
   FLOW_TOKEN_FIELD,
+  DRIVER_FORM_TEMPLATE_KEYS,
+  PRICE_FORM_TEMPLATE_KEYS,
   LAST_ASK_WINDOW_MS,
   MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
@@ -13,6 +15,7 @@ import {
   RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
+  PAYMENT_FORM_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
   TRUCK_FORM_TEMPLATE_KEYS,
   STAGES_ACCEPTING_VALUE,
@@ -31,12 +34,15 @@ import {
   DispatchDetails,
   bareLoadCodeOf,
   classifyTypedReply,
+  decodeBidRowId,
   decodeLoadRowId,
   decodeOfferButtonId,
   loadCodesIn,
+  parsePriceForm,
   parseRateForm,
   parseNewReportingForm,
   parseTruckForm,
+  parsePaymentForm,
   parseReceiverForm,
 } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from './reply-texts';
@@ -319,8 +325,68 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
 
+    if (action === 'compare_bids') {
+      return this.showBids(context, senderIdentity, inbound.id, routingMethod);
+    }
     const outcome = await this.actions.applyOfferAction(context, action, inbound);
     return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+  }
+
+  /** LS_N_0103 Compare bids: the list of the load's live bids. */
+  private async showBids(
+    context: RecipientLoadContext,
+    senderIdentity: SenderIdentity,
+    inboundId: string,
+    routingMethod: RoutingMethod,
+  ): Promise<InboundResolutionPatch> {
+    const bids = (await this.actions.listBidsToCompare?.(context)) ?? [];
+    if (bids.length === 0 || !this.sender.sendBidList) {
+      await this.sender.sendInfo(
+        senderIdentity,
+        REPLY_TEXTS.noBidsToCompare(context.loadRef),
+        inboundId,
+        { context },
+      );
+      return { ...evidenceFor(context, routingMethod), resolution: 'late' };
+    }
+    await this.sender.sendBidList(context, senderIdentity, bids, inboundId);
+    return {
+      ...evidenceFor(context, routingMethod),
+      resolution: 'ignored',
+      resolutionNote: 'sent the list of bids',
+    };
+  }
+
+  /** A row picked on the Compare bids list: that bid, with Accept / Reject. */
+  private async routeBidPick(
+    inbound: WhatsappInboundEntity,
+    senderIdentity: SenderIdentity,
+    bidId: string,
+  ): Promise<InboundResolutionPatch | InboundRetry> {
+    const listMessage = await this.findAnsweredMessage(inbound);
+    const context = listMessage ? contextFromMessageLog(listMessage) : null;
+    if (!listMessage || !context || !this.isSameSender(listMessage, senderIdentity)) {
+      await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.pickerExpired, inbound.id);
+      return this.needsReview('bid pick does not answer one of our bid lists');
+    }
+    const bid = ((await this.actions.listBidsToCompare?.(context)) ?? []).find(
+      (candidate) => candidate.id === bidId,
+    );
+    if (!bid || !this.sender.sendBidDetail) {
+      await this.sender.sendInfo(
+        senderIdentity,
+        REPLY_TEXTS.loadsmartBidUpdated(context.loadRef),
+        inbound.id,
+        { context },
+      );
+      return { ...evidenceFor(context, 'context_id'), resolution: 'late' };
+    }
+    await this.sender.sendBidDetail(context, senderIdentity, bid, inbound.id);
+    return {
+      ...evidenceFor(context, 'context_id'),
+      resolution: 'ignored',
+      resolutionNote: `sent bid ${bidId}`,
+    };
   }
 
   // ---------------------------------------------------------------- WhatsApp Flow forms
@@ -349,12 +415,22 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const templateKey = answeredMessage?.templateKey ?? null;
     const isRateForm = templateKey !== null && RATE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
     const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
+    const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
+    const isPaymentForm = templateKey === PAYMENT_FORM_TEMPLATE_KEY;
     if (
       !answeredMessage ||
-      (!isRateForm && !isTruckForm && !isNewTruckForm && !isReceiverForm && !isNewReportingForm)
+      (!isRateForm &&
+        !isPriceForm &&
+        !isTruckForm &&
+        !isNewTruckForm &&
+        !isReceiverForm &&
+        !isDriverForm &&
+        !isPaymentForm &&
+        !isNewReportingForm)
     ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
@@ -371,11 +447,49 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         : { resolution: 'needs_review', note: 'Still need it is not taken on WhatsApp' };
       return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
     }
+    if (isPriceForm && context) {
+      // LS_N_0067 Negotiate: the price in the form is the shipper's counter to Loadsmart's bid.
+      const price = parsePriceForm(inbound.flowResponse);
+      const outcome: ActionOutcome = price
+        ? await this.actions.applyRate(context, price, null, inbound)
+        : {
+            resolution: 'validation_failed',
+            note: 'price form without a price we can read',
+            confirmationText: REPLY_TEXTS.priceFormNotReadable,
+          };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isDriverForm && context) {
+      // LS_N_0107 Send driver details: name, mobile and DL photos are kept with the reply for
+      // Placement, who enters the DL number and date of birth (no DL OCR yet).
+      return this.finish(
+        {
+          resolution: 'needs_review',
+          note: 'driver form received — Placement enters the DL number and date of birth',
+          confirmationText: REPLY_TEXTS.driverFormReceived,
+        },
+        context,
+        senderIdentity,
+        inbound.id,
+        routingMethod,
+      );
+    }
     if (isReceiverForm && context) {
       // LS_N_0081 Add contact: the receiver is saved on the load.
       const outcome: ActionOutcome = this.actions.applyReceiverForm
         ? await this.actions.applyReceiverForm(context, parseReceiverForm(inbound.flowResponse))
         : { resolution: 'needs_review', note: 'receiver forms are not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isPaymentForm && context) {
+      // LS_N_0091 Record payment: the payment is reported on Loadsmart's invoice.
+      const outcome: ActionOutcome = this.actions.applyPaymentForm
+        ? await this.actions.applyPaymentForm(
+            context,
+            parsePaymentForm(inbound.flowResponse),
+            inbound,
+          )
+        : { resolution: 'needs_review', note: 'payment forms are not taken on WhatsApp' };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isNewTruckForm && context) {
@@ -582,6 +696,8 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     inbound: WhatsappInboundEntity,
     senderIdentity: SenderIdentity,
   ): Promise<InboundResolutionPatch | InboundRetry> {
+    const pickedBidId = decodeBidRowId(inbound.listRowId);
+    if (pickedBidId) return this.routeBidPick(inbound, senderIdentity, pickedBidId);
     const pickerMessage = await this.findAnsweredMessage(inbound);
     if (!pickerMessage && inbound.contextMessageId) {
       // Same race as a template tap: the list's WAMID may not be in yet.
