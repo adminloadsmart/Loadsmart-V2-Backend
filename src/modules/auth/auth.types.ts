@@ -145,6 +145,18 @@ export interface LogoutInput {
   exp?: number;
 }
 
+export interface UpdateProfileInput {
+  name?: string;
+  /** Storage key of the caller's own confirmed 'profile' upload; null removes the photo. */
+  profilePhotoKey?: string | null;
+}
+
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
 export interface CreatePasswordInput {
   password: string;
   confirmPassword: string;
