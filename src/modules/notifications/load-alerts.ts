@@ -40,6 +40,11 @@ import {
   BidsReceivedContext,
   TransporterRepliedContext,
   LoadPostedContext,
+  ReportingChangedContext,
+  LoadCancelledContext,
+  CallRateAgreedContext,
+  NoTruckYetContext,
+  TruckCancelledContext,
   MemoToAcceptContext,
   MemoTimedOutContext,
   IndentTransporterContext,
@@ -57,7 +62,6 @@ import {
   RecordPaymentContext,
   UploadInvoiceContext,
   UploadPodContext,
-  LoadCancelledContext,
   AddReceiverContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
@@ -236,6 +240,12 @@ export function createLoadEventNotifier(
             await triggers.enqueue('load.load_cancelled', tenantId, {
               loadId,
               cancelledAt: event.at.toISOString(),
+              cancelledBy:
+                event.actorType === 'shipper'
+                  ? 'shipper'
+                  : event.actorType === 'ls_team'
+                    ? 'loadsmart'
+                    : undefined,
             });
             return;
           }
@@ -360,6 +370,43 @@ export function createLoadEventNotifier(
           await triggers.enqueue('load.load_posted', tenantId, {
             loadId,
             postedAt: event.at.toISOString(),
+          });
+          return;
+        case 'no_truck_yet':
+          await triggers.enqueue('load.no_truck_yet', tenantId, {
+            loadId,
+            reportingAt: event.reportingAt.toISOString(),
+            closesAt: event.closesAt.toISOString(),
+          });
+          return;
+        case 'truck_cancelled':
+          await triggers.enqueue('load.truck_cancelled', tenantId, {
+            loadId,
+            vehicleNumber: event.vehicleNumber,
+            next: event.next,
+            cancelledAt: event.at.toISOString(),
+          });
+          return;
+        case 'load_cancelled':
+          await triggers.enqueue('load.load_cancelled', tenantId, {
+            loadId,
+            cancelledBy: event.cancelledBy,
+            reason: event.reason,
+            cancelledAt: event.at.toISOString(),
+          });
+          return;
+        case 'call_rate_agreed':
+          await triggers.enqueue('load.call_rate_agreed', tenantId, {
+            loadId,
+            price: event.price,
+            agreedAt: event.at.toISOString(),
+          });
+          return;
+        case 'reporting_changed':
+          await triggers.enqueue('load.reporting_changed', tenantId, {
+            loadId,
+            reportingAt: event.reportingAt.toISOString(),
+            closesAt: event.closesAt.toISOString(),
           });
           return;
         case 'at_plant':
@@ -1089,6 +1136,47 @@ export function createLoadAlertResolvers(
         destination: snapshot.destinationCity,
         reportingAt: reportingAt ? reportingAt.toISOString() : null,
       };
+    },
+
+    /** LS_N_0138 (in app) — the load's code and lane; null once it is gone, cancelled or has a
+     *  truck. */
+    noTruckYet: async (
+      tenantId: string,
+      context: NoTruckYetContext,
+    ): Promise<NoTruckYetContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status === 'cancelled') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0100 (in app) — the load's code and lane. */
+    truckCancelled: async (
+      tenantId: string,
+      context: TruckCancelledContext,
+    ): Promise<TruckCancelledContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0137 (in app) — the load's code and lane; null once the load is gone or cancelled. */
+    callRateAgreed: async (
+      tenantId: string,
+      context: CallRateAgreedContext,
+    ): Promise<CallRateAgreedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status === 'cancelled') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0139 — the load's code and lane; null once the load is gone or cancelled. */
+    reportingChanged: async (
+      tenantId: string,
+      context: ReportingChangedContext,
+    ): Promise<ReportingChangedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status === 'cancelled') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
     },
 
     /** LS_N_0024 — the load's documents and cargo, and who confirmed loading. */

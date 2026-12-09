@@ -35,7 +35,15 @@ export interface PartnerBoardGateway {
   recordPartnerBidFromWhatsapp(
     sourcingId: string,
     input: { partnerId: string; rate?: number; vehicleNumber?: string },
-  ): Promise<unknown>;
+  ): Promise<{ cutsLeft?: number } | unknown>;
+  /** PLC-05's Accept / Decline (Ask the broker): null when no offer of Placement's waits on him. */
+  answerBrokerCounterFromWhatsapp(
+    loadId: string,
+    partnerId: string,
+    agreed: boolean,
+  ): Promise<{ rate: number; agreed: boolean; loadCode: string } | null>;
+  /** "No, keep my bid" on BID-T5: no more position messages to him on this load. */
+  keepPartnerBid(sourcingId: string, partnerId: string): Promise<boolean>;
   /** Where the load stands for this partner — the reply to a message it can't take. */
   partnerLoadStatus(loadId: string, partnerId: string): Promise<PartnerLoadStatus | null>;
   /** Loads these partners won that still wait for the truck and driver (LS_N_0107 asked). */
@@ -161,6 +169,28 @@ export class PartnerReplyActions implements ReplyActions {
     action: OfferAction,
     _inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome> {
+    // PLC-05 (Ask the broker): the load is with the shipper, so it is off the board — an offer of
+    // Placement's waiting on this broker takes his Accept / Decline first.
+    if ((action === 'accept' || action === 'reject') && context.loadId) {
+      const answered = await this.board.answerBrokerCounterFromWhatsapp(
+        context.loadId,
+        context.recipientRefId,
+        action === 'accept',
+      );
+      if (answered) {
+        return answered.agreed
+          ? {
+              resolution: 'accepted',
+              note: `agreed to Placement's rate ${answered.rate}`,
+              confirmationText: REPLY_TEXTS.brokerCounterAgreed(answered.rate),
+            }
+          : {
+              resolution: 'rejected',
+              note: `declined Placement's rate ${answered.rate}`,
+              confirmationText: REPLY_TEXTS.brokerCounterDeclined,
+            };
+      }
+    }
     const boardLoad = await this.boardLoadFor(context);
     if (!boardLoad || (await this.stageFor(boardLoad, context.recipientRefId)) === 'closed')
       return this.closedOutcomeFor(context);
@@ -209,6 +239,17 @@ export class PartnerReplyActions implements ReplyActions {
           : REPLY_TEXTS.rateRequestRejected,
       };
     }
+    if (action === 'keep_bid') {
+      // BID-T7: his bid stays as it is and position messages stop.
+      const kept = await this.board.keepPartnerBid(boardLoad.sourcingId, context.recipientRefId);
+      return kept
+        ? {
+            resolution: 'accepted',
+            note: 'kept his bid — no more position messages',
+            confirmationText: REPLY_TEXTS.bidKept,
+          }
+        : { resolution: 'needs_review', note: 'keep my bid without a live bid' };
+    }
     if (action === 'negotiate' || action === 'give_rate') {
       await this.recordTap(boardLoad, context, 'negotiating');
       return { resolution: 'negotiating', nextPrompt: 'rate_request' };
@@ -246,15 +287,20 @@ export class PartnerReplyActions implements ReplyActions {
     const boardLoad = await this.boardLoadFor(context);
     if (!boardLoad) return this.closedOutcomeFor(context);
     return this.write(boardLoad, async () => {
-      await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+      const saved = await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
         partnerId: context.recipientRefId,
         rate,
         ...(truckNumber ? { vehicleNumber: truckNumber } : {}),
       });
+      const left = cutsLeftOf(saved);
       return {
         resolution: 'bid_recorded',
         note: truckNumber ? `rate ${rate}, truck ${truckNumber}` : `rate ${rate}, truck to come`,
-        confirmationText: REPLY_TEXTS.rateRecorded(boardLoad.loadCode, rate),
+        // BID-T4: the bid and the cuts left.
+        confirmationText:
+          left === null
+            ? REPLY_TEXTS.rateRecorded(boardLoad.loadCode, rate)
+            : REPLY_TEXTS.bidSaved(rate, left),
       };
     });
   }
@@ -287,17 +333,19 @@ export class PartnerReplyActions implements ReplyActions {
       };
     }
     return this.write(boardLoad, async () => {
-      await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+      const saved = await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
         partnerId: context.recipientRefId,
         rate,
         ...(form.truckNumber ? { vehicleNumber: form.truckNumber } : {}),
       });
+      const left = cutsLeftOf(saved);
       return {
         resolution: 'bid_recorded',
         note: form.truckNumber
           ? `rate form ${rate}, truck ${form.truckNumber}`
           : `rate form ${rate}, no truck`,
-        confirmationText: REPLY_TEXTS.rateIn,
+        // BID-T4: the bid and the cuts left.
+        confirmationText: left === null ? REPLY_TEXTS.rateIn : REPLY_TEXTS.bidSaved(rate, left),
       };
     });
   }
@@ -440,6 +488,23 @@ export class PartnerReplyActions implements ReplyActions {
       return await apply();
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
+      // Placement console v2 bidding rules: the 4th change is refused, and nothing is taken
+      // once bidding has closed.
+      const reason = (error.details as { reason?: string } | undefined)?.reason;
+      if (reason === 'bid_locked') {
+        return {
+          resolution: 'validation_failed',
+          note: 'a 4th change to a locked bid',
+          confirmationText: REPLY_TEXTS.bidLocked,
+        };
+      }
+      if (reason === 'bidding_closed') {
+        return {
+          resolution: 'late',
+          note: 'rate after bidding closed',
+          confirmationText: REPLY_TEXTS.biddingClosed,
+        };
+      }
       const refusal = nameDriverRefusalText(error, boardLoad.loadCode);
       if (refusal) {
         return {
@@ -482,4 +547,10 @@ function closedOutcome(loadRef: string): ActionOutcome {
     note: 'load no longer on the board for this partner',
     confirmationText: REPLY_TEXTS.loadClosed(loadRef),
   };
+}
+
+/** The cuts left on a bid just saved, when the board said (Placement console v2). */
+function cutsLeftOf(saved: unknown): number | null {
+  const left = (saved as { cutsLeft?: unknown } | null)?.cutsLeft;
+  return typeof left === 'number' ? left : null;
 }

@@ -211,11 +211,23 @@ export class LoadMemoService {
   }
 
   /** What the memo still waits on beyond the checks: the driver named. Null when it can go. On a
-   *  Loadsmart load Placement sends it as soon as the checks pass — there is no separate
-   *  verification step. */
+   *  Loadsmart load Placement then presses Send load memo (autoSendPlan). */
   private static memoHold(load: LoadEntity): string | null {
     if (!load.driverName || !load.driverNumber) return 'Name the driver first';
     return null;
+  }
+
+  /** Placement console v2: on a Loadsmart load the memo goes when Placement presses Send load
+   *  memo, never by itself — except a new version of a memo already out (a truck or driver
+   *  change), which keeps that memo's expiry ("the expiry does not restart"). Other loads keep
+   *  sending as soon as every check passes. */
+  private async autoSendPlan(load: LoadEntity): Promise<{ send: boolean; keepExpiresAt?: Date }> {
+    if (!isLoadsmartLoad(load)) return { send: true };
+    const latest = await this.memoRepository.findLatest(load.tenantId, load.id);
+    if (latest && effectiveMemoStatus(latest, this.now()) === 'sent') {
+      return { send: true, keepExpiresAt: latest.expiresAt };
+    }
+    return { send: false };
   }
 
   private async assertMemoLoad(tenantId: string, loadId: string): Promise<LoadEntity> {
@@ -420,7 +432,13 @@ export class LoadMemoService {
       if (!checks.clear || options.holdMemo || LoadMemoService.memoHold(updated)) {
         return { memo: null, checks, driver };
       }
-      return { memo: await this.send(updated, actorId), checks, driver };
+      const plan = await this.autoSendPlan(updated);
+      if (!plan.send) return { memo: null, checks, driver };
+      return {
+        memo: await this.send(updated, actorId, undefined, plan.keepExpiresAt),
+        checks,
+        driver,
+      };
     } catch (error) {
       rethrow(error, 'Failed to name the driver');
     }
@@ -451,13 +469,16 @@ export class LoadMemoService {
   }
 
   /** The driver's licence (front, back) and the RC copy, for the memo PDF. Best effort: a file
-   *  that can't be read becomes a note, never a failed memo. */
+   *  that can't be read becomes a note, never a failed memo. A Loadsmart load's memo carries the
+   *  DL number only, never the licence photo (Placement console spec, LS_N_0069). */
   private async driverAttachments(load: LoadEntity) {
-    const labels: Record<string, string> = {
-      driver_licence_front: 'Driving licence (front)',
-      driver_licence_back: 'Driving licence (back)',
-      rc_copy: 'RC copy',
-    };
+    const labels: Record<string, string> = isLoadsmartLoad(load)
+      ? { rc_copy: 'RC copy' }
+      : {
+          driver_licence_front: 'Driving licence (front)',
+          driver_licence_back: 'Driving licence (back)',
+          rc_copy: 'RC copy',
+        };
     try {
       const keys = await this.documents.currentFileKeys(
         load.tenantId,
@@ -568,6 +589,8 @@ export class LoadMemoService {
     load: LoadEntity,
     actorId: string | null,
     loadingContact?: LoadingContact,
+    /** A new version of a memo already out keeps its expiry. */
+    keepExpiresAt?: Date,
   ): Promise<MemoView> {
     if (!load.vehicleNumber) throw new ConflictError('The load has no truck number yet');
     if (!load.driverName || !load.driverNumber) {
@@ -575,7 +598,10 @@ export class LoadMemoService {
     }
     const sentAt = this.now();
     const { values } = await this.settings.forLoad(load);
-    const expiresAt = new Date(sentAt.getTime() + values.memoExpiryMinutes * 60_000);
+    const expiresAt =
+      keepExpiresAt && keepExpiresAt > sentAt
+        ? keepExpiresAt
+        : new Date(sentAt.getTime() + values.memoExpiryMinutes * 60_000);
     const version = await this.memoRepository.nextVersion(load.tenantId, load.id);
     const reference = `LM-${load.code}-v${version}`;
     const pointContact = await this.pointContact(load);
@@ -814,7 +840,10 @@ export class LoadMemoService {
         );
       }
       await this.notifyFailedChecks(updated, checks);
-      if (checks.clear && !LoadMemoService.memoHold(updated)) await this.send(updated, null);
+      if (checks.clear && !LoadMemoService.memoHold(updated)) {
+        const plan = await this.autoSendPlan(updated);
+        if (plan.send) await this.send(updated, null, undefined, plan.keepExpiresAt);
+      }
       return checks;
     } catch (error) {
       rethrow(error, 'Failed to replace the truck');
@@ -831,7 +860,104 @@ export class LoadMemoService {
     const latest = await this.memoRepository.findLatest(load.tenantId, load.id);
     const open = latest && effectiveMemoStatus(latest, this.now()) === 'sent';
     if (!checks.clear || open || LoadMemoService.memoHold(load)) return { memo: null, checks };
+    // A Loadsmart memo waits for Placement's Send load memo.
+    if (isLoadsmartLoad(load)) return { memo: null, checks };
     return { memo: await this.send(load, actorId), checks };
+  }
+
+  /** "Send load memo" (and "Resend memo" after it expired) on a Loadsmart load: Placement sends
+   *  it once the truck is cleared on Vahan, the DL on Sarathi and the driver's name and mobile
+   *  are in (the caller has checked the rate is agreed). A new version; the old one stops working. */
+  async sendForLoadsmart(tenantId: string, actorId: string, loadId: string): Promise<MemoView> {
+    try {
+      const load = await this.assertMemoLoad(tenantId, loadId);
+      if (!isLoadsmartLoad(load))
+        throw new ConflictError('Only a Loadsmart load is sent from here');
+      const hold = LoadMemoService.memoHold(load);
+      if (hold) throw new ConflictError(hold);
+      const latest = await this.memoRepository.findLatest(tenantId, loadId);
+      if (latest && effectiveMemoStatus(latest, this.now()) === 'sent') {
+        throw new ConflictError('A load memo is already with the shipper');
+      }
+      const checks = await this.checksFor(load);
+      if (!checks.clear) {
+        throw new ConflictError(
+          `The load memo can't go out until these checks pass: ${LoadMemoService.failureSummary(checks)}`,
+          { checks },
+        );
+      }
+      return await this.send(load, actorId);
+    } catch (error) {
+      rethrow(error, 'Failed to send the load memo');
+    }
+  }
+
+  /**
+   * "Change truck" (Placement console v2): the same broker and rate, a new truck number — VAHAN
+   * runs at once — and the same driver or a new one. With a memo out: a new version goes to the
+   * shipper with the same expiry, or, with no driver yet (or the new truck not cleared), the memo
+   * is withdrawn until it is. Refused when the truck is on another active trip.
+   */
+  async changeTruck(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    input: { vehicleNumber: string; keepDriver: boolean },
+  ): Promise<NameDriverResult> {
+    try {
+      const load = await this.assertMemoLoad(tenantId, loadId);
+      const truck = input.vehicleNumber.replace(/\s+/g, '').toUpperCase();
+      if (truck === load.vehicleNumber)
+        throw new ConflictError('That is the truck on the load now');
+      const clash = await this.loadRepository.findOnRoadByVehicleNumberAnyTenant(truck, load.id);
+      if (clash) {
+        throw new ConflictError(`Truck ${truck} is already on another active trip`, {
+          reason: NAME_DRIVER_REFUSALS.vehicleInUse,
+          vehicleNumber: truck,
+        } satisfies NameDriverRefusalDetails);
+      }
+      const updated = await this.loadRepository.update(tenantId, loadId, {
+        vehicleNumber: truck,
+        vehicleId: null,
+        ...(input.keepDriver
+          ? {}
+          : {
+              driverId: null,
+              driverName: null,
+              driverNumber: null,
+              driverLicenceNumber: null,
+              driverDateOfBirth: null,
+            }),
+        updatedBy: actorId,
+      });
+      if (!updated) throw new ConflictError('Changing the truck failed');
+      const checks = await this.checksFor(updated);
+      await this.loadActivityService.record(tenantId, loadId, actorId, 'CHECKS_RERUN', null, null, {
+        clear: checks.clear,
+        blockers: checks.blockers,
+        truckReplaced: { from: load.vehicleNumber, to: truck, via: 'placement' },
+      });
+      await this.notifyFailedChecks(updated, checks);
+      const latest = await this.memoRepository.findLatest(tenantId, loadId);
+      const open = latest && effectiveMemoStatus(latest, this.now()) === 'sent' ? latest : null;
+      if (!open) return { memo: null, checks };
+      if (checks.clear && !LoadMemoService.memoHold(updated)) {
+        return { memo: await this.send(updated, actorId, undefined, open.expiresAt), checks };
+      }
+      await this.memoRepository.markWithdrawn(open);
+      await this.loadActivityService.record(
+        tenantId,
+        loadId,
+        actorId,
+        'MEMO_WITHDRAWN',
+        null,
+        open.id,
+        { reference: open.reference, reason: 'Truck changed; the memo waits for the new details' },
+      );
+      return { memo: null, checks };
+    } catch (error) {
+      rethrow(error, 'Failed to change the truck');
+    }
   }
 
   /** VAHAN couldn't be reached for the truck, so an admin verifies it by hand (the RC checkbox,

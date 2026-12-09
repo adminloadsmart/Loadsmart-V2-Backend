@@ -68,6 +68,9 @@ const normalizePlate = (value: string) => value.replace(/\s+/g, '').toUpperCase(
  * Bids reach this service through the shipper's web entry and, since the WhatsApp integration,
  * from the transporter's own replies (recordWhatsappBid, channel `whatsapp`).
  */
+/** rejectionReason on a Loadsmart bid a newer one replaced (the shipper's card shows Replaced). */
+export const REPLACED_BID_REASON = 'replaced';
+
 export class LoadBidService {
   constructor(
     private readonly bidRepository: LoadBidRepository,
@@ -246,7 +249,16 @@ export class LoadBidService {
         loadId,
         input.lsPartnerBidId,
       );
-      if (previous) await this.bidRepository.markRejected(previous, actorId);
+      // Placement console v2: "A revised bid replaces the old one" — the shipper's card shows it
+      // Replaced, and a tap on the old message gets "This bid has been updated".
+      if (previous) {
+        await this.bidRepository.update(previous, {
+          status: 'rejected',
+          decidedAt: now,
+          decidedBy: actorId,
+          rejectionReason: REPLACED_BID_REASON,
+        });
+      }
       const created = await this.bidRepository.create({
         tenantId,
         loadId,
@@ -581,6 +593,54 @@ export class LoadBidService {
 
   /** Loadsmart's live bids on a load, newest first — Placement reads the shipper's counters on
    *  them. */
+  /** Placement console v2: one Loadsmart bid with the shipper at a time. Marks every live
+   *  Loadsmart bid on the load Replaced except the one on `keepPartnerBidId` (recordLoadsmartBid
+   *  replaces that one itself); returns the ones replaced. No shipper notice — the new bid's
+   *  LS_N_0067 is the message. */
+  async replaceLiveLoadsmartBids(
+    tenantId: string,
+    loadId: string,
+    actorId: string,
+    keepPartnerBidId: string,
+  ): Promise<LoadBidEntity[]> {
+    const live = await this.bidRepository.listLiveLoadsmart(tenantId, loadId);
+    const replaced = live.filter((bid) => bid.lsPartnerBidId !== keepPartnerBidId);
+    const now = this.now();
+    for (const bid of replaced) {
+      await this.bidRepository.update(bid, {
+        status: 'rejected',
+        decidedAt: now,
+        decidedBy: actorId,
+        rejectionReason: REPLACED_BID_REASON,
+      });
+    }
+    return replaced;
+  }
+
+  /** Placement console v2: the rate agreed with the shipper on a call (LS_N_0137) becomes
+   *  Loadsmart's bid's rate, and any Negotiate price waiting on it is answered by it — so the bid
+   *  can then be accepted on the shipper's behalf. */
+  async setLoadsmartBidRateFromCall(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    bidId: string,
+    rate: string,
+  ): Promise<LoadBidEntity> {
+    const { bid, now } = await this.assertLiveBid(tenantId, loadId, bidId);
+    if (bid.source !== 'loadsmart') throw new ConflictError("This is not Loadsmart's bid");
+    return this.bidRepository.update(bid, {
+      rate,
+      ...(bid.counterStatus === 'pending'
+        ? { counterStatus: 'accepted', counterAnsweredAt: now, counterAnsweredBy: actorId }
+        : {}),
+      rateHistory: [
+        ...(bid.rateHistory ?? []),
+        { at: now.toISOString(), by: actorId, kind: 'call_agreed', rate },
+      ] as never,
+    });
+  }
+
   listLiveLoadsmartBids(tenantId: string, loadId: string): Promise<LoadBidEntity[]> {
     return this.bidRepository.listLiveLoadsmart(tenantId, loadId);
   }

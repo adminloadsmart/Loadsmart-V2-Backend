@@ -275,7 +275,7 @@ export class TransporterReplyActions implements ReplyActions {
       return {
         resolution: 'rejected',
         note: 'kept his bid — reduce alerts stopped',
-        confirmationText: REPLY_TEXTS.bidKept(formatRupees(kept.rate)),
+        confirmationText: REPLY_TEXTS.transporterBidKept(formatRupees(kept.rate)),
       };
     }
 

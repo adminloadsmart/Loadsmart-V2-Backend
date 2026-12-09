@@ -3,24 +3,6 @@ import { SourcingStatus } from './loadsmart.types';
 
 /** Pure Placement rules — no DB/IO; unit-tested in placement-rules.test.ts. */
 
-export interface RosterMember {
-  userId: string;
-  onDuty: boolean;
-  turnOrder: number;
-}
-
-/** "New loads are assigned one by one by round robin across members on duty", resetting at
- *  midnight: the member after the one who got today's last load, or the first in turn order. */
-export function nextOnDuty(
-  roster: RosterMember[],
-  lastAssignedToday: string | null,
-): string | null {
-  const onDuty = roster.filter((member) => member.onDuty).sort((a, b) => a.turnOrder - b.turnOrder);
-  if (!onDuty.length) return null;
-  const last = onDuty.findIndex((member) => member.userId === lastAssignedToday);
-  return onDuty[(last + 1) % onDuty.length].userId;
-}
-
 /** Placement's inbox buckets, in work order. */
 export const PLACEMENT_BUCKETS = [
   'price_due', // no price to the shipper yet

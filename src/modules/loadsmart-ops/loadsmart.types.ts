@@ -147,7 +147,15 @@ export type OnBehalfChannel = (typeof ON_BEHALF_CHANNELS)[number];
 // --- Tracking: call log ---
 
 /** Who Tracking called about a load. */
-export const CALL_CONTACTS = ['driver', 'broker', 'other'] as const;
+export const CALL_CONTACTS = [
+  'driver',
+  'broker',
+  'other',
+  // Placement's Log a call (placement-bidding.ts CALL_PARTIES).
+  'shipper',
+  'shipper_sales',
+  'trucker_sales',
+] as const;
 export type CallContact = (typeof CALL_CONTACTS)[number];
 
 export const CALL_OUTCOMES = [
@@ -159,6 +167,13 @@ export const CALL_OUTCOMES = [
   // Placement's broker calls.
   'not_interested',
   'call_back_later',
+  // Placement console v2 Log a call (placement-bidding.ts).
+  'picked_up',
+  'rate_agreed',
+  'no_change',
+  'revised_rate',
+  'accepted_our_bid',
+  'rejected_our_bid',
 ] as const;
 export type CallOutcome = (typeof CALL_OUTCOMES)[number];
 

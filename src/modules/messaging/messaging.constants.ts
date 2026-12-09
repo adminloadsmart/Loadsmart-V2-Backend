@@ -47,15 +47,18 @@ export const RATE_SUFFIX_MULTIPLIER = 1_000; // "45k", "45 hazar"
 /** The template whose Give rate form (WhatsApp Flow ls_rate_form) is taken on WhatsApp, and the
  *  fields the form returns on submit (load-flow spec §5). */
 export const RATE_REQUEST_TEMPLATE_KEY = 'LS_N_0105';
-/** Every message whose Give rate button opens ls_rate_form: LS_N_0105 (v1, v2) to brokers, and
- *  BID-T1 (v1, v2) / BID-T8 to the shipper's own transporters. */
+/** Every message whose Give rate button opens ls_rate_form: LS_N_0105 (v1, v2) to brokers,
+ *  BID-T1 (v1, v2) / BID-T8 to the shipper's own transporters, and Placement console v2's Reduce
+ *  bid (BID-T5) and Give or update rate (PLC-03 / PLC-04). */
 export const RATE_FORM_TEMPLATE_KEYS: readonly string[] = [
-  'LS_N_0105',
+  RATE_REQUEST_TEMPLATE_KEY,
   'LS_N_0105_V2',
   'BID_T1',
   'BID_T1_V2',
   'BID_T8',
+  'BID_T5',
   'PLC_03',
+  'PLC_04',
 ];
 /** LS_N_0070: its I still want the truck asks for a new memo (ShipperReplyActions). */
 export const MEMO_TIMED_OUT_TEMPLATE_KEY = 'LS_N_0070';
@@ -84,6 +87,13 @@ export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0
  *  DL OCR is built its submit goes to Placement, who enters the DL number and date of birth. */
 export const DRIVER_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0107'];
 export const TRUCK_FORM_FIELDS = { truckNumber: 'truck_no' } as const;
+/** LS_N_0138 Still need it opens ls_new_reporting_form: the new reporting date (YYYY-MM-DD) and
+ *  time (HH:mm, India time). */
+export const NO_TRUCK_TEMPLATE_KEY = 'LS_N_0138';
+export const NEW_REPORTING_FORM_FIELDS = {
+  date: 'reporting_date',
+  time: 'reporting_time',
+} as const;
 
 export const INDIAN_TRUCK_NUMBER_PATTERN = /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/;
 export const INDIAN_MOBILE_PATTERN = /^[6-9]\d{9}$/;
@@ -390,8 +400,9 @@ export const BIDS_ROLLUP_JOB_ID_PREFIX = 'bids-rollup-';
 /** The extra variable LS_N_0069 / MEMO-02 messages carry (not in the template): the memo version
  *  they are for — a tap on an older version is answered "A newer memo has been sent". */
 export const MEMO_ID_VARIABLE = 'memo_id';
-/** A stored (non-template) variable naming the bid a NEG-01 / NEG-02 / NEG-03 message is about, so a
- *  tap on it acts on that bid. */
+/** A stored (non-template) variable naming the bid a message is about: on LS_N_0067 the Loadsmart
+ *  bid it was for (a tap on an older one is told the bid was updated); on NEG-01 / NEG-02 / NEG-03
+ *  the bid a tap acts on. */
 export const BID_ID_VARIABLE = 'bid_id';
 /** A stored variable saying which BID-S2 send this was (`close` or `reminder`). */
 export const BIDDING_STEP_VARIABLE = 'bidding_step';
