@@ -354,6 +354,74 @@ export const TEMPLATE_REGISTRY = {
       { title: 'Reject', action: 'reject' },
     ],
   },
+  // LS_N_0067 v2 (Placement console spec, 30 Nov 2026): Loadsmart's bid with the truck number and
+  // truck type, never the broker; Counter became Negotiate. Sent on WhatsApp and in app, before
+  // the memo (the spec overrides the 23 Nov hold). Until its MSG91 name is set, the approved v1
+  // goes out (its quick reply "Counter" still means Negotiate).
+  LS_N_0067_V2: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'vehicle_no', 'truck_type', 'reporting_time', 'price'],
+    catalogParameterNames: true,
+    sendsBeforeMemo: true,
+    fallbackTemplateKey: 'LS_N_0067',
+    body:
+      "🚛 *Loadsmart's bid for your load*\n\n" +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}* · {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Price: *₹{{price}}*\n\n' +
+      'Accept it, or tap Negotiate to tell us the price you want.',
+    buttons: [
+      { title: 'Accept', action: 'accept' },
+      { title: 'Negotiate', action: 'negotiate' },
+      { title: 'Reject', action: 'reject' },
+    ],
+  },
+  // LS_N_0137 — "Rate agreed on call" (new, Placement console spec): Placement recorded the rate
+  // agreed with the shipper on a call. No reply means confirmed; Not confirmed by me works until he
+  // accepts the memo. WhatsApp and app, before the memo.
+  LS_N_0137: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'vehicle_no', 'price'],
+    catalogParameterNames: true,
+    sendsBeforeMemo: true,
+    body:
+      '📞 *Rate agreed on call*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '💰 Revised rate: *₹{{price}}*\n\n' +
+      'As discussed on call, this is the revised rate. If it is not what you agreed, tap Not confirmed by me.',
+    buttons: [{ title: 'Not confirmed by me', action: 'not_confirmed' }],
+  },
+  // LS_N_0138 — "No truck confirmed yet" (new, Placement console spec): 15 minutes before bidding
+  // closes on a Loadsmart load with no memo accepted. Placed elsewhere ends Loadsmart's work on it;
+  // Still need it opens a form for the new reporting time (ls_new_reporting_form) and reopens
+  // bidding. WhatsApp and app, before the memo.
+  LS_N_0138: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'reporting_time', 'close_time'],
+    catalogParameterNames: true,
+    sendsBeforeMemo: true,
+    body:
+      '⏳ *No truck confirmed yet*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'No truck is confirmed for this load yet. Has it been placed elsewhere, or do you still need it?',
+    buttons: [
+      { title: 'Placed elsewhere', action: 'placed_elsewhere' },
+      { title: 'Still need it', flow: true },
+    ],
+  },
   // LS_N_0103 — bids received on an own-transporter route (MSG91 ls_n_0103_bids_received, named
   // parameters). Real time. Compare bids is a quick reply: it opens the list of bids (session
   // list, then the bid with Accept / Counter / Reject). Sent as a template only outside the
@@ -572,6 +640,41 @@ export const TEMPLATE_REGISTRY = {
       { title: 'Reject memo', action: 'reject' },
     ],
   },
+  // LS_N_0069 v2 (Placement console spec, 30 Nov 2026): the DL number only — "photo in the memo
+  // above" is gone, and the memo PDF never carries the DL photo. Same variables; the approved v1
+  // goes out until v2 has its MSG91 name.
+  LS_N_0069_V2: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'origin',
+      'destination',
+      'vehicle_no',
+      'driver_name',
+      'driver_phone',
+      'dl_no',
+      'price',
+      'expiry_time',
+    ],
+    catalogParameterNames: true,
+    fallbackTemplateKey: 'LS_N_0069',
+    body:
+      '📄 *Your load memo is ready*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '👤 Driver: {{driver_name}}\n' +
+      '📞 Mobile: {{driver_phone}}\n' +
+      '🪪 DL: {{dl_no}}\n' +
+      '💰 Rate: *₹{{price}}*\n\n' +
+      '⏰ Accept by *{{expiry_time}}* to confirm the truck.',
+    headerDocument: true,
+    buttons: [
+      { title: 'Accept memo', action: 'accept' },
+      { title: 'Reject memo', action: 'reject' },
+    ],
+  },
   // MEMO-02 — the shipper rejected the memo: the broker (Loadsmart load) or transporter whose truck
   // was on it is told (MSG91 memo_02_load_not_available, named parameters). Information only.
   // LS_N_0104 — the contracted transporter rejected the indent; the load is open to others (MSG91
@@ -780,6 +883,25 @@ export const TEMPLATE_REGISTRY = {
       'This is the rate for your loading slip. Tap Send driver details to add the driver and DL.',
     buttons: [{ title: 'Send driver details', flow: true }],
   },
+  // LS_N_0107 v2 (Placement console spec, 30 Nov 2026): "Kindly share the driver details for us to
+  // confirm this truck at ₹X", with the truck; Send driver details opens the driver form
+  // (ls_driver_details_form: name, mobile, DL front and back photos). The approved v1 (a typed
+  // reply) goes out until v2 has its MSG91 name. Reminder 15 minutes after.
+  LS_N_0107_V2: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['from_area', 'to_area', 'vehicle_no', 'rate'],
+    catalogParameterNames: true,
+    fallbackTemplateKey: 'LS_N_0107',
+    body:
+      '🚛 *Driver details needed*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n\n' +
+      'Kindly share the driver details for us to confirm this truck at *₹{{rate}}*.',
+    buttons: [{ title: 'Send driver details', flow: true }],
+  },
   // LS_N_0108 — the truck failed its VAHAN check (MSG91 ls_n_0108_truck_check_failed, named
   // parameters) — to the broker on a Loadsmart load, else the transporter. Send new truck opens
   // ls_truck_form; its submit replaces the truck and VAHAN runs again. Replaces the old ls_n_0108.
@@ -862,6 +984,27 @@ export const TEMPLATE_REGISTRY = {
     kind: 'template',
     variables: ['load_id', 'from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
     body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+  },
+  // LS_N_0110 v2 (Placement console spec, 30 Nov 2026): carries the agreed rate — the broker's
+  // written proof for his loading slip — and no load ID (no load ID in any broker message). Sent
+  // only once the shipper accepts the memo; a new memo version sends it again. The approved v1
+  // goes out until v2 has its MSG91 name.
+  LS_N_0110_V2: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['from_area', 'to_area', 'vehicle_no', 'rate', 'reporting_time', 'driver_name'],
+    catalogParameterNames: true,
+    fallbackTemplateKey: 'LS_N_0110',
+    body:
+      '✅ *Vehicle confirmed, send the truck*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '💰 Agreed rate: *₹{{rate}}*\n' +
+      '⏰ Report by: *{{reporting_time}}*\n\n' +
+      'This is the rate for your loading slip. Driver {{driver_name}} has the loading point.',
     buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
   },
   // LS_N_0113 — the load entered In-transit for unloading: the broker (Loadsmart load) or the
@@ -1167,6 +1310,87 @@ export const TEMPLATE_REGISTRY = {
       '🚛 Truck: {{vehicle_no}}\n' +
       '🔎 Issue: {{issue_type}}\n\n' +
       "Your balance is on hold until it's settled. Our team will call you.",
+  },
+
+  // ---- Placement console v2 (spec 30 Nov 2026): broker messages after the rate request. No rate
+  // but the broker's own, no shipper name and no load id; the load travels in the metadata.
+  // BID-T5 — after a new or lower bid, to every broker but the lowest who hasn't locked or kept
+  // his bid. Reduce bid opens the rate form (ls_rate_form, = BID-T6); No, keep my bid → BID-T7.
+  BID_T5: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'bid', 'position', 'min_step', 'cuts_left_text'],
+    catalogParameterNames: true,
+    body:
+      '📉 *Someone has bid lower*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your bid: ₹{{bid}}\n' +
+      '🏅 Your position: *{{position}}*\n\n' +
+      'Someone has given a lower bid than you. Do you want to reduce your bid (by at least ₹{{min_step}}) to get to the lowest position? You can reduce {{cuts_left_text}} on WhatsApp.',
+    buttons: [
+      { title: 'Reduce bid', action: 'give_rate', flow: true },
+      { title: 'No, keep my bid', action: 'keep_bid' },
+    ],
+  },
+  // BID-T8-CALL — the rate Placement logged after a call with the broker (Placement console v2,
+  // spec Q8 / criterion 9; BID-T7 stays the "keep my bid" answer). Not a cut; his written proof is
+  // LS_N_0110 after the memo. Its own key: BID_T8 is the own-transporter nudge (MSG91
+  // bid_t8_rate_request_open). No MSG91 name yet — the send is logged as not configured.
+  BID_T8_CALL: {
+    audience: BROKER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '📞 *Rate noted from our call*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your rate: *₹{{rate}}*\n\n' +
+      'We have noted this rate for the load. We will confirm once the load is placed.',
+  },
+  // PLC-04 — the shipper changed the load while bidding is open, or bidding reopened (Still need it
+  // on LS_N_0138). Bids are not marked stale.
+  PLC_04: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['from_address', 'to_address', 'truck_type', 'reporting_time', 'close_time'],
+    catalogParameterNames: true,
+    body:
+      '🔄 *Load updated*\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'You can give or update your rate.',
+    buttons: [{ title: 'Give or update rate', action: 'give_rate', flow: true }],
+  },
+  // PLC-05 — "Ask the broker": the shipper asked a lower price, so Placement offers the broker
+  // behind Loadsmart's bid a lower rate (the shipper's price less the margin). Never the shipper's
+  // price. Accept moves his bid to this rate; Decline keeps his bid as it is.
+  PLC_05: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'reporting_time', 'current_rate', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '🤝 *Can you do this rate?*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Your bid: ₹{{current_rate}}\n' +
+      '✅ Our offer: *₹{{rate}}*\n\n' +
+      'The load is yours at this rate. Tap Accept to take it, or Decline to keep your bid.',
+    buttons: [
+      { title: 'Accept', action: 'accept' },
+      { title: 'Decline', action: 'reject' },
+    ],
   },
 } as const satisfies Record<string, TemplateDefinition>;
 

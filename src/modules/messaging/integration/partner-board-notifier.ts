@@ -28,8 +28,8 @@ import type { RequirementMessage } from './partner-board.interface';
  * - the shipper asked for quotes: LS_N_0105, the rate request (load-flow spec §13) — full From
  *   and To addresses, truck type, reporting time and when bidding closes, with a Give rate form
  *   and Reject. No rate is sent.
- * - the shipper set a target price: LS_N_0105_RATE_OFFER with the partner rate (margin already
- *   out) and Accept / Negotiate / Reject — kept by user decision 27 Nov 2026.
+ * Placement console v2 (spec 30 Nov 2026, user decision 3 Dec): "No rate is ever sent to a
+ * broker" — every load gets LS_N_0105, target price or not; LS_N_0105_RATE_OFFER is no longer sent.
  * Never throws.
  */
 export class PartnerBoardNotifier implements LoadBoardNotifier {
@@ -155,9 +155,7 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
     if (!partners.length) return [];
     const reportingTime = formatReportingTime(offer.pickupAt);
     // Never the shipper's name or price (Loadsmart's margin is already out of the partner rate).
-    const { templateKey, variables, sessionBodyText } = offer.partnerRate
-      ? rateOfferOf(offer, reportingTime)
-      : rateRequestOf(offer, reportingTime);
+    const { templateKey, variables, sessionBodyText } = rateRequestOf(offer, reportingTime);
     const results: RequirementSendResult[] = [];
     for (const partner of partners) {
       try {
@@ -221,22 +219,5 @@ function rateRequestOf(offer: LoadBoardOffer, reportingTime: string): Requiremen
     templateKey: 'LS_N_0105_V2',
     variables,
     sessionBodyText: renderTemplateBody('LS_N_0105_V2', variables),
-  };
-}
-
-/** LS_N_0105_RATE_OFFER — the partner rate on a load with a target price. */
-function rateOfferOf(offer: LoadBoardOffer, reportingTime: string): RequirementMessage {
-  const variables = {
-    from_area: offer.pickupLabel,
-    to_area: offer.dropLabel,
-    truck_type: offer.truckLabel,
-    weight: formatTonnes(offer.weightTonnes),
-    reporting_time: reportingTime,
-    rate: formatRupees(offer.partnerRate),
-  };
-  return {
-    templateKey: 'LS_N_0105_RATE_OFFER',
-    variables,
-    sessionBodyText: `New load from Loadsmart: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, ${variables.weight} t, reporting ${reportingTime}. Rate ₹${variables.rate}`,
   };
 }

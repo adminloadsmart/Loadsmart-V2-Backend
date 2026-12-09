@@ -27,6 +27,25 @@ import {
 } from '../loads/core/load.validators';
 import { ELR_EDIT_REASONS } from '../loads/elr/load-elr-revision.entity';
 import { booleanString } from '../../shared/validators/boolean-string';
+import { ACTION_COUNTS, MOVE_LOAD_REASONS, QUEUE_TABS, QUEUE_VIEWS } from './placement-status';
+import {
+  CALL_BACK_MINUTES,
+  CALL_PARTIES,
+  CHANGE_TRUCK_REASONS,
+  ChangeTruckReason,
+  EXTEND_MINUTES,
+  EXTEND_REASONS,
+  PLACEMENT_CALL_OUTCOMES,
+  SHIPPER_CALL_OUTCOMES,
+  TRUCK_CANCEL_REASONS,
+  TruckCancelReason,
+} from './placement-bidding';
+import { TIMELINE_FILTERS } from './ls-placement-timeline.service';
+import {
+  FLOOR_APPROVAL_KINDS,
+  FLOOR_APPROVAL_STATUSES,
+  NOT_LOWEST_REASONS,
+} from './placement-offer';
 import {
   CHARGE_PAID_WITH,
   CHARGE_REPLY_TAGS,
@@ -237,7 +256,215 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  placementQueue: z.object({
+    query: z
+      .object({
+        view: z.enum(QUEUE_VIEWS).optional(),
+        tab: z.enum(QUEUE_TABS).optional(),
+        action: z.enum(ACTION_COUNTS).optional(),
+        mine: booleanString.optional(),
+        unclaimed: booleanString.optional(),
+        reportingToday: booleanString.optional(),
+        tenantId: uuid.optional(),
+        fromCity: z.string().trim().min(1).max(100).optional(),
+        toCity: z.string().trim().min(1).max(100).optional(),
+        q: z.string().trim().min(2).max(50).optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
+  }),
+  placementCall: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        party: z.enum(CALL_PARTIES),
+        partnerId: uuid.optional(),
+        contactName: z.string().trim().min(1).max(150).optional(),
+        phone: z.string().trim().min(6).max(20).optional(),
+        outcome: z.enum(PLACEMENT_CALL_OUTCOMES),
+        rate: money.positive().optional(),
+        truckNumber: z.string().trim().min(6).max(20).optional(),
+        notes: z.string().trim().max(1000).optional(),
+        callBackMinutes: z
+          .number()
+          .int()
+          .refine((minutes) => (CALL_BACK_MINUTES as readonly number[]).includes(minutes), {
+            message: 'Call back in 15, 30 or 60 minutes',
+          })
+          .optional(),
+      })
+      .strict()
+      .superRefine((body, ctx) => {
+        if (body.party === 'broker' && !body.partnerId) {
+          ctx.addIssue({ code: 'custom', path: ['partnerId'], message: 'Pick the broker' });
+        }
+      }),
+  }),
+  placementAskBroker: z.object({
+    params: sourcingParams,
+    body: z.object({ rate: money.positive().max(10_000_000).optional() }).strict(),
+  }),
+  placementBrokerAnswer: z.object({
+    params: sourcingParams,
+    body: z.object({ agreed: z.boolean() }).strict(),
+  }),
+  placementMinCut: z.object({
+    params: sourcingParams,
+    body: z.object({ amount: money.positive().max(100_000).nullable() }).strict(),
+  }),
+  placementExtendBidding: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        minutes: z
+          .number()
+          .int()
+          .refine((minutes) => (EXTEND_MINUTES as readonly number[]).includes(minutes), {
+            message: 'Extend by 15, 30, 45 or 60 minutes',
+          }),
+        newReportingAt: z.coerce.date().optional(),
+        reason: z.enum(EXTEND_REASONS),
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  placementSendOffer: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        partnerBidId: uuid,
+        price: money.positive(),
+        notLowestReason: z.enum(NOT_LOWEST_REASONS).optional(),
+        reasonText: z.string().trim().max(500).optional(),
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  placementFloorRequest: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        kind: z.enum(FLOOR_APPROVAL_KINDS),
+        partnerBidId: uuid.optional(),
+        price: money.positive(),
+        note: z.string().trim().min(1).max(1000),
+      })
+      .strict()
+      .superRefine((body, ctx) => {
+        if (body.kind === 'send_bid' && !body.partnerBidId) {
+          ctx.addIssue({ code: 'custom', path: ['partnerBidId'], message: 'Pick the broker bid' });
+        }
+      }),
+  }),
+  placementFloorList: z.object({
+    query: z.object({ status: z.enum(FLOOR_APPROVAL_STATUSES).optional() }).strict(),
+  }),
+  placementFloorDecision: z.object({
+    params: z.object({ approvalId: uuid }),
+    body: z.object({ approved: z.boolean(), note: z.string().trim().max(500).optional() }).strict(),
+  }),
+  placementShipperCall: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        outcome: z.enum(SHIPPER_CALL_OUTCOMES),
+        rate: money.positive().optional(),
+        notes: z.string().trim().max(1000).optional(),
+        contactName: z.string().trim().min(1).max(150).optional(),
+        phone: z.string().trim().min(6).max(20).optional(),
+        callBackMinutes: z
+          .number()
+          .int()
+          .refine((minutes) => (CALL_BACK_MINUTES as readonly number[]).includes(minutes), {
+            message: 'Call back in 15, 30 or 60 minutes',
+          })
+          .optional(),
+      })
+      .strict()
+      .superRefine((body, ctx) => {
+        if (body.outcome === 'revised_rate' && body.rate === undefined) {
+          ctx.addIssue({ code: 'custom', path: ['rate'], message: 'Give the rate agreed' });
+        }
+      }),
+  }),
+  placementTruckCancelled: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        reason: z.enum(
+          TRUCK_CANCEL_REASONS.map((row) => row.code) as [
+            TruckCancelReason,
+            ...TruckCancelReason[],
+          ],
+        ),
+        note: z.string().trim().max(500).optional(),
+        next: z.enum(['new_truck', 'reopen']),
+      })
+      .strict(),
+  }),
+  placementReassign: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        ownerId: uuid.nullable(),
+        reason: z.enum(MOVE_LOAD_REASONS),
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  placementChangeTruck: z.object({
+    params: sourcingParams,
+    body: z
+      .object({
+        reason: z.enum(
+          CHANGE_TRUCK_REASONS.map((row) => row.code) as [
+            ChangeTruckReason,
+            ...ChangeTruckReason[],
+          ],
+        ),
+        note: z.string().trim().max(500).optional(),
+        vehicleNumber: z
+          .string()
+          .trim()
+          .min(6)
+          .max(15)
+          .regex(/^[A-Za-z0-9 ]+$/, 'Truck number is letters and digits only'),
+        keepDriver: z.boolean(),
+      })
+      .strict(),
+  }),
+  placementTimeline: z.object({
+    params: sourcingParams,
+    query: z.object({ filter: z.enum(TIMELINE_FILTERS).optional() }).strict(),
+  }),
+  noTruckAnswer: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        answer: z.enum(['placed_elsewhere', 'still_need_it']),
+        reportingAt: z.coerce.date().optional(),
+      })
+      .strict()
+      .superRefine((body, ctx) => {
+        if (body.answer === 'still_need_it' && !body.reportingAt) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['reportingAt'],
+            message: 'Pick the new reporting time',
+          });
+        }
+      }),
+  }),
+  placementBrokerSearch: z.object({
+    params: sourcingParams,
+    query: z.object({ q: z.string().trim().min(2).max(60) }).strict(),
+  }),
   sourcingBroker: z.object({ params: z.object({ sourcingId: uuid, partnerId: uuid }) }),
+  placementVerifyBidTruck: z.object({
+    params: z.object({ sourcingId: uuid, partnerId: uuid }),
+    body: z.object({ note: z.string().trim().min(1, 'Note what you checked').max(500) }).strict(),
+  }),
   addBrokers: z.object({
     params: sourcingParams,
     // Brokers from the broker master (brokers.brokers), picked together in the Add broker drawer.
@@ -335,9 +562,11 @@ export const loadsmartValidators = {
         dateOfBirth: isoDateSchema,
         // The truck, when the load has none yet or the transporter changes it — checked on VAHAN.
         vehicleNumber: z.string().trim().min(1).max(20).optional(),
-        licenceFrontFileKey: z.string().trim().min(1),
-        licenceBackFileKey: z.string().trim().min(1),
-        rcCopyFileKey: z.string().trim().min(1),
+        // DL front and back: required unless already on file (Edit driver keeps them); the RC
+        // copy is optional — Vahan reads the RC (handover prototype, Enter driver).
+        licenceFrontFileKey: z.string().trim().min(1).optional(),
+        licenceBackFileKey: z.string().trim().min(1).optional(),
+        rcCopyFileKey: z.string().trim().min(1).optional(),
       })
       .strict(),
   }),
@@ -495,8 +724,21 @@ export const loadsmartValidators = {
       .strict(),
   }),
   rerunChecks: z.object({ params: loadParams }),
-  verifyTruckManually: z.object({ params: loadParams, body: manualTruckCheckBody }),
-  verifyDriverManually: z.object({ params: loadParams, body: manualDriverCheckBody }),
+  // Placement console v2: "Verified by hand, which needs a note" (the govt system down or no record).
+  verifyTruckManually: z.object({
+    params: loadParams,
+    body: manualTruckCheckBody.refine((body) => Boolean(body.note?.trim()), {
+      path: ['note'],
+      message: 'Add a note — what you checked by hand',
+    }),
+  }),
+  verifyDriverManually: z.object({
+    params: loadParams,
+    body: manualDriverCheckBody.refine((body) => Boolean(body.note?.trim()), {
+      path: ['note'],
+      message: 'Add a note — what you checked by hand',
+    }),
+  }),
 
   // --- Placement ---
   partnerClaims: z.object({
@@ -541,23 +783,6 @@ export const loadsmartValidators = {
   placementInbox: z.object({
     query: z.object({ mine: booleanString.optional(), tenantId: uuid.optional() }),
   }),
-  saveRoster: z.object({
-    body: z
-      .object({
-        members: z
-          .array(
-            z
-              .object({
-                userId: uuid,
-                onDuty: z.boolean(),
-                turnOrder: z.number().int().min(0).max(1000),
-              })
-              .strict(),
-          )
-          .max(200),
-      })
-      .strict(),
-  }),
   moveOwnerParams: z.object({ params: sourcingParams }),
   setTrackingEta: z.object({
     params: loadParams,
@@ -578,10 +803,24 @@ export const loadsmartValidators = {
   }),
   moveOwner: z.object({
     params: sourcingParams,
-    // `team` says whose owner moves: Placement's (the default) or Tracking's.
+    // `team` says whose owner moves: Placement's (the default) or Tracking's. Placement's Move load
+    // needs a reason (Other with a note) and may send the load back to unclaimed (ownerId null).
     body: z
-      .object({ ownerId: uuid, team: z.enum(['placement', 'tracking']).default('placement') })
-      .strict(),
+      .object({
+        ownerId: uuid.nullable(),
+        team: z.enum(['placement', 'tracking']).default('placement'),
+        reason: z.enum(MOVE_LOAD_REASONS).optional(),
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict()
+      .superRefine((body, ctx) => {
+        if (body.team === 'tracking' && body.ownerId === null) {
+          ctx.addIssue({ code: 'custom', path: ['ownerId'], message: 'Pick the new owner' });
+        }
+        if (body.team === 'placement' && !body.reason) {
+          ctx.addIssue({ code: 'custom', path: ['reason'], message: 'Pick a reason' });
+        }
+      }),
   }),
   markLost: z.object({
     params: sourcingParams,
@@ -591,6 +830,7 @@ export const loadsmartValidators = {
         note: z.string().trim().min(1).max(500).optional(),
         shipperRate: money.optional(),
         brokerRate: money.optional(),
+        winningRate: money.optional(),
       })
       .strict(),
   }),

@@ -9,7 +9,8 @@ import { LoadEntity } from '../loads/entities/load.entity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadBidService } from '../loads/bids/load-bid.service';
-import { bidWindowClosesAt } from '../loads/bids/bid-rules';
+import { BIDDING_CLOSED_MESSAGE, bidWindowClosesAt } from '../loads/bids/bid-rules';
+import { applyRateChange, cutsLeft, PlacementBidSource, RateChange } from './placement-bidding';
 import { LoadMemoService } from '../loads/memo/load-memo.service';
 import { LoadService } from '../loads/core/load.service';
 import { LoadStageService } from '../loads/core/load-stage.service';
@@ -67,6 +68,7 @@ import {
   SendBidInput,
   BrokerCounterInput,
   ShipperCounterView,
+  PlacementBidHook,
 } from './loadsmart.interface';
 import { ResolvedSettings, SettingsReader } from '../settings/settings.types';
 
@@ -341,7 +343,10 @@ export class LsSourcingService extends LsServiceBase {
   markCancelled = async (load: LoadEntity): Promise<void> => {
     const sourcing = await this.repository.sourcings.findOneBy({ loadId: load.id });
     if (!sourcing || sourcing.status === 'lost' || sourcing.status === 'cancelled') return;
-    await this.repository.updateSourcing(sourcing.id, { status: 'cancelled' });
+    await this.repository.updateSourcing(sourcing.id, {
+      status: 'cancelled',
+      placementStatus: 'cancelled',
+    });
     await this.loadActivityService.record(
       load.tenantId,
       load.id,
@@ -421,13 +426,18 @@ export class LsSourcingService extends LsServiceBase {
       partnerRate === null ? null : String(partnerRate),
     );
     const lane = await this.checkBrokersOnLane(offer, posting);
+    // Placement console step 1: the load lands in To send, unclaimed — or No broker matched when
+    // the match found no broker on its lane and truck type.
+    const placementStatus = lane.matched > 0 ? 'to_send' : 'no_broker_matched';
+    const placed = await this.repository.updateSourcing(updated.id, { placementStatus });
     await this.step(updated, actorId, 'posted_on_load_board', 'LS_SOURCING_APPROVED', {
       marginPercent,
       partnerTargetRate: partnerRate,
       brokersOnLane: lane.matched,
       brokersOnWhatsapp: lane.onWhatsapp,
+      placementStatus,
     });
-    return updated;
+    return placed;
   }
 
   /** "Send requirement" (spec step 4): the WhatsApp requirement — the LS_N_0105 rate request
@@ -497,6 +507,7 @@ export class LsSourcingService extends LsServiceBase {
       }
       const updated = await this.repository.updateSourcing(sourcingId, {
         status: 'cancelled',
+        placementStatus: 'cancelled',
         rejectionReason: reason,
         approvedBy: actorId,
       });
@@ -595,6 +606,80 @@ export class LsSourcingService extends LsServiceBase {
     return this.savePartnerBid(null, sourcingId, { ...input, channel: 'whatsapp' });
   }
 
+  /** A rate Placement agreed with the broker on a call (Log a call): saved as his bid with source
+   *  Call — no truck needed, never a cut, nothing confirmed on WhatsApp here (BID-T8 goes from
+   *  the bidding hook). A truck number given on the call is checked on Vahan. */
+  async recordCallRate(
+    actorId: string,
+    sourcingId: string,
+    input: { partnerId: string; rate: number; vehicleNumber?: string; note?: string },
+  ): Promise<PartnerBidView> {
+    return this.savePartnerBid(actorId, sourcingId, { ...input, channel: 'phone' });
+  }
+
+  /** "No, keep my bid" on BID-T5: no more position messages to him on this load. */
+  async keepPartnerBid(sourcingId: string, partnerId: string): Promise<boolean> {
+    const result = await this.repository.partnerBids.update(
+      { sourcingId, partnerId, status: 'received' },
+      { kept: true },
+    );
+    return Boolean(result.affected);
+  }
+
+  /** The load as broker messages describe it (labels, addresses, reporting and close times). */
+  async boardOfferFor(sourcingId: string): Promise<LoadBoardOffer> {
+    const sourcing = await this.assertSourcing(sourcingId);
+    const posting = sourcing.load.postingId
+      ? await this.repository.findPosting(sourcing.tenantId, sourcing.load.postingId)
+      : null;
+    return boardOfferOf(sourcing, sourcing.load, posting, null);
+  }
+
+  /** The brokers on this load's lane (lane-matching), with how each matched. */
+  async laneMatchesFor(sourcingId: string) {
+    if (!this.brokerMatcher) return [];
+    const sourcing = await this.assertSourcing(sourcingId);
+    const posting = sourcing.load.postingId
+      ? await this.repository.findPosting(sourcing.tenantId, sourcing.load.postingId)
+      : null;
+    return this.brokerMatcher.matchBrokers(routeOf(posting?.pickupAddress, posting?.dropAddress));
+  }
+
+  /** When brokers' bidding closes on this load; null without a posting. */
+  async biddingClosesAt(sourcing: LsSourcingEntity): Promise<Date | null> {
+    const posting = sourcing.load.postingId
+      ? await this.repository.findPosting(sourcing.tenantId, sourcing.load.postingId)
+      : null;
+    return posting
+      ? bidWindowClosesAt({
+          sentAt: posting.createdAt,
+          reportingAt: posting.pickupAt,
+          extraMinutes: posting.bidWindowExtraMinutes,
+        })
+      : null;
+  }
+
+  /** Placement console v2: ranking, position messages and alerts after a bid is saved. */
+  private bidHook?: PlacementBidHook;
+
+  setPlacementBidHook(hook: PlacementBidHook): void {
+    this.bidHook = hook;
+  }
+
+  /** Runs the bid hook; a failure there is logged and never undoes the bid. */
+  private async safeBidHook<T>(
+    run: (hook: PlacementBidHook) => Promise<T>,
+    fallback: T,
+  ): Promise<T> {
+    if (!this.bidHook) return fallback;
+    try {
+      return await run(this.bidHook);
+    } catch (error) {
+      console.error('[placement] bid hook failed', error);
+      return fallback;
+    }
+  }
+
   /** The partner's live bid on a board load, if any. */
   findLivePartnerBid(sourcingId: string, partnerId: string): Promise<LsPartnerBidEntity | null> {
     return this.repository.partnerBids.findOneBy({ sourcingId, partnerId, status: 'received' });
@@ -656,6 +741,36 @@ export class LsSourcingService extends LsServiceBase {
           "This load is priced per tonne but has no weight, so the broker's trip rate can't be used",
         );
       }
+      // Placement console v2 bidding rules: no bid once bidding has closed (1 h before reporting,
+      // later if extended); a WhatsApp change after the first bid is a cut, and the 4th change is
+      // refused (the bid is locked). A rate Placement records after a call is never a cut.
+      const source: PlacementBidSource = input.channel === 'whatsapp' ? 'whatsapp' : 'call';
+      const live =
+        response === 'bid'
+          ? await this.repository.partnerBids.findOneBy({
+              sourcingId,
+              partnerId: input.partnerId,
+              status: 'received',
+            })
+          : null;
+      let change: RateChange | null = null;
+      if (response === 'bid' && rate !== null) {
+        const closesAt = await this.biddingClosesAt(sourcing);
+        if (closesAt && this.now() >= closesAt) {
+          throw new ConflictError(BIDDING_CLOSED_MESSAGE, { reason: 'bidding_closed' });
+        }
+        change = applyRateChange(
+          live ? { rate: Number(live.rate), cutsUsed: live.cutsUsed, locked: live.locked } : null,
+          rate,
+          source,
+        );
+        if (change.refused) {
+          throw new ConflictError(
+            'This bid is locked after 3 cuts — Loadsmart will call about it',
+            { reason: 'bid_locked' },
+          );
+        }
+      }
       // A truck already on a live trip (any tenant) can't be offered — refused here, before the
       // history row and the VAHAN call, rather than only later when the driver is named.
       // The truck is checked on VAHAN before anything is saved: a truck VAHAN fails (not found,
@@ -703,13 +818,19 @@ export class LsSourcingService extends LsServiceBase {
           response: { id: history.id, response, channel: history.channel, note: history.note },
         } as PartnerBidView;
       }
-      if (rate === null) throw new ValidationError('A bid needs a rate');
+      if (rate === null || !change || change.refused) {
+        throw new ValidationError('A bid needs a rate');
+      }
 
-      const live = await this.repository.partnerBids.findOneBy({
-        sourcingId,
-        partnerId: input.partnerId,
-        status: 'received',
-      });
+      // Ranks before this bid — who was lowest decides who gets BID-T5 after it.
+      const before = await this.safeBidHook((hook) => hook.positions(sourcingId), []);
+      const bidState = {
+        source,
+        cutsUsed: change.cutsUsed,
+        locked: change.locked,
+        // A broker who cuts again is back in the race: position messages resume.
+        ...(change.isCut ? { kept: false } : {}),
+      };
       const saved = live
         ? await this.repository.partnerBids.save({
             ...live,
@@ -717,6 +838,7 @@ export class LsSourcingService extends LsServiceBase {
             vehicleNumber: vehicleNumber ?? live.vehicleNumber,
             truckVerified: vehicleNumber ? truckVerified : live.truckVerified,
             enteredBy: actorId,
+            ...bidState,
           })
         : await this.repository.partnerBids.save(
             this.repository.partnerBids.create({
@@ -726,6 +848,7 @@ export class LsSourcingService extends LsServiceBase {
               vehicleNumber,
               truckVerified,
               enteredBy: actorId,
+              ...bidState,
             }),
           );
       await this.step(sourcing, actorId, 'partner_bid', 'LS_PARTNER_BID_RECORDED', {
@@ -735,8 +858,22 @@ export class LsSourcingService extends LsServiceBase {
         tripRate: input.rate,
         vehicleNumber,
         truckVerified,
+        source,
+        cutsUsed: change.cutsUsed,
+        locked: change.locked,
       });
-      return this.partnerBidView({ ...saved, partner }, sourcing, history.channel);
+      // Re-rank, then BID-T5 / BID-T8 and the new-lowest alert. Never undoes the bid.
+      await this.safeBidHook(
+        (hook) => hook.afterBid(sourcingId, partner.id, source, before),
+        undefined,
+      );
+      return {
+        ...this.partnerBidView({ ...saved, partner }, sourcing, history.channel),
+        source,
+        cutsUsed: change.cutsUsed,
+        cutsLeft: cutsLeft(change.cutsUsed),
+        locked: change.locked,
+      };
     } catch (error) {
       rethrow(error, 'Failed to record the partner bid');
     }
@@ -817,10 +954,12 @@ export class LsSourcingService extends LsServiceBase {
   }
 
   /** The broker-counter fields on a partner bid, cleared. */
-  private static readonly NO_BROKER_COUNTER = {
+  static readonly NO_BROKER_COUNTER = {
     brokerCounterRate: null,
     brokerCounterSentAt: null,
     brokerCounterSentBy: null,
+    brokerCounterAnswer: null,
+    brokerCounterAnsweredAt: null,
   };
 
   /** The shipper countered one of Loadsmart's bids — the step goes on the timeline for
@@ -861,7 +1000,10 @@ export class LsSourcingService extends LsServiceBase {
     const stillLive = await this.bidService.listLiveLoadsmartBids(sourcing.tenantId, load.id);
     const updated = stillLive.length
       ? sourcing
-      : await this.repository.updateSourcing(sourcing.id, { status: 'posted' });
+      : await this.repository.updateSourcing(sourcing.id, {
+          status: 'posted',
+          placementStatus: 'collecting_bids',
+        });
     await this.step(
       updated,
       bid.decidedBy ?? sourcing.bidSentBy!,
@@ -1179,7 +1321,8 @@ export class LsSourcingService extends LsServiceBase {
     sourcing: LsSourcingEntity,
     partnerBid: LsPartnerBidEntity,
     tripRate: number,
-    actorId: string,
+    actorId: string | null,
+    channel: 'manual_entry' | 'phone' | 'whatsapp' = 'manual_entry',
   ): Promise<LsPartnerBidEntity> {
     const rate = tripToLoadRate(
       tripRate,
@@ -1196,13 +1339,71 @@ export class LsSourcingService extends LsServiceBase {
         partnerId: partnerBid.partnerId,
         response: 'bid',
         rate: String(rate),
-        channel: 'manual_entry',
+        channel,
         note: "Agreed to the shipper's counter",
         vehicleNumber: null,
         enteredBy: actorId,
       }),
     );
     return saved;
+  }
+
+  /** "Ask the broker" answered (Placement console v2): the broker behind Loadsmart's bid agreed
+   *  to Placement's lower rate — his bid moves to it, with the change in his history — or
+   *  declined. From his PLC-05 tap (`channel` whatsapp, no actor) or Placement after a call.
+   *  Null when no offer of Placement's waits on him. */
+  async answerBrokerCounter(
+    sourcingId: string,
+    partnerId: string,
+    agreed: boolean,
+    actorId: string | null,
+    channel: 'phone' | 'whatsapp',
+  ): Promise<{ rate: number; agreed: boolean } | null> {
+    const sourcing = await this.assertSourcing(sourcingId);
+    const partnerBid = await this.repository.partnerBids.findOne({
+      where: { sourcingId, partnerId, status: In(['received', 'sent']) },
+      relations: { partner: true },
+    });
+    if (!partnerBid?.brokerCounterRate || !partnerBid.brokerCounterSentAt) return null;
+    if (partnerBid.brokerCounterAnswer) return null;
+    const rate = Number(partnerBid.brokerCounterRate);
+    const now = this.now();
+    const current = agreed
+      ? await this.reviseBrokerRateForCounter(sourcing, partnerBid, rate, actorId, channel)
+      : partnerBid;
+    await this.repository.partnerBids.update(
+      { id: current.id },
+      { brokerCounterAnswer: agreed ? 'agreed' : 'declined', brokerCounterAnsweredAt: now },
+    );
+    await this.step(
+      sourcing,
+      actorId,
+      agreed ? 'broker.counter_agreed' : 'broker.counter_declined',
+      'LS_PARTNER_BID_RECORDED',
+      { partnerId, partnerName: partnerBid.partner?.name ?? null, rate, channel },
+    );
+    return { rate, agreed };
+  }
+
+  /** PLC-05's Accept / Decline from WhatsApp, by load: null when no offer waits on him. */
+  async answerBrokerCounterFromWhatsapp(
+    loadId: string,
+    partnerId: string,
+    agreed: boolean,
+  ): Promise<{ rate: number; agreed: boolean; loadCode: string } | null> {
+    const sourcing = await this.repository.sourcings.findOne({
+      where: { loadId },
+      relations: { load: true },
+    });
+    if (!sourcing) return null;
+    const answered = await this.answerBrokerCounter(
+      sourcing.id,
+      partnerId,
+      agreed,
+      null,
+      'whatsapp',
+    );
+    return answered ? { ...answered, loadCode: sourcing.load.code } : null;
   }
 
   /** "Send to shipper" for several broker bids at once — each goes as its own Loadsmart bid,
@@ -1236,7 +1437,13 @@ export class LsSourcingService extends LsServiceBase {
    *  can have several with the shipper at once; sending the same broker bid again replaces only
    *  its own earlier price. Priced at the margin unless Placement sets the price; under 5% needs
    *  the negotiation note. */
-  async sendBid(actorId: string, sourcingId: string, input: SendBidInput): Promise<LoadBidEntity> {
+  async sendBid(
+    actorId: string,
+    sourcingId: string,
+    input: SendBidInput,
+    /** Placement console v2 checks the margin floor (with Super Admin's approval) itself. */
+    options: { floorChecked?: boolean } = {},
+  ): Promise<LoadBidEntity> {
     try {
       const sourcing = await this.assertSourcing(sourcingId);
       if (sourcing.status !== 'posted' && sourcing.status !== 'bid_sent') {
@@ -1273,7 +1480,9 @@ export class LsSourcingService extends LsServiceBase {
             );
       const price = typedPrice ?? shipperPriceFor(partnerRate, Number(sourcing.marginPercent));
       const margin = effectiveMarginPercent(price, partnerRate);
-      const error = marginError(margin, MIN_MARGIN_PERCENT, input.negotiationNote);
+      const error = options.floorChecked
+        ? null
+        : marginError(margin, MIN_MARGIN_PERCENT, input.negotiationNote);
       if (error) throw new ConflictError(`${bid.partner.name}: ${error}`);
 
       const loadBid = await this.bidService.recordLoadsmartBid(
@@ -1296,6 +1505,7 @@ export class LsSourcingService extends LsServiceBase {
       // The sourcing keeps the latest price sent; the accepted bid's price replaces it on win.
       const updated = await this.repository.updateSourcing(sourcingId, {
         status: 'bid_sent',
+        placementStatus: 'with_shipper',
         shipperPrice: String(price),
         effectiveMarginPercent: String(margin),
         negotiationNote: input.negotiationNote ?? sourcing.negotiationNote,
@@ -1325,6 +1535,7 @@ export class LsSourcingService extends LsServiceBase {
     await this.repository.markOtherPartnerBidsLost(sourcing.id, partnerBid.id);
     const updated = await this.repository.updateSourcing(sourcing.id, {
       status: 'won',
+      placementStatus: 'truck_and_driver',
       partnerId: partnerBid.partnerId,
       partnerBidId: partnerBid.id,
       partnerRate: partnerBid.rate,
@@ -1355,9 +1566,12 @@ export class LsSourcingService extends LsServiceBase {
       { sourcingId: sourcing.id, status: In(['won', 'lost']) },
       { status: 'received', ...LsSourcingService.NO_BROKER_COUNTER },
     );
-    // The driver papers went with the rejected truck: the next pick names its own.
+    // The driver papers went with the rejected truck: the next pick names its own. Placement
+    // console spec: "A memo rejected by the shipper sets the status back to Collecting bids. Bids
+    // already in stay as they are."
     const updated = await this.repository.updateSourcing(sourcing.id, {
       status: 'bid_sent',
+      placementStatus: 'collecting_bids',
       partnerId: null,
       partnerBidId: null,
       partnerRate: null,
@@ -1400,7 +1614,7 @@ export class LsSourcingService extends LsServiceBase {
     if (!sourcing || !['pending_approval', 'posted', 'bid_sent', 'won'].includes(sourcing.status)) {
       return;
     }
-    await this.repository.updateSourcing(sourcing.id, { status: 'lost' });
+    await this.repository.updateSourcing(sourcing.id, { status: 'lost', placementStatus: 'lost' });
     await this.loadActivityService.record(
       load.tenantId,
       load.id,
@@ -1447,14 +1661,21 @@ export class LsSourcingService extends LsServiceBase {
     actorId: string,
     loadId: string,
     input: NameDriverInput & {
-      licenceFrontFileKey: string;
-      licenceBackFileKey: string;
-      rcCopyFileKey: string;
+      licenceFrontFileKey?: string;
+      licenceBackFileKey?: string;
+      rcCopyFileKey?: string;
     },
   ) {
     try {
       const sourcing = await this.assertWonLoad(loadId);
       const { licenceFrontFileKey, licenceBackFileKey, rcCopyFileKey, ...driver } = input;
+      // "DL front and back photos": needed with a new driver, kept when only details change.
+      if (
+        !(licenceFrontFileKey ?? sourcing.licenceFrontFileKey) ||
+        !(licenceBackFileKey ?? sourcing.licenceBackFileKey)
+      ) {
+        throw new ValidationError('Add the DL front and back photos');
+      }
       // A driver / truck that will be refused (on another live trip, licence and mobile of two
       // different drivers) is refused before the papers are stored.
       await this.memoService.precheckDriver(sourcing.tenantId, loadId, driver);
@@ -1617,6 +1838,34 @@ export class LsSourcingService extends LsServiceBase {
   }
 
   /** VAHAN is down for the truck on a Loadsmart load — the Admin team verifies it by hand. */
+  /** "Send load memo" / "Resend memo" — Placement sends the memo on a Loadsmart load. */
+  async sendLoadsmartMemo(actorId: string, loadId: string) {
+    const sourcing = await this.assertWonLoad(loadId);
+    return this.memoService.sendForLoadsmart(sourcing.tenantId, actorId, loadId);
+  }
+
+  /** "Change truck" — the same broker and rate, a new truck (VAHAN runs) and the same driver or a
+   *  new one. The broker's bid carries the new truck too. */
+  async changeTruck(
+    actorId: string,
+    loadId: string,
+    input: { vehicleNumber: string; keepDriver: boolean },
+  ): Promise<NameDriverResult> {
+    const sourcing = await this.assertWonLoad(loadId);
+    const result = await this.memoService.changeTruck(sourcing.tenantId, actorId, loadId, input);
+    if (sourcing.partnerBidId) {
+      const status = result.checks.truck?.status;
+      await this.repository.partnerBids.update(
+        { id: sourcing.partnerBidId },
+        {
+          vehicleNumber: input.vehicleNumber.replace(/\s+/g, '').toUpperCase(),
+          truckVerified: status === 'passed' ? true : status === 'failed' ? false : null,
+        },
+      );
+    }
+    return result;
+  }
+
   async verifyTruckManually(actorId: string, loadId: string, input: ManualTruckCheckInput) {
     const sourcing = await this.assertWonLoad(loadId);
     return this.memoService.verifyTruckManually(sourcing.tenantId, actorId, loadId, input, true);
@@ -1632,7 +1881,16 @@ export class LsSourcingService extends LsServiceBase {
   /** "Shipper accepted on a call → mark confirmed" — Placement records the memo acceptance. */
   async confirmMemoOnCall(actorId: string, loadId: string, input: AcceptMemoInput) {
     const sourcing = await this.assertWonLoad(loadId);
+    // Placement console v2: "Needs a logged call with the shipper on this load first."
+    await this.confirmMemoGuard?.(loadId);
     return this.memoService.accept(sourcing.tenantId, actorId, loadId, input, 'ls_team');
+  }
+
+  /** Placement console v2 — what Mark confirmed by shipper needs first (LsPlacementMemoService). */
+  private confirmMemoGuard?: (loadId: string) => Promise<void>;
+
+  setConfirmMemoGuard(guard: (loadId: string) => Promise<void>): void {
+    this.confirmMemoGuard = guard;
   }
 
   // --- 13–22 · Tracking team, papers, charges, trucker advance -----------------------------

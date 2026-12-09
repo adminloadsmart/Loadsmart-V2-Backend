@@ -18,6 +18,7 @@ import { istDateOf } from '../../loads/verification/verification-rules';
 import { LoadEvent, LoadEventNotifier } from '../../notifications/notifications.interface';
 import { SettingsReader } from '../../settings/settings.types';
 import {
+  BID_ID_VARIABLE,
   BIDS_ROLLUP_INTERVAL_MS,
   LOADSMART_CUSTOMER_LABEL,
   TRANSPORTER_ID_VARIABLE,
@@ -44,7 +45,6 @@ import {
   TEMPLATE_VALUE_NOT_GIVEN,
   TRACKING_CODE_PENDING,
   WHATSAPP_ANSWERABLE_LOAD_STATUSES,
-  BID_ID_VARIABLE,
   BIDDING_STEP_VARIABLE,
   COUNTER_OFFER_REMINDER_AFTER_MS,
   DRIVER_FORM_REMINDER_AFTER_MS,
@@ -439,14 +439,9 @@ export class LoadPartyWhatsapp {
       if (!partner) return;
       await this.send(
         notice,
-        'LS_N_0107',
+        'LS_N_0107_V2',
         this.partnerRecipient(partner.contact),
-        {
-          from_area: notice.origin,
-          to_area: notice.destination,
-          vehicle_no: valueOr(bid.vehicleNumber),
-          rate: formatRupees(partner.partnerRate),
-        },
+        driverDetailsVariables(notice, load, partner.partnerRate, bid.vehicleNumber),
         { once: true },
       );
       // The form reminder, 15 minutes on, if the driver details are still not in.
@@ -457,6 +452,24 @@ export class LoadPartyWhatsapp {
       return;
     }
     await this.rateAcceptedToTransporter(notice, bid.rate);
+  }
+
+  /** LS_N_0107 again — Placement's Remind broker, or 15 minutes after the award with no driver yet
+   *  (Placement console v2). */
+  private async driverDetailsReminder(tenantId: string, loadId: string): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load?.awardedBidId || load.driverName) return;
+    const bid = await this.store.findBid(tenantId, load.awardedBidId);
+    if (bid?.source !== 'loadsmart') return;
+    const partner = await this.store.findLoadPartner(loadId);
+    if (!partner) return;
+    await this.send(
+      notice,
+      'LS_N_0107_V2',
+      this.partnerRecipient(partner.contact),
+      driverDetailsVariables(notice, load, partner.partnerRate, bid.vehicleNumber),
+    );
   }
 
   /** LS_N_0121 on an indent: the contracted transporter accepted it (Bids received, indent). */
@@ -539,16 +552,19 @@ export class LoadPartyWhatsapp {
       if (!partner) return;
       await this.send(
         notice,
-        'LS_N_0110',
+        'LS_N_0110_V2',
         this.partnerRecipient(partner.contact),
         {
-          load_id: load.code,
           from_area: notice.origin,
           to_area: notice.destination,
           vehicle_no: valueOr(load.vehicleNumber),
+          // The agreed rate: the broker's written proof for his loading slip.
+          rate: formatRupees(partner.partnerRate),
           reporting_time: reportingTime,
           driver_name: valueOr(load.driverName),
           load_uuid: load.id,
+          // v1's only (it is the fallback until v2 is approved).
+          load_id: load.code,
         },
         { once: true },
       );
@@ -582,6 +598,17 @@ export class LoadPartyWhatsapp {
       },
       { once: true },
     );
+    // Placement console spec: "Shipper accepts an own transporter's memo: the load closes for
+    // Loadsmart; brokers get LS_N_0109" — every broker who bid to Loadsmart on it.
+    for (const bidder of await this.store.listPartnerBidders(loadId)) {
+      await this.send(
+        notice,
+        'LS_N_0109',
+        this.partnerRecipient(bidder),
+        { from_area: notice.origin, to_area: notice.destination },
+        { once: true },
+      );
+    }
   }
 
   /** NEG-03: the shipper turned down a transporter's bid (or his price in a negotiation) — that
@@ -1050,6 +1077,20 @@ export class LoadPartyWhatsapp {
         return this.bidsReceived(notice.tenantId, notice.loadId, notice.bidId);
       case 'loadsmart_bid_sent':
         return this.loadsmartBidSent(notice.tenantId, notice.loadId, notice.bidId);
+      case 'no_truck_yet':
+        return this.noTruckYet(notice.tenantId, notice.loadId, notice.reportingAt, notice.closesAt);
+      case 'truck_cancelled':
+        // The driver hears LS_N_0133 from the 'trip_cancelled' notice (TruckCancellationService).
+        return;
+      case 'driver_details_reminder':
+        return this.driverDetailsReminder(notice.tenantId, notice.loadId);
+      case 'call_rate_agreed':
+        return this.callRateAgreed(
+          notice.tenantId,
+          notice.loadId,
+          notice.price,
+          notice.vehicleNumber,
+        );
       case 'check_failed':
         return this.checkFailed(notice.tenantId, notice.loadId, notice.failures);
     }
@@ -1208,13 +1249,56 @@ export class LoadPartyWhatsapp {
     if (!bid.vehicleNumber || bid.truckVerified === false) return;
     const user = await this.postedBy(notice);
     if (!user) return;
-    await this.send(notice, 'LS_N_0067', this.shipperRecipient(user), {
+    // v2 (truck number, Negotiate); the approved v1 goes out until v2 has its MSG91 name.
+    await this.send(notice, 'LS_N_0067_V2', this.shipperRecipient(user), {
       origin: notice.origin,
       destination: notice.destination,
-      vehicle_no: bid.vehicleNumber,
+      vehicle_no: valueOr(bid.vehicleNumber),
       truck_type: notice.truckLabel,
       reporting_time: formatReportingTime(notice.reportingAt),
       price: formatRupees(bid.rate),
+      // Not in the template: which bid it was, so a tap after a revised bid is told so.
+      [BID_ID_VARIABLE]: bidId,
+    });
+  }
+
+  /** LS_N_0138: no truck confirmed yet — to the shipper user who posted the load; Placed elsewhere
+   *  / Still need it answer it (ShipperReplyActions). */
+  private async noTruckYet(
+    tenantId: string,
+    loadId: string,
+    reportingAt: Date,
+    closesAt: Date,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    if (!notice) return;
+    const user = await this.postedBy(notice);
+    if (!user) return;
+    await this.send(notice, 'LS_N_0138', this.shipperRecipient(user), {
+      origin: notice.origin,
+      destination: notice.destination,
+      reporting_time: formatReportingTime(reportingAt),
+      close_time: formatReportingTime(closesAt),
+    });
+  }
+
+  /** LS_N_0137: the rate Placement recorded after a call with the shipper, to the user who posted
+   *  the load. Not confirmed by me disputes it (ShipperReplyActions). */
+  private async callRateAgreed(
+    tenantId: string,
+    loadId: string,
+    price: string,
+    vehicleNumber: string | null,
+  ): Promise<void> {
+    const notice = await this.store.findLoad(tenantId, loadId);
+    if (!notice) return;
+    const user = await this.postedBy(notice);
+    if (!user) return;
+    await this.send(notice, 'LS_N_0137', this.shipperRecipient(user), {
+      origin: notice.origin,
+      destination: notice.destination,
+      vehicle_no: valueOr(vehicleNumber),
+      price: formatRupees(price),
     });
   }
 
@@ -1291,7 +1375,7 @@ export class LoadPartyWhatsapp {
     for (const user of users) {
       await this.send(
         notice,
-        'LS_N_0069',
+        'LS_N_0069_V2',
         { kind: 'shipper_user', refId: user.id, name: user.name, phone: user.phone },
         variables,
         { headerDocument },
@@ -1645,4 +1729,19 @@ export class LoadPartyWhatsapp {
       phone: transporter.phone,
     };
   }
+}
+
+/** LS_N_0107 v2's variables, plus v1's (`rate`, `from_area`, `to_area` are shared). */
+function driverDetailsVariables(
+  notice: { origin: string; destination: string },
+  load: { vehicleNumber: string | null },
+  partnerRate: string | null,
+  bidVehicleNumber: string | null,
+): Record<string, string> {
+  return {
+    from_area: notice.origin,
+    to_area: notice.destination,
+    vehicle_no: valueOr(bidVehicleNumber ?? load.vehicleNumber),
+    rate: formatRupees(partnerRate),
+  };
 }

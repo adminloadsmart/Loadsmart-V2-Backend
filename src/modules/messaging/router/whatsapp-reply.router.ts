@@ -11,6 +11,7 @@ import {
   MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
   MEMO_ID_VARIABLE,
+  NO_TRUCK_TEMPLATE_KEY,
   RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
@@ -39,6 +40,7 @@ import {
   loadCodesIn,
   parsePriceForm,
   parseRateForm,
+  parseNewReportingForm,
   parseTruckForm,
   parsePaymentForm,
   parseReceiverForm,
@@ -415,6 +417,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
+    const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
     const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
     const isPaymentForm = templateKey === PAYMENT_FORM_TEMPLATE_KEY;
@@ -426,7 +429,8 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         !isNewTruckForm &&
         !isReceiverForm &&
         !isDriverForm &&
-        !isPaymentForm)
+        !isPaymentForm &&
+        !isNewReportingForm)
     ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
@@ -436,6 +440,13 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isNewReportingForm && context) {
+      // LS_N_0138 Still need it: the new reporting time reopens bidding.
+      const outcome: ActionOutcome = this.actions.applyStillNeedIt
+        ? await this.actions.applyStillNeedIt(context, parseNewReportingForm(inbound.flowResponse))
+        : { resolution: 'needs_review', note: 'Still need it is not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+    }
     if (isPriceForm && context) {
       // LS_N_0067 Negotiate: the price in the form is the shipper's counter to Loadsmart's bid.
       const price = parsePriceForm(inbound.flowResponse);

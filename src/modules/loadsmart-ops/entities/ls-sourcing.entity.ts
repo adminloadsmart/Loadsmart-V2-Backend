@@ -11,6 +11,7 @@ import {
 } from 'typeorm';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { SOURCING_STATUSES, SourcingStatus } from '../loadsmart.types';
+import { PLACEMENT_STATUSES, PlacementStatus } from '../placement-status';
 import { LsPartnerEntity } from './ls-partner.entity';
 
 /**
@@ -20,6 +21,7 @@ import { LsPartnerEntity } from './ls-partner.entity';
  */
 @Entity({ schema: 'loads', name: 'ls_sourcings' })
 @Index('ls_sourcings_status_idx', ['status'])
+@Index('ls_sourcings_placement_status_idx', ['placementStatus'])
 export class LsSourcingEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -37,6 +39,21 @@ export class LsSourcingEntity {
 
   @Column({ type: 'enum', enum: [...SOURCING_STATUSES], default: 'pending_approval' })
   status!: SourcingStatus;
+
+  /** Placement's own status (placement-status.ts): one queue bucket and next step each. Written
+   *  through LsServiceBase.movePlacement, which records the event. */
+  @Column({
+    name: 'placement_status',
+    type: 'enum',
+    enum: [...PLACEMENT_STATUSES],
+    default: 'to_send',
+  })
+  placementStatus!: PlacementStatus;
+
+  /** The minimum cut Placement set for this load; null: ₹500 or 2% of the broker's previous rate,
+   *  whichever is lower. */
+  @Column({ name: 'min_cut_amount', type: 'numeric', precision: 12, scale: 2, nullable: true })
+  minCutAmount!: string | null;
 
   @Column({ name: 'margin_percent', type: 'numeric', precision: 5, scale: 2 })
   marginPercent!: string;
@@ -121,7 +138,7 @@ export class LsSourcingEntity {
   @Column({ name: 'original_pod_tracking_number', type: 'varchar', length: 100, nullable: true })
   originalPodTrackingNumber!: string | null;
 
-  /** The Placement member who owns the load (round robin, or moved by Super Admin). */
+  /** The Placement member who owns the load: claimed by themselves, or moved by Super Admin. */
   @Column({ name: 'placement_owner_id', type: 'uuid', nullable: true })
   placementOwnerId!: string | null;
 
@@ -160,6 +177,34 @@ export class LsSourcingEntity {
 
   @Column({ name: 'requirement_sent_count', type: 'integer', default: 0 })
   requirementSentCount!: number;
+
+  /** Placement timers already fired on this load (placement-bidding.ts timerKey → when), so each
+   *  fires once. */
+  @Column({ name: 'placement_timers', type: 'jsonb', default: () => "'{}'" })
+  placementTimers!: Record<string, string>;
+
+  /** The rate agreed with the shipper on a call (LS_N_0137), in the load's basis. It counts as
+   *  his acceptance; he can dispute it until he accepts the memo. */
+  @Column({ name: 'call_rate', type: 'numeric', precision: 12, scale: 2, nullable: true })
+  callRate!: string | null;
+
+  @Column({ name: 'call_rate_at', type: 'timestamptz', nullable: true })
+  callRateAt!: Date | null;
+
+  /** He tapped Not confirmed by me (before accepting the memo). */
+  @Column({ name: 'call_rate_disputed_at', type: 'timestamptz', nullable: true })
+  callRateDisputedAt!: Date | null;
+
+  /** Recreated: the truck was cancelled after the memo and the load went back to To send. The tag
+   *  stays (doc §14.21), with the earlier broker and the reason. */
+  @Column({ name: 'recreated_at', type: 'timestamptz', nullable: true })
+  recreatedAt!: Date | null;
+
+  @Column({ name: 'recreated_reason', type: 'varchar', length: 200, nullable: true })
+  recreatedReason!: string | null;
+
+  @Column({ name: 'recreated_partner_name', type: 'varchar', length: 200, nullable: true })
+  recreatedPartnerName!: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
