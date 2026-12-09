@@ -480,6 +480,19 @@ export function buildContainer(dataSource: DataSource): Container {
         step: context.step ?? EWAY_BILL_ALERT_STEPS[0].step,
       });
     },
+    // LS_N_0078 — the shipper users' WhatsApp (ls_n_0078_charge_to_approve).
+    async (tenantId, context) => {
+      await loadNotices.notify({
+        kind: 'charge_to_approve',
+        tenantId,
+        loadId: context.loadId,
+        chargeId: context.chargeId,
+        step: context.step,
+        chargeHead: context.chargeHead ?? 'Charge',
+        amount: context.amount ?? '0',
+        remark: context.remark ?? null,
+      });
+    },
   );
   const notificationTriggerWorker = createNotificationTriggerWorker(
     notifyByType,
@@ -536,6 +549,8 @@ export function buildContainer(dataSource: DataSource): Container {
       ),
       // Load events (load-alerts.ts) — read the load at send time; null once no longer relevant.
       'load.eway_bill_expiry': loadAlertResolvers.ewayBillExpiry,
+      // LS_N_0078 — a charge waits for the shipper (at once, 6 hours, the next day).
+      'load.charge_to_approve': loadAlertResolvers.chargeToApprove,
       'load.pod_uploaded': loadAlertResolvers.podUploaded,
       // LS_N_0039 POD still pending (trip-timing sweep) / LS_N_0040 rejected / LS_N_0041 verified.
       'load.pod_pending': loadAlertResolvers.podPending,
@@ -567,6 +582,9 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0091 — Receivables tapped Remind shipper on a due or overdue invoice.
       'load.payment_reminder': loadAlertResolvers.paymentReminder,
       'load.payment_overdue_reminder': loadAlertResolvers.paymentReminder,
+      // LS_N_0079 — the carrier advance is paid; the shipper owes its advance.
+      'load.ls_advance_due': loadAlertResolvers.loadsmartAdvanceDue,
+      'load.ls_advance_overdue': loadAlertResolvers.loadsmartAdvanceDue,
       // LS_N_0093 — Receivables matched a payment (advance or invoice) on a Loadsmart load.
       'load.payment_matched': loadAlertResolvers.paymentMatched,
       'load.upload_pod': loadAlertResolvers.uploadPod,
@@ -599,6 +617,9 @@ export function buildContainer(dataSource: DataSource): Container {
       'load.memo_expiring': loadAlertResolvers.memoToAccept,
       'load.memo_timed_out': loadAlertResolvers.memoTimedOut,
       'load.indent_rejected': loadAlertResolvers.indentRejected,
+      'load.driver_changed': loadAlertResolvers.driverChanged,
+      // LS_N_0076 (in app) — the e-LR is ready.
+      'load.elr_ready': loadAlertResolvers.elrReady,
       'load.indent_accepted': loadAlertResolvers.indentAccepted,
       'load.truck_assigned': loadAlertResolvers.truckAssigned,
       'load.trip_started': loadAlertResolvers.tripStarted,
@@ -693,6 +714,10 @@ export function buildContainer(dataSource: DataSource): Container {
     // Placement console v2: the memo's status and alerts on the console.
     await loadsmart.placementMemo.onLoadEvent(event);
   };
+  const onLoadEvent = async (event: Parameters<typeof notifyLoadEventInApp>[0]) => {
+    await notifyLoadEventInApp(event);
+    await loadNotices.onLoadEvent(event);
+  };
   const loads = createLoadsModule(dataSource, {
     auditService: audit.service,
     authService: auth.service,
@@ -735,6 +760,7 @@ export function buildContainer(dataSource: DataSource): Container {
   const laneMatching = createLaneMatchingModule(dataSource);
   loads.loadPosting.postingService.setTransporterMatcher(laneMatching.laneMatchService);
   const loadsmart = createLoadsmartOpsModule(dataSource, {
+    loadingArrivalService: loads.loadingArrivalService,
     brokerMatcher: laneMatching.laneMatchService,
     auditService: audit.service,
     storageService: storage.service,
@@ -744,6 +770,7 @@ export function buildContainer(dataSource: DataSource): Container {
     loadStageService: loads.loadStageService,
     loadBidService: loads.loadBidService,
     loadMemoService: loads.loadMemoService,
+    truckCancellationService: loads.truckCancellationService,
     loadVerificationService: loads.loadVerificationService,
     loadPaymentService: loads.loadPaymentService,
     postingHooks: loads.postingHooks,
@@ -756,8 +783,8 @@ export function buildContainer(dataSource: DataSource): Container {
     placesService: places.service,
     trackingClient,
     loadCancelService: loads.loadCancelService,
-    truckCancellationService: loads.truckCancellationService,
     partyNotifier: loadNotices.notify,
+    onLoadEvent,
     notificationTriggers: notifications.triggers,
   });
   ewayBillRiskHook.notify = loadsmart.notifyEwayBillAtRisk;
@@ -772,9 +799,6 @@ export function buildContainer(dataSource: DataSource): Container {
   );
   loadsmart.placementBidding.setNoTruckNotifier((event) =>
     notifyLoadEventInApp({ kind: 'no_truck_yet', at: new Date(), ...event }),
-  );
-  loadsmart.placementMemo.setTruckCancelledNotifier((event) =>
-    notifyLoadEventInApp({ kind: 'truck_cancelled', at: new Date(), ...event }),
   );
   loads.loadCancelService.setShipperNotifier((event) =>
     notifyLoadEventInApp({ kind: 'load_cancelled', at: new Date(), ...event }),
@@ -795,11 +819,14 @@ export function buildContainer(dataSource: DataSource): Container {
     partnerBoard: loadsmart.sourcingService,
     memos: loads.loadMemoService,
     shipperBids: loads.loadBidService,
+    shipperCharges: loadsmart.shipperService,
     driverDocuments: loads.whatsappResubmissionService,
     receiverContacts: loads.loadService,
     // LS_N_0137 Not confirmed by me; LS_N_0138 Placed elsewhere / Still need it (Placement v2).
     callRates: loadsmart.placementOffer,
     noTruck: loadsmart.placementBidding,
+    // LS_N_0074 — Not reached and the papers form act as the app's buttons do.
+    loadingArrivals: loads.loadingArrivalService,
     // LS_N_0091 — the WhatsApp payment form reports the payment like the app's Record payment.
     paymentReports: {
       reportInvoicePayment: async (input) => {
@@ -830,6 +857,37 @@ export function buildContainer(dataSource: DataSource): Container {
         // The payment is for what is open on the invoice; the form's amount is only compared.
         return { amountDue: Number(payment.amount) };
       },
+      // LS_N_0079 — the shipper's advance, reported like the app's Record advance (pending until
+      // Receivables matches it against the bank).
+      reportAdvancePayment: async (input) => {
+        const proofFile = input.proof
+          ? await storage.service.uploadTenantFile(
+              input.tenantId,
+              input.actorId,
+              {
+                purpose: 'loads/payment-proof',
+                fileName: input.proof.fileName,
+                mimeType: input.proof.mimeType,
+                sizeBytes: input.proof.bytes.length,
+              },
+              input.proof.bytes,
+            )
+          : null;
+        await loads.loadPaymentService.recordAdvance(
+          input.tenantId,
+          input.actorId,
+          ORG_ADMIN_ROLE,
+          input.loadId,
+          {
+            amount: input.amount,
+            utrReference: input.utrReference,
+            paymentMode: 'neft',
+            account: 'Reported on WhatsApp',
+            proofFileKey: proofFile?.key,
+            paymentDate: istDateOf(new Date()),
+          },
+        );
+      },
     },
   });
   // The memo's and bids' WhatsApp notices also raise Placement's alerts (check failed, memo
@@ -852,6 +910,7 @@ export function buildContainer(dataSource: DataSource): Container {
   loads.tripCancelledNotifier.setPartyNotifier(loadNotices.notify);
   // LS_N_0131 — "Delivery point" on WhatsApp for a driver not on the app.
   loads.deliveryPointNotifier.setPartyNotifier(loadNotices.notify);
+  loads.papersApprovedNotifier.setPartyNotifier(loadNotices.notify);
   loadNotices
     .schedule()
     .catch((error) => console.error('Failed to register the WhatsApp follow-up schedule', error));

@@ -78,27 +78,9 @@ export class LsPlacementMemoService extends LsServiceBase {
   }
 
   private truckCancellation?: Pick<TruckCancellationService, 'cancel'>;
-  /** LS_N_0100 in app, via the notifications module. */
-  private truckCancelledInApp?: (event: {
-    tenantId: string;
-    loadId: string;
-    vehicleNumber: string | null;
-    next: 'new_truck' | 'reopen';
-  }) => Promise<void>;
 
   setTruckCancellation(service: Pick<TruckCancellationService, 'cancel'>): void {
     this.truckCancellation = service;
-  }
-
-  setTruckCancelledNotifier(
-    notifier: (event: {
-      tenantId: string;
-      loadId: string;
-      vehicleNumber: string | null;
-      next: 'new_truck' | 'reopen';
-    }) => Promise<void>,
-  ): void {
-    this.truckCancelledInApp = notifier;
   }
 
   // --- Truck cancelled (ADM-PLC-029) -------------------------------------------------------
@@ -186,12 +168,6 @@ export class LsPlacementMemoService extends LsServiceBase {
         tenantId: sourcing.tenantId,
         loadId: load.id,
         ...truck,
-      });
-      await this.truckCancelledInApp?.({
-        tenantId: sourcing.tenantId,
-        loadId: load.id,
-        vehicleNumber: truck.vehicleNumber,
-        next: input.next,
       });
       // "Tracking is told and the trip stops."
       const notice = {

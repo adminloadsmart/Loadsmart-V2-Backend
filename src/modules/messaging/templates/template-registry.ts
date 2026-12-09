@@ -242,6 +242,24 @@ export const TEMPLATE_REGISTRY = {
       'Your rate for this load is still pending.',
     buttons: RATE_REQUEST_BUTTONS,
   },
+  // BID-T4 — a bid or a reduction was saved: the confirmation to its bidder. A session message
+  // when his 24-hour window is open (it follows his form), else this template. It never states a
+  // position. At 0 reductions left `reductions_left` carries "Your bid is now locked." (MSG91
+  // bid_t4_bid_received, named parameters).
+  BID_T4: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'bid', 'reductions_left'],
+    catalogParameterNames: true,
+    body:
+      '📊 *Your bid is in*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your bid: ₹{{bid}}\n' +
+      '🔁 Reductions left: {{reductions_left}}\n\n' +
+      "If someone bids lower, we'll tell you your position.",
+  },
   // The rate offer for a load with a target price (Accept / Negotiate / Reject) — kept by user
   // decision 27 Nov 2026 (load-flow spec C20); MSG91 ls_n_0105, named parameters.
   LS_N_0105_RATE_OFFER: {
@@ -677,6 +695,23 @@ export const TEMPLATE_REGISTRY = {
   },
   // MEMO-02 — the shipper rejected the memo: the broker (Loadsmart load) or transporter whose truck
   // was on it is told (MSG91 memo_02_load_not_available, named parameters). Information only.
+  // LS_N_0100 — Placement marked the truck cancelled on a Loadsmart load: every shipper user (MSG91
+  // ls_n_0100_truck_cancelled, named parameters; replaces the old ls_n_0100). Once per
+  // cancellation; no button (View load is in the app). The last sentence is fixed: when the load
+  // goes back to Created the sheet's "We're finding a new truck." is only in the app card.
+  LS_N_0100: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['load_ref', 'vehicle_no'],
+    catalogParameterNames: true,
+    body:
+      '❌ *Truck cancelled*\n\n' +
+      '📦 Load: {{load_ref}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n\n' +
+      "The transporter cancelled this truck. We're arranging another and will send a new load memo.",
+  },
   // LS_N_0104 — the contracted transporter rejected the indent; the load is open to others (MSG91
   // ls_n_0104_indent_rejected, named parameters, no button). Replaces the old ls_n_0104. The
   // artifact sends it on WhatsApp ("P2 Action", WhatsApp + in app; user, 2 Dec): an action, and
@@ -759,6 +794,25 @@ export const TEMPLATE_REGISTRY = {
     headerDocument: true,
     buttons: [{ title: 'Record payment', flow: true }],
   },
+  // LS_N_0079 — Payables recorded the carrier advance paid on a Loadsmart load: every shipper user
+  // is asked to pay Loadsmart's advance (MSG91 ls_n_0079_advance_due, named parameters; replaces
+  // the old ls_n_0079 — it must not be sent). Record payment opens ls_payment_form (amount, UTR,
+  // proof). Sent on creation and on each Remind shipper tap.
+  LS_N_0079: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'amount', 'due_date'],
+    catalogParameterNames: true,
+    body:
+      '💰 *Advance due*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '💰 Amount: ₹{{amount}}\n' +
+      '⏰ Due by: {{due_date}}\n\n' +
+      'After paying, share the UTR so we can match it.',
+    buttons: [{ title: 'Record payment', flow: true }],
+  },
   // LS_N_0081 — In-transit for unloading with no unloading contact or appointment: every shipper
   // user is asked for the receiver (MSG91 ls_n_0081_add_receiver, named parameters; replaces the
   // old ls_n_0081). Add contact opens ls_receiver_form (receiver_name, receiver_phone); its submit
@@ -796,6 +850,29 @@ export const TEMPLATE_REGISTRY = {
       '📄 E-way bill ends: {{ewb_expiry}}\n' +
       '⏰ Reaches {{destination}}: {{eta}}\n\n' +
       'Please extend it to avoid a fine.',
+  },
+  // LS_N_0078 — Tracking added a charge the shipper master does not pre-approve: every shipper user
+  // on the account, at once, after 6 hours and the next day while it is still pending. MSG91
+  // ls_n_0078_charge_to_approve, named parameters (replaces the old ls_n_0078). Approve charge
+  // approves it for the shipper (Super Admin's check follows); Raise query asks for the question.
+  LS_N_0078: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['load_ref', 'charge_head', 'amount', 'remark'],
+    catalogParameterNames: true,
+    body:
+      '🧾 *Charge to approve*\n\n' +
+      '📦 Load: {{load_ref}}\n' +
+      '🏷️ Head: {{charge_head}}\n' +
+      '💰 Amount: ₹{{amount}}\n' +
+      '📝 Reason: {{remark}}\n\n' +
+      'Please approve it or raise a query.',
+    buttons: [
+      { title: 'Approve charge', action: 'accept' },
+      { title: 'Raise query', action: 'raise_query' },
+    ],
   },
   LS_N_0070: {
     audience: ['shipper_user'],
@@ -977,14 +1054,40 @@ export const TEMPLATE_REGISTRY = {
       'Tap Send details to add them.',
     buttons: [{ title: 'Send details', flow: true }],
   },
+  // LS_N_0111 — the Loadsmart load is Loaded and has no loading slip: the broker is asked for a
+  // photo of it, and again after 2 h (MSG91 ls_n_0111_send_loading_slip, named parameters; replaces
+  // the old ls_n_0111 — it must not be sent). No button: the photo reply lands in the load's chat
+  // thread and Tracking attaches it. The load id is in the message metadata only, not the text.
+  LS_N_0111: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'from_area', 'to_area', 'vehicle_no'],
+    catalogParameterNames: true,
+    body:
+      '📄 *Send the loading slip*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}} is loaded\n\n' +
+      'Send a photo of the loading slip here to get your advance.',
+  },
   LS_N_0110: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
-    body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    variables: ['from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
+    catalogParameterNames: true,
+    // No load ID in the text (brokers know a load by route and truck). Track truck →
+    // https://loadsmart.in/track/{{1}}, {{1}} = the tracking code.
+    body:
+      '✅ *Confirmed, send the truck*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '⏰ Report by: {{reporting_time}}\n\n' +
+      'Driver {{driver_name}} has the loading point.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
   // LS_N_0110 v2 (Placement console spec, 30 Nov 2026): carries the agreed rate — the broker's
   // written proof for his loading slip — and no load ID (no load ID in any broker message). Sent
@@ -1005,7 +1108,7 @@ export const TEMPLATE_REGISTRY = {
       '💰 Agreed rate: *₹{{rate}}*\n' +
       '⏰ Report by: *{{reporting_time}}*\n\n' +
       'This is the rate for your loading slip. Driver {{driver_name}} has the loading point.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
   // LS_N_0113 — the load entered In-transit for unloading: the broker (Loadsmart load) or the
   // transporter (own transporter, indent) with the truck gets the live link, once (MSG91
@@ -1131,24 +1234,90 @@ export const TEMPLATE_REGISTRY = {
       { title: 'Get driver app', url: true, urlVariable: 'driver_app_id' },
     ],
   },
+  // LS_N_0074 — a Loadsmart load's truck reached the loading point (10 minutes in the geofence, or
+  // marked reached): every shipper user, once (MSG91 ls_n_0074_reached_loading, named parameters;
+  // replaces the old ls_n_0074 — it must not be sent). Upload papers opens ls_papers_form
+  // (1208938151700050, screen INVOICE); Not reached disputes the arrival.
+  LS_N_0074: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['vehicle_no', 'loading_point'],
+    catalogParameterNames: true,
+    body:
+      '📍 *Truck reached the loading point*\n\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '🏭 At: {{loading_point}}\n\n' +
+      '📄 Next, send the goods invoice, e-way bill and LR, or ask us for an e-LR.',
+    buttons: [
+      { title: 'Not reached', action: 'not_reached' },
+      { title: 'Upload papers', flow: true },
+    ],
+  },
+  // LS_N_0076 — Tracking issued the e-LR on a Loadsmart load (or edited it): every shipper user gets
+  // the e-LR PDF as the header (MSG91 ls_n_0076_elr_ready, named parameters; replaces the old
+  // ls_n_0076 — it must not be sent). No button: the PDF is attached. Once per e-LR revision.
+  LS_N_0076: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['lr_no', 'vehicle_no'],
+    catalogParameterNames: true,
+    body:
+      '📄 *Your e-LR is ready*\n\n' +
+      '🧾 e-LR: {{lr_no}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n\n' +
+      'The e-LR is attached. Print it and give it to the driver before the truck leaves.',
+    headerDocument: true,
+  },
+  // LS_N_0130 — Tracking approved the loading papers on a Loadsmart load (MSG91
+  // ls_n_0130_papers_approved, named parameters; replaces the old ls_n_0130 — it must not be sent).
+  // Get directions → https://www.google.com/maps/dir/?api=1&destination={{1}}. Only when the driver
+  // isn't on the driver app (the app gets the push).
   LS_N_0130: {
     audience: ['driver'],
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
     variables: ['vehicle_no', 'destination'],
-    body: 'Papers approved for truck {{vehicle_no}}. You can leave for {{destination}} now.',
-    // Static CTA: the approved template's button links to https://www.loadsmart.in/ and takes no
-    // parameter (sending one fails with "Button at index 0 of type Url does not require parameters").
-    buttons: [{ title: 'Get directions', url: true }],
+    catalogParameterNames: true,
+    body:
+      '✅ *Papers approved*\n\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📍 Go to: {{destination}}\n\n' +
+      'You can leave now. Tap Get directions to open the route in Google Maps.',
+    buttons: [{ title: 'Get directions', url: true, urlVariable: 'directions_destination' }],
   },
+  // LS_N_0112 — Loadsmart paid its partner (advance, charge or balance): the broker gets the payment
+  // advice PDF as the header, one per payment (MSG91 ls_n_0112_payment_sent_broker, named
+  // parameters; replaces the old ls_n_0112 — it must not be sent). No button, no load id in the text.
   LS_N_0112: {
     audience: BROKER,
     intent: 'update',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'vehicle_no', 'payment_head', 'net_amount', 'tds_amount', 'utr'],
-    body: 'Payment sent for load {{load_id}}, truck {{vehicle_no}}. {{payment_head}}: ₹{{net_amount}} after ₹{{tds_amount}} TDS. UTR {{utr}}. The payment proof is attached.',
+    variables: [
+      'lr_no',
+      'from_area',
+      'to_area',
+      'vehicle_no',
+      'payment_head',
+      'net_amount',
+      'tds_amount',
+      'utr',
+    ],
+    catalogParameterNames: true,
+    body:
+      '💸 *Payment sent*\n\n' +
+      '🧾 LR: {{lr_no}}\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '🏷️ {{payment_head}}: ₹{{net_amount}}\n' +
+      '🧾 TDS: ₹{{tds_amount}}\n' +
+      '🔢 UTR: {{utr}}\n\n' +
+      'The payment advice from Loadsmart is attached.',
     headerDocument: true,
   },
   // LS_N_0126 — the shipper recorded the advance or the final payment to its own transporter
@@ -1202,31 +1371,55 @@ export const TEMPLATE_REGISTRY = {
       '📝 Reason: {{reject_reason}}\n\n' +
       'Please send it again here.',
   },
+  // LS_N_0115 — new template ls_n_0115_send_original_pod (replaces the old ls_n_0115; seeded by
+  // LoadFlowTemplateIds). No load ID in the text: brokers know a load by its route and truck.
   LS_N_0115: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'pod_due_date'],
-    body: 'Load {{load_id}} is delivered. Send the original POD to Loadsmart, Mohali by {{pod_due_date}}. After that, ₹100 a day comes off your balance.',
+    variables: ['lr_no', 'from_area', 'to_area', 'vehicle_no', 'pod_due_date'],
+    body:
+      '📬 *Send the original POD*\n\n' +
+      '🧾 LR: *{{lr_no}}*\n' +
+      '📍 {{from_area}} → {{to_area}}, delivered\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '📍 Send to: Loadsmart, Mohali\n' +
+      '⏰ By: {{pod_due_date}}\n\n' +
+      'After that, ₹100 a day comes off your balance.',
     buttons: [{ title: 'Sent by courier' }, { title: 'Bringing it' }],
   },
+  // LS_N_0116 — new template ls_n_0116_pod_late_penalty (replaces the old ls_n_0116; seeded by
+  // LoadFlowTemplateIds). No load ID in the text; it travels in the message metadata only.
   LS_N_0116: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'penalty_amount'],
-    body: 'The original POD for load {{load_id}} is late. ₹100 a day now comes off your balance, ₹{{penalty_amount}} so far. Please send it today.',
+    variables: ['lr_no', 'from_area', 'to_area', 'vehicle_no', 'penalty_amount'],
+    body:
+      '⚠️ *Original POD is late*\n\n' +
+      '🧾 LR: *{{lr_no}}*\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '💰 Penalty so far: ₹{{penalty_amount}}\n\n' +
+      '₹100 a day now comes off your balance. Please send it today.',
     buttons: [{ title: 'Sent by courier' }],
   },
+  // LS_N_0117 — new template ls_n_0117_original_pod_received (replaces the old ls_n_0117; seeded by
+  // LoadFlowTemplateIds). No load ID in the text; it travels in the message metadata only.
   LS_N_0117: {
     audience: BROKER,
     intent: 'update',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id'],
-    body: "We've received the original POD for load {{load_id}}. Your balance payment is in process.",
+    variables: ['lr_no', 'from_area', 'to_area', 'vehicle_no'],
+    body:
+      '✅ *Original POD received*\n\n' +
+      '🧾 LR: *{{lr_no}}*\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n\n' +
+      'Your balance payment is in process.',
   },
   // LS_N_0124 — the shipper's side uploaded the POD (own transporter, indent). MSG91
   // ls_n_0124_pod_received_transporter, named parameters; replaces the old ls_n_0124.
@@ -1269,7 +1462,12 @@ export const TEMPLATE_REGISTRY = {
     category: 'UTILITY',
     kind: 'template',
     variables: ['shipper_name', 'origin', 'destination'],
-    body: 'The load from {{shipper_name}}, {{origin}} to {{destination}}, is now closed. Thanks for your rate.',
+    catalogParameterNames: true,
+    body:
+      '📭 *Truck requirement closed*\n\n' +
+      '🏢 {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n\n' +
+      'The truck requirement for this load has been closed. Thank you.',
   },
   LS_N_0109: {
     audience: BROKER,
@@ -1277,7 +1475,11 @@ export const TEMPLATE_REGISTRY = {
     category: 'UTILITY',
     kind: 'template',
     variables: ['from_area', 'to_area'],
-    body: "The load {{from_area}} to {{to_area}} is now filled. Thanks for your rate. We'll send you more loads on this route.",
+    catalogParameterNames: true,
+    body:
+      '📭 *Truck requirement closed*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n\n' +
+      'The truck requirement for this load has been closed. Thank you.',
   },
   LS_N_0092: {
     audience: ['shipper_user'],
@@ -1314,21 +1516,23 @@ export const TEMPLATE_REGISTRY = {
 
   // ---- Placement console v2 (spec 30 Nov 2026): broker messages after the rate request. No rate
   // but the broker's own, no shipper name and no load id; the load travels in the metadata.
-  // BID-T5 — after a new or lower bid, to every broker but the lowest who hasn't locked or kept
-  // his bid. Reduce bid opens the rate form (ls_rate_form, = BID-T6); No, keep my bid → BID-T7.
+  // BID-T5 — after a new or lower bid, to every bidder but the lowest who hasn't locked or kept
+  // his bid: brokers (Placement console v2) and own transporters (load-flow spec §13). Reduce bid
+  // opens the form (ls_price_form = BID-T6, `max_allowed` handed in); No, keep my bid → BID-T7.
+  // The live copy, user decision 9 Dec (spec C2). MSG91 bid_t5_position_update.
   BID_T5: {
-    audience: BROKER,
+    audience: [...BROKER, ...TRANSPORTER],
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['origin', 'destination', 'bid', 'position', 'min_step', 'cuts_left_text'],
+    variables: ['origin', 'destination', 'bid', 'position', 'min_step'],
     catalogParameterNames: true,
     body:
       '📉 *Someone has bid lower*\n\n' +
       '📍 {{origin}} → {{destination}}\n' +
       '💰 Your bid: ₹{{bid}}\n' +
-      '🏅 Your position: *{{position}}*\n\n' +
-      'Someone has given a lower bid than you. Do you want to reduce your bid (by at least ₹{{min_step}}) to get to the lowest position? You can reduce {{cuts_left_text}} on WhatsApp.',
+      '🏅 Your position: {{position}}\n\n' +
+      'Someone has given a lower bid than you. Do you want to reduce your bid (by at least ₹{{min_step}}) to get to the lowest position?',
     buttons: [
       { title: 'Reduce bid', action: 'give_rate', flow: true },
       { title: 'No, keep my bid', action: 'keep_bid' },

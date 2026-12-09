@@ -11,6 +11,7 @@ import {
   PRICE_FORM_FIELDS,
   RATE_FORM_FIELDS,
   RECEIVER_FORM_FIELDS,
+  PAPERS_FORM_FIELDS,
   PAYMENT_FORM_FIELDS,
   TRUCK_FORM_FIELDS,
   RATE_SUFFIX_MULTIPLIER,
@@ -20,6 +21,7 @@ import {
   OFFER_ACTIONS,
   OfferAction,
   RateFormReply,
+  LoadingPapersFormReply,
   PaymentFormReply,
   ReceiverFormReply,
   ReplyValueKind,
@@ -326,6 +328,22 @@ function mediaRefOf(value: unknown): string | null {
     }
   }
   return null;
+}
+
+/** The papers form's answer (WhatsApp Flow ls_papers_form, LS_N_0074). */
+export function parseLoadingPapersForm(
+  response: Record<string, unknown> | null,
+): LoadingPapersFormReply {
+  const ticked = response?.[PAPERS_FORM_FIELDS.elr];
+  const requestElr = Array.isArray(ticked)
+    ? ticked.length > 0
+    : ticked === true || ticked === 'true' || ticked === 'yes';
+  return {
+    invoiceRef: mediaRefOf(response?.[PAPERS_FORM_FIELDS.invoice]),
+    ewayBillRef: mediaRefOf(response?.[PAPERS_FORM_FIELDS.ewayBill]),
+    lrRef: mediaRefOf(response?.[PAPERS_FORM_FIELDS.lr]),
+    requestElr,
+  };
 }
 
 /** The payment form's answer (WhatsApp Flow ls_payment_form, LS_N_0091): the amount in rupees

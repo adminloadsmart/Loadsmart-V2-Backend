@@ -1,3 +1,4 @@
+import { LoadingArrivalService } from '../arrival/loading-arrival.service';
 import { Request, Response } from 'express';
 import {
   AddTransporterChargeInput,
@@ -48,6 +49,7 @@ export class LoadsController {
     private readonly loadPaymentService: LoadPaymentService,
     private readonly loadActivityService: LoadActivityService,
     private readonly loadChargeService: LoadChargeService,
+    private readonly loadingArrivalService: LoadingArrivalService,
   ) {}
 
   // --- Requisitions ---
@@ -211,6 +213,28 @@ export class LoadsController {
     );
     respond(res, load);
   };
+
+  /** LS_N_0074 Not reached — the arrival is flagged Disputed and Tracking is asked to call. */
+  disputeArrival = async (req: Request<LoadParams>, res: Response) =>
+    respond(
+      res,
+      await this.loadingArrivalService.disputeArrival(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadId,
+      ),
+    );
+
+  /** LS_N_0074 Request e-LR — Loadsmart issues the LR instead of the shipper uploading one. */
+  requestElr = async (req: Request<LoadParams>, res: Response) =>
+    respond(
+      res,
+      await this.loadingArrivalService.requestElr(
+        requireTenantId(req),
+        req.user!.id,
+        req.params.loadId,
+      ),
+    );
 
   uploadTransporterInvoice = async (req: Request<LoadParams>, res: Response) => {
     const load = await this.loadService.uploadTransporterInvoice(

@@ -111,6 +111,9 @@ class FakeBoard implements PartnerBoardGateway {
   async wonLoadsAwaitingDriver(partnerIds: string[]) {
     return partnerIds.includes('partner-A') ? this.won : [];
   }
+  async wonLoadsAwaitingSlip(_partnerIds: string[]) {
+    return [] as LoadBoardOffer[];
+  }
   driverCalls: string[] = [];
   driverChecks: PartnerDriverChecks = {
     clear: false,

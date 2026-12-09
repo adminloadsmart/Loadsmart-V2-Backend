@@ -14,6 +14,7 @@ import { renderElrPdf } from './elr-pdf';
 import { ElrEditInput, ElrInput, GeneratedElr } from '../utils/elr.interface';
 import { ElrAction, LoadElrRevisionEntity } from './load-elr-revision.entity';
 import { ElrSeriesEntity } from './elr-series.entity';
+import type { LoadEventNotifier } from '../../notifications/notifications.interface';
 
 /** The one e-LR series across Loadsmart (loads.elr_series). */
 const ELR_SERIES = 'loadsmart';
@@ -177,6 +178,12 @@ export class ElrService {
   /** Set by the loads module: the driver account behind a mobile number
    *  (tracking-source.hook.ts createDriverAccountMatcher). */
   private matchDriverAccount?: DriverAccountMatcher;
+  private onLoadEvent?: LoadEventNotifier;
+
+  /** LS_N_0076 — the shipper hears when Tracking issues the e-LR, and again when it is edited. */
+  setLoadEventNotifier(notifier: LoadEventNotifier): void {
+    this.onLoadEvent = notifier;
+  }
 
   setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
     this.matchDriverAccount = matcher;
@@ -281,7 +288,7 @@ export class ElrService {
       { ...fields, elrDocumentFileKey: file.key, updatedBy: actorId },
       { userId: actorId, source: 'console' },
     );
-    await this.saveRevision(tenantId, load.id, elrNumber, actorId, {
+    const revisionNumber = await this.saveRevision(tenantId, load.id, elrNumber, actorId, {
       ...revision,
       changes: { ...fields } as Record<string, unknown>,
       fileKey: file.key,
@@ -313,6 +320,20 @@ export class ElrService {
     const closed = this.stageService
       ? await this.stageService.closeIfReady(tenantId, actorId, updated)
       : updated;
+    // LS_N_0076 — a failed notice must not undo an e-LR that is already issued.
+    try {
+      await this.onLoadEvent?.({
+        kind: 'elr_issued',
+        tenantId,
+        loadId: load.id,
+        elrNumber,
+        revision: revisionNumber,
+        fileKey: file.key,
+        at: this.now(),
+      });
+    } catch (error) {
+      console.warn(`[loads] LS_N_0076 for load ${load.id} failed`, error);
+    }
     return { load: closed, elrNumber, downloadUrl };
   }
 
@@ -322,20 +343,22 @@ export class ElrService {
     elrNumber: string,
     actorId: string,
     data: Pick<LoadElrRevisionEntity, 'action' | 'reason' | 'note' | 'changes' | 'fileKey'>,
-  ): Promise<void> {
+  ): Promise<number> {
     const last = await this.revisions.findOne({
       where: { tenantId, loadId },
       order: { revision: 'DESC' },
     });
+    const revision = (last?.revision ?? 0) + 1;
     await this.revisions.save(
       this.revisions.create({
         tenantId,
         loadId,
         elrNumber,
-        revision: (last?.revision ?? 0) + 1,
+        revision,
         createdBy: actorId,
         ...data,
       }),
     );
+    return revision;
   }
 }

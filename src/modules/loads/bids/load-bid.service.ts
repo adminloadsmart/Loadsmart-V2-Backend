@@ -49,6 +49,9 @@ import {
   TRUCK_UNAVAILABLE_ROUTE_CHANGE_REASON,
   TRUCK_CLEARED,
 } from '../memo/load-memo.constants';
+import { BidReductionResult } from './reduction/bid-reduction.interface';
+import { DEFAULT_MIN_BID_STEP_RUPEES } from './reduction/bid-reduction.constants';
+import { maxAllowedRate, reductionsLeft } from './reduction/bid-reduction.rules';
 import { LoadPartyNotifier } from '../utils/load-party-notifier.interface';
 import { LoadVerificationEntity } from '../verification/load-verification.entity';
 
@@ -275,7 +278,7 @@ export class LoadBidService {
         input.truckVerified === null
           ? created
           : await this.bidRepository.update(created, { truckVerified: input.truckVerified });
-      await this.recordBidActivity(load, actorId, bid, { loadsmart: true });
+      await this.recordBidActivity(load, actorId, bid, { loadsmart: true, rateChanged: true });
       return bid;
     } catch (error) {
       rethrow(error, "Failed to record Loadsmart's bid");
@@ -853,7 +856,10 @@ export class LoadBidService {
             entryReason: input.reason ?? null,
             rateHistory: [step],
           });
-      await this.recordBidActivity(load, actorId, bid, { revised: Boolean(live) });
+      await this.recordBidActivity(load, actorId, bid, {
+        revised: Boolean(live),
+        rateChanged: !live || live.rate !== bid.rate,
+      });
       return this.toView(bid, now, null);
     } catch (error) {
       rethrow(error, 'Failed to record bid');
@@ -943,6 +949,7 @@ export class LoadBidService {
       await this.recordBidActivity(load, null, bid, {
         revised: Boolean(live),
         channel: 'whatsapp',
+        rateChanged,
       });
       // NEG-02: his new price answers the shipper's counter — the shipper hears it.
       if (live?.counterStatus === 'pending' && rateChanged) {
@@ -976,6 +983,48 @@ export class LoadBidService {
   }
 
   /** The transporter's live bid on a load, if any (expired ones excluded). */
+  /** BID-T6 Send new bid: a reduction on the transporter's live bid. Refused when the first bid
+   *  plus 3 reductions are used, or when the rate is above his last bid less the minimum step
+   *  (`max_allowed`). Saved like any WhatsApp bid, so BID-T4 and BID-T5 follow. */
+  async reduceWhatsappBid(
+    tenantId: string,
+    loadId: string,
+    transporterId: string,
+    newRate: number,
+  ): Promise<BidReductionResult> {
+    const live = await this.findLiveTransporterBid(tenantId, loadId, transporterId);
+    if (!live) return { status: 'no_bid' };
+    if (reductionsLeft(live.rateHistory) === 0) return { status: 'locked' };
+    const maxAllowed = maxAllowedRate(live.rate, DEFAULT_MIN_BID_STEP_RUPEES);
+    if (newRate > maxAllowed) return { status: 'too_high', maxAllowed };
+    await this.recordWhatsappBid(tenantId, loadId, { transporterId, rate: newRate });
+    const saved = await this.findLiveTransporterBid(tenantId, loadId, transporterId);
+    return {
+      status: 'reduced',
+      rate: newRate,
+      reductionsLeft: reductionsLeft(saved?.rateHistory),
+    };
+  }
+
+  /** BID-T7 No, keep my bid: no more reduce alerts on this load. Null when he has no live bid. */
+  async stopReduceAlerts(
+    tenantId: string,
+    loadId: string,
+    transporterId: string,
+  ): Promise<LoadBidEntity | null> {
+    const live = await this.findLiveTransporterBid(tenantId, loadId, transporterId);
+    if (!live) return null;
+    return this.bidRepository.update(live, { reduceAlertsStopped: true });
+  }
+
+  /** The load's live bids, for BID-T5's positions (Loadsmart's included). */
+  async listLiveBids(tenantId: string, loadId: string): Promise<LoadBidEntity[]> {
+    const now = this.now();
+    return (await this.bidRepository.listByLoad(tenantId, loadId)).filter(
+      (bid) => effectiveBidStatus(bid, now) === 'received',
+    );
+  }
+
   async findLiveTransporterBid(
     tenantId: string,
     loadId: string,
@@ -1422,6 +1471,14 @@ export class LoadBidService {
         tenantId: load.tenantId,
         loadId: load.id,
         bidId: bid.id,
+      });
+      // BID-T4 / BID-T5: the bidder's confirmation, and everyone not lowest gets their position.
+      await this.notifyParties?.({
+        kind: 'bid_ranked',
+        tenantId: load.tenantId,
+        loadId: load.id,
+        bidId: bid.id,
+        rateChanged: extra.rateChanged !== false,
       });
       await this.onLoadEvent?.({
         kind: bid.source === 'loadsmart' ? 'loadsmart_bid_sent' : 'bids_received',

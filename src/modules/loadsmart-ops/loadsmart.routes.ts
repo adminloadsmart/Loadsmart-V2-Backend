@@ -454,6 +454,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     c.placementOwner('sourcing'),
     asyncHandler(c.markLost),
   );
+  // Placement marks the truck cancelled before loading (LS_N_0100 to the shipper).
+  router.post(
+    '/loads/:loadId/truck-cancellation',
+    team(LS_PLACEMENT),
+    validate(v.cancelTruck),
+    asyncHandler(c.cancelTruck),
+  );
   router.post(
     '/loads/:loadId/memo/withdraw',
     team(LS_PLACEMENT),
@@ -762,6 +769,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.chargePayment),
     asyncHandler(c.recordChargePayment),
   );
+  // LS_N_0112 — Tracking forwards a charge paid now to the broker (the payment advice on WhatsApp).
+  router.post(
+    '/loads/:loadId/ls-charges/:chargeId/forward-to-broker',
+    team(LS_TRACKING),
+    validate(v.forwardChargeToBroker),
+    asyncHandler(c.forwardChargeToBroker),
+  );
   // Super Admin's check, after the shipper's approval — approving it emails accounts.
   router.post(
     '/loads/:loadId/ls-charges/:chargeId/admin-decision',
@@ -795,6 +809,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     team(LS_TRACKING),
     validate(v.changeDriver),
     asyncHandler(c.changeDriver),
+  );
+  router.post(
+    '/loads/:loadId/tracking/arrival',
+    team(LS_TRACKING),
+    validate(v.decideArrival),
+    asyncHandler(c.decideArrival),
   );
   router.post(
     '/loads/:loadId/elr',
@@ -853,6 +873,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.decidePartnerPayment),
   );
   // Tracking records the approved advance paid (Payables still can).
+  router.post(
+    '/loads/:loadId/partner-advance/forward-to-broker',
+    team(LS_TRACKING),
+    validate(v.load),
+    asyncHandler(c.forwardAdvanceToBroker),
+  );
   router.post(
     '/loads/:loadId/partner-advance',
     team(LS_TRACKING, LS_PAYABLES),
@@ -940,6 +966,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     team(LS_RECEIVABLES),
     validate(v.invoice),
     asyncHandler(c.recalculateInvoice),
+  );
+  // LS_N_0079: Remind shipper on an advance that is due or overdue.
+  router.post(
+    '/loads/:loadId/advance/remind',
+    team(LS_RECEIVABLES),
+    validate(v.load),
+    asyncHandler(c.remindAdvance),
   );
   // LS_N_0091: Remind shipper on a due or overdue invoice.
   router.post(

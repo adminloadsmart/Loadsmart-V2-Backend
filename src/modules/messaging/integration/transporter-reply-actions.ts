@@ -2,6 +2,8 @@ import { AppError } from '../../../shared/errors/AppError';
 import { writeErrorNote } from './write-error-note';
 import { nameDriverRefusalText } from './name-driver-refusal';
 import { bidWindowClosesAt } from '../../loads/bids/bid-rules';
+import { BidReductionResult } from '../../loads/bids/reduction/bid-reduction.interface';
+import { formatRupees } from './offer-formatting';
 import { WhatsappBidInput } from '../../loads/utils/load-bid.interface';
 import { LoadPostingType, LoadStatus } from '../../loads/utils/loads.types';
 import { PriceMode, RecipientReply } from '../../loads/load-posting/utils/load-posting.types';
@@ -67,6 +69,19 @@ export interface TransporterOfferStore {
 /** The bid writes a WhatsApp reply may make — LoadBidService satisfies this. */
 export interface TransporterBidWriter {
   recordWhatsappBid(tenantId: string, loadId: string, input: WhatsappBidInput): Promise<unknown>;
+  /** BID-T6: a reduction on his live bid (max_allowed and the 3-reduction limit are checked). */
+  reduceWhatsappBid(
+    tenantId: string,
+    loadId: string,
+    transporterId: string,
+    newRate: number,
+  ): Promise<BidReductionResult>;
+  /** BID-T7: no more reduce alerts on this load; null when he has no live bid. */
+  stopReduceAlerts(
+    tenantId: string,
+    loadId: string,
+    transporterId: string,
+  ): Promise<{ rate: string } | null>;
   recordIndentAcceptance(
     tenantId: string,
     actorId: null,
@@ -243,6 +258,27 @@ export class TransporterReplyActions implements ReplyActions {
       });
     }
 
+    if (action === 'keep_bid') {
+      // BID-T7: no more reduce alerts on this load; the session reply says so.
+      const kept = await this.bids.stopReduceAlerts(
+        offer.tenantId,
+        offer.loadId,
+        offer.transporterId,
+      );
+      if (!kept) {
+        return {
+          resolution: 'late',
+          note: 'keep my bid with no live bid',
+          confirmationText: REPLY_TEXTS.reduceNoBid,
+        };
+      }
+      return {
+        resolution: 'rejected',
+        note: 'kept his bid — reduce alerts stopped',
+        confirmationText: REPLY_TEXTS.transporterBidKept(formatRupees(kept.rate)),
+      };
+    }
+
     if (action === 'reject') {
       if (offer.postingType === 'indent') {
         // Same write as the shipper recording the rejection: the load becomes a market load at
@@ -409,6 +445,75 @@ export class TransporterReplyActions implements ReplyActions {
           : `rate form ${rate}`,
         confirmationText: REPLY_TEXTS.rateIn,
       };
+    });
+  }
+
+  /** BID-T6 Send new bid: a reduction on his live bid, at most `max_allowed` (his last bid less
+   *  the minimum step) and not past the first bid plus 3 reductions. BID-T4 follows with the
+   *  confirmation (and BID-T5 if he is still not the lowest), so the form has no reply of its own
+   *  when it is saved. */
+  async applyReduceBidForm(
+    context: RecipientLoadContext,
+    newRate: number | null,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const offer = await this.offerFor(context);
+    if (!offer) return closedOutcome(context.loadRef);
+    if (offer.postingType !== 'market_fleet') {
+      return { resolution: 'needs_review', note: 'reduce form on an indent' };
+    }
+    const closesAt = bidWindowClosesAt({
+      sentAt: offer.postedAt,
+      reportingAt: offer.reportingAt,
+      extraMinutes: offer.bidWindowExtraMinutes,
+    });
+    if (this.now() >= closesAt) {
+      return {
+        resolution: 'late',
+        note: `reduce form after bidding closed at ${closesAt.toISOString()}`,
+        confirmationText: REPLY_TEXTS.biddingClosed,
+      };
+    }
+    if (newRate === null) {
+      return {
+        resolution: 'validation_failed',
+        note: 'reduce form without a usable rate',
+        confirmationText: REPLY_TEXTS.reduceNotReadable,
+      };
+    }
+    const rate = newRate;
+    return this.write(offer, async () => {
+      const result = await this.bids.reduceWhatsappBid(
+        offer.tenantId,
+        offer.loadId,
+        offer.transporterId,
+        rate,
+      );
+      switch (result.status) {
+        case 'reduced':
+          return {
+            resolution: 'bid_recorded',
+            note: `reduced to ${rate}, ${result.reductionsLeft} reductions left`,
+          };
+        case 'too_high':
+          return {
+            resolution: 'validation_failed',
+            note: `reduce form ${rate} above max_allowed ${result.maxAllowed}`,
+            confirmationText: REPLY_TEXTS.reduceTooHigh(formatRupees(String(result.maxAllowed))),
+          };
+        case 'locked':
+          return {
+            resolution: 'late',
+            note: 'reduce form on a locked bid',
+            confirmationText: REPLY_TEXTS.reduceLocked,
+          };
+        case 'no_bid':
+          return {
+            resolution: 'late',
+            note: 'reduce form with no live bid',
+            confirmationText: REPLY_TEXTS.reduceNoBid,
+          };
+      }
     });
   }
 

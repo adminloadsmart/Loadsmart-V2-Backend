@@ -1,4 +1,4 @@
-import { DataSource, In, IsNull } from 'typeorm';
+import { DataSource, In, IsNull, Not } from 'typeorm';
 import { AppError } from '../../../shared/errors';
 import { UserEntity } from '../../auth/entities/user.entity';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
@@ -8,6 +8,9 @@ import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import { MessageLogEntity } from '../entities/message-log.entity';
 import {
   BID_ID_VARIABLE,
+  CHARGE_ID_VARIABLE,
+  CHARGE_APPROVAL_TEMPLATE_KEY,
+  CHARGE_QUERY_MAX_LENGTH,
   LANE_LABEL_MAX_LENGTH,
   LIVE_BID_STATUS,
   MEMO_ID_VARIABLE,
@@ -29,6 +32,7 @@ import { bidIdOfButton } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from '../router/reply-texts';
 import { storedPhoneVariantsOf } from './phone-variants';
 import { formatReportingTime } from './offer-formatting';
+import { LoadingPapersFormActions } from './loading-papers-form-actions';
 import {
   CallRateGateway,
   LiveBidSummaryRow,
@@ -36,6 +40,7 @@ import {
   LiveLoadsmartBid,
   MemoGateway,
   ShipperBidGateway,
+  ShipperChargeGateway,
   ShipperLoad,
   ShipperLoadStore,
   ShipperUser,
@@ -59,6 +64,9 @@ export class ShipperReplyActions implements ReplyActions {
     private readonly callRates?: CallRateGateway,
     /** Placement console v2: Placed elsewhere / Still need it on LS_N_0138. */
     private readonly noTruck?: NoTruckGateway,
+    private readonly charges?: ShipperChargeGateway,
+    /** LS_N_0074 Not reached. */
+    private readonly arrivals?: LoadingPapersFormActions,
   ) {}
 
   async findOpenLoadsForSender(sender: SenderIdentity): Promise<OpenRecipientLoad[]> {
@@ -116,6 +124,19 @@ export class ShipperReplyActions implements ReplyActions {
     if (!load) return closed(context.loadRef);
     if (action === 'not_confirmed') return this.disputeCallRate(load, context.recipientRefId);
     if (action === 'placed_elsewhere') return this.placedElsewhere(load, context.recipientRefId);
+    // Approve charge on LS_N_0078 (the charge is the message's `charge_id`).
+    if (
+      context.messageLogId &&
+      (await this.store.templateKeyOfMessage(context.messageLogId)) === CHARGE_APPROVAL_TEMPLATE_KEY
+    ) {
+      return this.answerCharge(load, context.recipientRefId, action, context.messageLogId);
+    }
+    // Not reached on LS_N_0074: the arrival is flagged and Tracking calls.
+    if (action === 'not_reached') {
+      return this.arrivals
+        ? this.arrivals.disputeArrival(context)
+        : { resolution: 'needs_review', note: 'Not reached is not taken on WhatsApp' };
+    }
     // Accept / Reject on a bid picked from the Compare bids list (LS_N_0103).
     const pickedBidId = bidIdOfButton(inbound.buttonId);
     if (pickedBidId) return this.answerPickedBid(load, pickedBidId, context.recipientRefId, action);
@@ -218,6 +239,42 @@ export class ShipperReplyActions implements ReplyActions {
     if (!messageLogId) return null;
     if ((await this.store.templateKeyOfMessage(messageLogId)) !== 'NEG_02') return null;
     return (await this.store.bidOfMessage(messageLogId))?.bidId ?? null;
+  }
+
+  /** The text typed after Raise query on LS_N_0078: the shipper's question on the charge, which
+   *  Tracking then answers (the charge shows Query raised). */
+  async applyQuestion(
+    context: RecipientLoadContext,
+    text: string,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const load = await this.loadFor(context);
+    const chargeId = load
+      ? await this.store.chargeBeingQueried(load.loadId, context.recipientRefId)
+      : null;
+    if (!load || !chargeId || !this.charges) {
+      return { resolution: 'needs_review', note: 'question without a charge to put it on' };
+    }
+    if (text.length > CHARGE_QUERY_MAX_LENGTH) {
+      return {
+        resolution: 'validation_failed',
+        note: 'question over the length limit — asked again',
+        confirmationText: REPLY_TEXTS.chargeQueryTooLong,
+        asksFor: 'question',
+      };
+    }
+    const charges = this.charges;
+    return this.attempt(load, async () => {
+      await charges.decideCharge(load.tenantId, context.recipientRefId, load.loadId, chargeId, {
+        decision: 'queried',
+        reason: text,
+      });
+      return {
+        resolution: 'accepted',
+        note: 'charge query raised on WhatsApp',
+        confirmationText: REPLY_TEXTS.chargeQueryRecorded,
+      };
+    });
   }
 
   async applyTruck(): Promise<ActionOutcome> {
@@ -364,6 +421,43 @@ export class ShipperReplyActions implements ReplyActions {
     return (await this.store.latestAnswer(load.loadId, userId)) === 'negotiating'
       ? 'awaiting_rate'
       : 'offered';
+  }
+
+  // ------------------------------------------------------------------ a charge to approve
+
+  /** Approve charge / Raise query on LS_N_0078. Approve sends the charge to Super Admin's check
+   *  (the same rules as the app; a charge already decided, queried or gone comes back as late).
+   *  Raise query asks for the question, which applyQuestion then puts on the charge. */
+  private async answerCharge(
+    load: ShipperLoad,
+    userId: string,
+    action: OfferAction,
+    messageLogId: string,
+  ): Promise<ActionOutcome> {
+    if (action === 'raise_query') {
+      // The typed question comes next (applyQuestion).
+      return {
+        resolution: 'ignored',
+        note: 'asked for the question on a charge',
+        confirmationText: REPLY_TEXTS.chargeQueryPrompt,
+        asksFor: 'question',
+      };
+    }
+    const chargeId = await this.store.chargeOfMessage(messageLogId);
+    if (action !== 'accept' || !chargeId || !this.charges) {
+      return { resolution: 'needs_review', note: `"${action}" on a charge to approve` };
+    }
+    const charges = this.charges;
+    return this.attempt(load, async () => {
+      await charges.decideCharge(load.tenantId, userId, load.loadId, chargeId, {
+        decision: 'approved',
+      });
+      return {
+        resolution: 'accepted',
+        note: 'charge approved on WhatsApp',
+        confirmationText: REPLY_TEXTS.chargeApproved,
+      };
+    });
   }
 
   // ------------------------------------------------------------------ the load memo
@@ -688,6 +782,30 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
     });
     const memoId = (log?.variables as Record<string, unknown> | null)?.[MEMO_ID_VARIABLE];
     return typeof memoId === 'string' ? { memoId, templateKey: log?.templateKey ?? null } : null;
+  }
+
+  async chargeOfMessage(messageLogId: string): Promise<string | null> {
+    const log = await this.dataSource.getRepository(MessageLogEntity).findOne({
+      where: { id: messageLogId },
+      select: { id: true, variables: true },
+    });
+    const chargeId = (log?.variables as Record<string, unknown> | null)?.[CHARGE_ID_VARIABLE];
+    return typeof chargeId === 'string' ? chargeId : null;
+  }
+
+  async chargeBeingQueried(loadId: string, userId: string): Promise<string | null> {
+    // The charge on the LS_N_0078 message this user last tapped Raise query on.
+    const tap = await this.dataSource.getRepository(WhatsappInboundEntity).findOne({
+      where: {
+        loadId,
+        recipientRefId: userId,
+        buttonText: 'Raise query',
+        matchedMessageLogId: Not(IsNull()),
+      },
+      order: { receivedAt: 'DESC' },
+      select: { id: true, matchedMessageLogId: true },
+    });
+    return tap?.matchedMessageLogId ? this.chargeOfMessage(tap.matchedMessageLogId) : null;
   }
 
   async latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null> {

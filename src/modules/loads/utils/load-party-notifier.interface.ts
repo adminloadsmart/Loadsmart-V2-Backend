@@ -11,6 +11,10 @@ export type LoadPartyNotice =
   /** LS_N_0103 — a transporter's bid (new or revised) on a market load; the shipper gets the
    *  first one and a roll-up at most every 30 minutes. */
   | { kind: 'bid_received'; tenantId: string; loadId: string; bidId: string }
+  /** BID-T4 / BID-T5 — a bid was saved (first bid, a reduction, or Loadsmart's quote): its
+   *  transporter gets the confirmation when `rateChanged`, and every live transporter bid that is
+   *  not the lowest gets their position. */
+  | { kind: 'bid_ranked'; tenantId: string; loadId: string; bidId: string; rateChanged: boolean }
   /** LS_N_0067 — Placement sent Loadsmart's bid (new or revised) to the shipper. */
   | { kind: 'loadsmart_bid_sent'; tenantId: string; loadId: string; bidId: string }
   /** LS_N_0138 — 15 minutes before bidding closes on a Loadsmart load with no memo accepted. */
@@ -49,6 +53,15 @@ export type LoadPartyNotice =
   | { kind: 'memo_resend_requested'; tenantId: string; loadId: string; memoId: string }
   /** LS_N_0112 — Loadsmart paid its partner (advance or balance), with the UTR and proof. */
   | { kind: 'partner_paid'; tenantId: string; loadId: string; partnerPaymentId: string }
+  /** LS_N_0112 — Tracking tapped Forward to broker on a charge Loadsmart paid its partner now; the
+   *  head ("Detention at unloading") names it in the message. */
+  | {
+      kind: 'partner_charge_paid';
+      tenantId: string;
+      loadId: string;
+      chargeId: string;
+      head: string;
+    }
   /** LS_N_0126 — the shipper recorded the advance or the final payment to its transporter. */
   | { kind: 'transporter_payment_recorded'; tenantId: string; loadId: string; paymentId: string }
   /** LS_N_0090 — Receivables issued the invoice and ticked WhatsApp: every shipper user gets it
@@ -78,6 +91,19 @@ export type LoadPartyNotice =
       dueDate: string | null;
       /** The merged PDF in storage. */
       mergedFileKey: string;
+    }
+  /** LS_N_0079 — the carrier advance is paid (or Receivables tapped Remind shipper): every shipper
+   *  user is asked to pay Loadsmart's advance. */
+  | {
+      kind: 'advance_due';
+      tenantId: string;
+      loadId: string;
+      /** Rupees still open on the advance, unformatted. */
+      amount: string;
+      /** YYYY-MM-DD. */
+      dueDate: string;
+      /** When Receivables tapped Remind (epoch ms); null on creation. Each tap is its own send. */
+      remindedAt: number | null;
     }
   /** LS_N_0108 — a truck or driver failed its check before the memo; the broker (Loadsmart load)
    *  or the transporter (own transporter, indent) is asked for another. One per failed check. */
@@ -111,6 +137,9 @@ export type LoadPartyNotice =
    *  its driver is told where to unload (WhatsApp when not on the driver app; the app gets a
    *  push). On entering In-transit for unloading, and on every change after. */
   | { kind: 'delivery_point'; tenantId: string; loadId: string; details: DeliveryPointDetails }
+  /** LS_N_0130 — Tracking approved the loading papers on a Loadsmart load: its driver may leave
+   *  (WhatsApp when not on the driver app; the app gets a push). Once. */
+  | { kind: 'papers_approved'; tenantId: string; loadId: string; details: DeliveryPointDetails }
   /** LS_N_0084 — the e-way bill ends before the truck is projected to reach the destination (or
    *  tracking has no live ETA): every shipper user is told, at each check (12 h and 4 h before). */
   | {
@@ -123,7 +152,26 @@ export type LoadPartyNotice =
       etaAt: string | null;
       /** Which check this is ('12h' / '4h' before expiry) — each goes once. */
       step: string;
+    }
+  /** LS_N_0078 — a charge waits for the shipper to approve (Tracking added it and the shipper
+   *  master does not pre-approve it): every shipper user is asked, at once and again after 6 hours
+   *  and the next day. */
+  | {
+      kind: 'charge_to_approve';
+      tenantId: string;
+      loadId: string;
+      chargeId: string;
+      /** Which send this is ('first' / '6h' / '1d') — each goes once. */
+      step: string;
+      /** "Extra labour". */
+      chargeHead: string;
+      /** Rupees, unformatted. */
+      amount: string;
+      remark: string | null;
     };
+
+/** LS_N_0078's notice (the 'charge_to_approve' member of LoadPartyNotice). */
+export type ChargeToApproveNotice = Extract<LoadPartyNotice, { kind: 'charge_to_approve' }>;
 
 /** LS_N_0084's notice (the 'eway_bill_at_risk' member of LoadPartyNotice). */
 export type EwayBillAtRiskNotice = Extract<LoadPartyNotice, { kind: 'eway_bill_at_risk' }>;

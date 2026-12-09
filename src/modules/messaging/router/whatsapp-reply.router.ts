@@ -7,6 +7,7 @@ import {
   FLOW_TOKEN_FIELD,
   DRIVER_FORM_TEMPLATE_KEYS,
   PRICE_FORM_TEMPLATE_KEYS,
+  REDUCE_BID_TEMPLATE_KEY,
   LAST_ASK_WINDOW_MS,
   MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
@@ -15,7 +16,8 @@ import {
   RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
-  PAYMENT_FORM_TEMPLATE_KEY,
+  PAPERS_FORM_TEMPLATE_KEY,
+  PAYMENT_FORM_TEMPLATE_KEYS,
   RECEIVER_FORM_TEMPLATE_KEY,
   TRUCK_FORM_TEMPLATE_KEYS,
   STAGES_ACCEPTING_VALUE,
@@ -42,6 +44,7 @@ import {
   parseRateForm,
   parseNewReportingForm,
   parseTruckForm,
+  parseLoadingPapersForm,
   parsePaymentForm,
   parseReceiverForm,
 } from '../parsers/reply-value.parsers';
@@ -415,22 +418,26 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const templateKey = answeredMessage?.templateKey ?? null;
     const isRateForm = templateKey !== null && RATE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isReduceBidForm = templateKey === REDUCE_BID_TEMPLATE_KEY;
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
     const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
     const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
-    const isPaymentForm = templateKey === PAYMENT_FORM_TEMPLATE_KEY;
+    const isPaymentForm = templateKey !== null && PAYMENT_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isPapersForm = templateKey === PAPERS_FORM_TEMPLATE_KEY;
     if (
       !answeredMessage ||
       (!isRateForm &&
         !isPriceForm &&
+        !isReduceBidForm &&
         !isTruckForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
         !isDriverForm &&
         !isPaymentForm &&
-        !isNewReportingForm)
+        !isNewReportingForm &&
+        !isPapersForm)
     ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
       return this.needsReview('this Flow reply is not handled on WhatsApp yet');
@@ -440,6 +447,18 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isReduceBidForm && context && context.recipientKind === 'transporter') {
+      // (A broker's Reduce bid goes through the rate form below.)
+      // BID-T6 Send new bid: the rate reduces his own bid (not the shipper's counter).
+      const outcome: ActionOutcome = this.actions.applyReduceBidForm
+        ? await this.actions.applyReduceBidForm(
+            context,
+            parsePriceForm(inbound.flowResponse),
+            inbound,
+          )
+        : { resolution: 'needs_review', note: 'reduce-bid forms are not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
     if (isNewReportingForm && context) {
       // LS_N_0138 Still need it: the new reporting time reopens bidding.
       const outcome: ActionOutcome = this.actions.applyStillNeedIt
@@ -482,14 +501,27 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isPaymentForm && context) {
-      // LS_N_0091 Record payment: the payment is reported on Loadsmart's invoice.
+      // LS_N_0091 / LS_N_0079 Record payment: reported on Loadsmart's invoice or advance.
       const outcome: ActionOutcome = this.actions.applyPaymentForm
         ? await this.actions.applyPaymentForm(
             context,
             parsePaymentForm(inbound.flowResponse),
             inbound,
+            templateKey,
           )
         : { resolution: 'needs_review', note: 'payment forms are not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isPapersForm && context) {
+      // LS_N_0074 Upload papers: the papers go on the load for Tracking to review.
+      const outcome: ActionOutcome = this.actions.applyPapersForm
+        ? await this.actions.applyPapersForm(
+            context,
+            parseLoadingPapersForm(inbound.flowResponse),
+            inbound,
+            templateKey,
+          )
+        : { resolution: 'needs_review', note: 'papers forms are not taken on WhatsApp' };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isNewTruckForm && context) {
@@ -543,6 +575,9 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     senderIdentity: SenderIdentity,
   ): Promise<InboundResolutionPatch> {
     const sourceText = inbound.body ?? '';
+    // The text after "Type your question" (LS_N_0078 Raise query) is the question, whatever it says.
+    const questionAsk = await this.findQuestionAsk(inbound, senderIdentity);
+    if (questionAsk) return this.routeQuestion(inbound, senderIdentity, questionAsk, sourceText);
     const typedPick = bareLoadCodeOf(sourceText);
     if (typedPick) {
       const picked = await this.routeTypedPick(inbound, senderIdentity, typedPick);
@@ -560,6 +595,35 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
           ? { kind: 'truck', truckNumber: classified.truckNumber }
           : { kind: 'dispatch', dispatch: classified.dispatch };
     return this.routeValue(inbound, senderIdentity, value, sourceText, loadCodesIn(sourceText));
+  }
+
+  /** The load we just asked "Type your question" about, when this text answers that ask: a swipe on
+   *  it, else the newest reply of ours to this phone (within LAST_ASK_WINDOW_MS) is that ask. Our
+   *  closing reply ("Got it…") ends the wait. Null otherwise. */
+  private async findQuestionAsk(
+    inbound: WhatsappInboundEntity,
+    senderIdentity: SenderIdentity,
+  ): Promise<RecipientLoadContext | null> {
+    if (!this.actions.applyQuestion) return null;
+    let ask: MessageLogEntity | null | undefined = await this.findAnsweredMessage(inbound);
+    if (!ask) {
+      const since = new Date(this.now().getTime() - LAST_ASK_WINDOW_MS);
+      const recent = await this.store.findRecentLoadMessagesTo(senderIdentity.phone, since);
+      ask = recent.find((log) => log.kind === 'info' || askedValueOf(log) !== null);
+    }
+    if (!ask || askedValueOf(ask) !== 'question') return null;
+    if (!this.isSameSender(ask, senderIdentity)) return null;
+    return contextFromMessageLog(ask);
+  }
+
+  private async routeQuestion(
+    inbound: WhatsappInboundEntity,
+    senderIdentity: SenderIdentity,
+    context: RecipientLoadContext,
+    text: string,
+  ): Promise<InboundResolutionPatch> {
+    const outcome = await this.actions.applyQuestion!(context, text.trim(), inbound);
+    return this.finish(outcome, context, senderIdentity, inbound.id, 'last_ask');
   }
 
   private async routeValue(

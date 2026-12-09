@@ -73,6 +73,11 @@ export const PRICE_FORM_TEMPLATE_KEYS: readonly string[] = [
   'PLC_02',
 ];
 export const PRICE_FORM_FIELDS = ['price', 'rate'] as const;
+/** BID-T5: its Reduce bid opens ls_price_form (BID-T6); the submit is a reduction of his own bid,
+ *  not the shipper's counter, so it is routed apart from PRICE_FORM_TEMPLATE_KEYS. */
+export const REDUCE_BID_TEMPLATE_KEY = 'BID_T5';
+/** BID-T4: the confirmation after a saved bid or reduction. */
+export const BID_RECEIVED_TEMPLATE_KEY = 'BID_T4';
 export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
 
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
@@ -127,6 +132,8 @@ export const STAGES_ACCEPTING_VALUE = {
   truck: ['awaiting_truck'],
   dispatch: ['awaiting_dispatch'],
   slip: ['awaiting_slip'],
+  // A question is taken by its own path (right after the ask), not by a load's stage.
+  question: [],
 } as const;
 
 /** A typed value waiting for a "Load chunein" pick expires after this (finding G4). */
@@ -174,6 +181,8 @@ export const VALUE_ASKED_BY_TEMPLATE = {
   // The driver's photo (or PDF) reply to "Photo not accepted" is the rejected document's next
   // version (a slip: any attachment).
   LS_N_0129: 'slip',
+  // The broker's photo reply to "Send the loading slip" is the loading slip.
+  LS_N_0111: 'slip',
 } as const;
 
 /** LS_N_0129 — a driver's photo reply isn't matched to loads in these stages (nothing can be
@@ -404,6 +413,16 @@ export const BIDDING_STEP_VARIABLE = 'bidding_step';
 /** The extra variable LS_N_0084 carries (not in the template): the bill's expiry and the check
  *  ('12h' / '4h') — a retried check isn't sent twice. */
 export const EWB_CHECK_VARIABLE = 'ewb_check';
+/** The extra variables LS_N_0078 carries (not in the template): the charge it asks about (a tap
+ *  decides that charge) and which send this is ('first' / '6h' / '1d') — each goes once. */
+/** The longest question a charge takes (load_charges.query_reason is 500 characters). */
+export const CHARGE_QUERY_MAX_LENGTH = 500;
+/** The extra variable LS_N_0100 carries (not in the template): the cancellation it is for. */
+export const CANCELLATION_ID_VARIABLE = 'cancellation_id';
+export const CHARGE_ID_VARIABLE = 'charge_id';
+/** LS_N_0078's Approve charge approves the charge the message was sent for (ShipperReplyActions). */
+export const CHARGE_APPROVAL_TEMPLATE_KEY = 'LS_N_0078';
+export const CHARGE_STEP_VARIABLE = 'charge_step';
 
 export const MEMO_REMINDER_BEFORE_EXPIRY_MS = 20 * 60 * 1000;
 /** NEG-01: the counter offer is sent again once if the transporter hasn't answered by then. */
@@ -426,6 +445,8 @@ export const LOAD_NOTICE_REMINDER_JOB = 'load-notice-reminder';
 export const LOAD_NOTICE_REMINDER_JOB_ID_PREFIX = 'load-notice-reminder-';
 /** LS_N_0132 — the driver is asked again this long after arrival if there is still no POD. */
 export const SEND_POD_REMINDER_AFTER_MS = 3 * 60 * 60 * 1000;
+/** LS_N_0111 — the broker is asked for the loading slip again this long after the truck is loaded. */
+export const LOADING_SLIP_REMINDER_AFTER_MS = 2 * 60 * 60 * 1000;
 /** LS_N_0081 — the shipper is asked again this long before the ETA (else the deliver-by time). */
 export const ADD_RECEIVER_REMINDER_BEFORE_MS = 4 * 60 * 60 * 1000;
 export const DETAILS_REMINDER_JOB_ID_PREFIX = 'details-reminder-';
@@ -449,11 +470,30 @@ export const RECEIVER_FORM_TEMPLATE_KEY = 'LS_N_0081';
 
 /** LS_N_0091: Record payment opens ls_payment_form; its submit is the shipper's reported payment. */
 export const PAYMENT_FORM_TEMPLATE_KEY = 'LS_N_0091';
+/** LS_N_0079: the same form on Advance due; its submit is the shipper's reported advance. */
+export const ADVANCE_FORM_TEMPLATE_KEY = 'LS_N_0079';
+/** Every template whose button opens ls_payment_form. */
+export const PAYMENT_FORM_TEMPLATE_KEYS: readonly string[] = [
+  PAYMENT_FORM_TEMPLATE_KEY,
+  ADVANCE_FORM_TEMPLATE_KEY,
+];
 /** ls_payment_form's fields (WhatsApp Flow, screen PAYMENT). The proof is a photo or PDF. */
 export const PAYMENT_FORM_FIELDS = {
   amount: 'amount',
   utr: 'utr',
   proof: 'payment_proof',
+} as const;
+
+/** LS_N_0074: Upload papers opens ls_papers_form (1208938151700050, screen INVOICE); its submit
+ *  puts the papers on the load and, when ticked, asks for an e-LR. */
+export const PAPERS_FORM_TEMPLATE_KEY = 'LS_N_0074';
+/** ls_papers_form's fields (WhatsApp Flow). Each paper is a PDF or photo; the tick is a boolean
+ *  or a list holding the option. Field names are the form's — change them here if Meta's differ. */
+export const PAPERS_FORM_FIELDS = {
+  invoice: 'goods_invoice',
+  ewayBill: 'eway_bill',
+  lr: 'lr',
+  elr: 'issue_elr',
 } as const;
 
 /** Where a Flow form's answer carries the `flow_token` we sent in its button (our message_log
@@ -470,11 +510,13 @@ export const MESSAGE_LOG_ID_PATTERN =
 export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
   ...RATE_FORM_TEMPLATE_KEYS,
   ...PRICE_FORM_TEMPLATE_KEYS,
+  REDUCE_BID_TEMPLATE_KEY,
   ...TRUCK_FORM_TEMPLATE_KEYS,
   ...DRIVER_FORM_TEMPLATE_KEYS,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,
-  PAYMENT_FORM_TEMPLATE_KEY,
+  ...PAYMENT_FORM_TEMPLATE_KEYS,
+  PAPERS_FORM_TEMPLATE_KEY,
 ];
 /** ls_receiver_form's fields (WhatsApp Flow, screen RECEIVER). */
 export const RECEIVER_FORM_FIELDS = { name: 'receiver_name', phone: 'receiver_phone' } as const;

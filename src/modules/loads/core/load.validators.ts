@@ -320,6 +320,10 @@ export const loadValidators = {
 
   releaseTruck: z.object({ params }),
 
+  // LS_N_0074 — Not reached / Request e-LR on a Loadsmart load at the loading point.
+  disputeArrival: z.object({ params }),
+  requestElr: z.object({ params }),
+
   // The delivery receipt — photo, receiver details and the seal check are all captured together
   // in one submission; only podRemarks is optional.
   uploadPod: z.object({

@@ -37,6 +37,7 @@ import {
   PartnerPayInput,
 } from './loadsmart.interface';
 import type { NotificationTriggers } from '../notifications/notifications.interface';
+import { CHARGE_TO_APPROVE_REMINDER_DELAYS_MS } from '../notifications/notifications.constants';
 import { attachPaymentProof } from './ls-payment-proof';
 
 /** Tracking raises a charge on a Loadsmart load (with its proof). */
@@ -241,10 +242,36 @@ export class LsTrackingService extends LsServiceBase {
           chargeNeedsAdmin(load.code, charge, input.head),
           actor.id,
         );
+      } else {
+        await this.askShipperToApprove(sourcing.tenantId, loadId, charge.id);
       }
       return charge;
     } catch (error) {
       rethrow(error, 'Failed to raise the charge');
+    }
+  }
+
+  /** LS_N_0078 — a charge the shipper master does not pre-approve waits for the shipper: in app and
+   *  on WhatsApp now, again after 6 hours and the next day (each send is dropped by its resolver
+   *  once the shipper has decided or queried the charge). Best-effort: the charge is already saved. */
+  private async askShipperToApprove(tenantId: string, loadId: string, chargeId: string) {
+    if (!this.notificationTriggers) return;
+    try {
+      const context = { loadId, chargeId };
+      await this.notificationTriggers.enqueue('load.charge_to_approve', tenantId, {
+        ...context,
+        step: 'first',
+      });
+      for (const step of ['6h', '1d'] as const) {
+        await this.notificationTriggers.enqueue(
+          'load.charge_to_approve',
+          tenantId,
+          { ...context, step },
+          { delayMs: CHARGE_TO_APPROVE_REMINDER_DELAYS_MS[step] },
+        );
+      }
+    } catch (error) {
+      console.warn('Could not queue the charge-to-approve notice', error);
     }
   }
 
@@ -467,6 +494,66 @@ export class LsTrackingService extends LsServiceBase {
       return (await this.repository.findCharge(sourcing.tenantId, loadId, chargeId))!;
     } catch (error) {
       rethrow(error, 'Failed to record the charge payment');
+    }
+  }
+
+  /** LS_N_0112 — Tracking taps Forward to broker on the paid carrier advance: the broker gets the
+   *  payment advice on WhatsApp, once. */
+  async forwardAdvanceToBroker(loadId: string): Promise<LsPartnerPaymentEntity> {
+    try {
+      const sourcing = await this.assertWonLoad(loadId);
+      const advance = await this.repository.findPartnerPayment(sourcing.id, 'advance');
+      if (!advance || advance.status !== 'paid') {
+        throw new ConflictError('The carrier advance is not paid yet');
+      }
+      if (!advance.proofFileKey) {
+        throw new ConflictError('Attach the payment advice to the advance before forwarding it');
+      }
+      const marked = await this.repository.partnerPayments.update(
+        { id: advance.id, forwardedToBrokerAt: IsNull() },
+        { forwardedToBrokerAt: this.now() },
+      );
+      if (!marked.affected)
+        throw new ConflictError('The advance was already forwarded to the broker');
+      await this.notifyParties?.({
+        kind: 'partner_paid',
+        tenantId: sourcing.tenantId,
+        loadId,
+        partnerPaymentId: advance.id,
+      });
+      return (await this.repository.findPartnerPayment(sourcing.id, 'advance'))!;
+    } catch (error) {
+      rethrow(error, 'Failed to forward the advance to the broker');
+    }
+  }
+
+  /** LS_N_0112 — Tracking taps Forward to broker on a charge paid now: the same message, with the
+   *  charge's name as the payment head. Once per charge. */
+  async forwardChargeToBroker(loadId: string, chargeId: string): Promise<LoadChargeEntity> {
+    try {
+      const sourcing = await this.assertWonLoad(loadId);
+      const charge = await this.repository.findCharge(sourcing.tenantId, loadId, chargeId);
+      if (!charge) throw new NotFoundError(`Charge ${chargeId} not found`);
+      if (!charge.paidAt) throw new ConflictError('This charge is not paid yet');
+      if (!charge.paymentProofFileKey) {
+        throw new ConflictError('Attach the payment advice to the charge before forwarding it');
+      }
+      const marked = await this.repository.charges.update(
+        { id: chargeId, forwardedToBrokerAt: IsNull() },
+        { forwardedToBrokerAt: this.now() },
+      );
+      if (!marked.affected)
+        throw new ConflictError('The charge was already forwarded to the broker');
+      await this.notifyParties?.({
+        kind: 'partner_charge_paid',
+        tenantId: sourcing.tenantId,
+        loadId,
+        chargeId,
+        head: chargeHeadLabel(charge.chargeType),
+      });
+      return (await this.repository.findCharge(sourcing.tenantId, loadId, chargeId))!;
+    } catch (error) {
+      rethrow(error, 'Failed to forward the charge to the broker');
     }
   }
 
@@ -973,16 +1060,11 @@ export class LsTrackingService extends LsServiceBase {
         utrReference: input.utrReference ?? null,
         proofFileKey: input.proofFileKey ?? null,
       });
-      await this.notifyParties?.({
-        kind: 'partner_paid',
-        tenantId: sourcing.tenantId,
-        loadId,
-        partnerPaymentId: advance.id,
-      });
+      // LS_N_0112 goes to the broker when Tracking taps Forward to broker (forwardAdvanceToBroker).
       await this.notifier.notifyUsers([advance.raisedBy], {
         type: 'partner_advance.paid',
         title: `Carrier advance paid — ${sourcing.load.code}`,
-        body: `The carrier advance for ${sourcing.load.code} is paid ${input.utrReference ? `(UTR ${input.utrReference})` : '(payment advice attached)'}. You can pass the proof to the broker.`,
+        body: `The carrier advance for ${sourcing.load.code} is paid ${input.utrReference ? `(UTR ${input.utrReference})` : '(payment advice attached)'}. Tap Forward to broker to send them the payment advice.`,
         loadId,
         metadata: { paymentId: advance.id, utrReference: input.utrReference ?? null },
       });

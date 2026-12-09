@@ -549,6 +549,16 @@ export class LoadsmartOpsController {
       res,
       await this.trackingEdit.changeDriver(req.user!.id, req.params.loadId, req.body),
     );
+  decideArrival = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.trackingEdit.decideArrivalDispute(
+        req.user!.id,
+        req.params.loadId,
+        req.body.decision,
+      ),
+    );
   editLoadDetails = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.trackingEdit.editLoad(req.user!.id, req.params.loadId, req.body));
   issueElr = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -703,6 +713,13 @@ export class LoadsmartOpsController {
       req,
       res,
       await this.placementService.withdrawMemo(req.user!.id, req.params.loadId, req.body.reason),
+    );
+
+  cancelTruck = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementService.cancelTruck(req.user!.id, req.params.loadId, req.body),
     );
 
   // --- Approval ---
@@ -900,6 +917,14 @@ export class LoadsmartOpsController {
 
   trackingQueue = async (req: Request, res: Response) =>
     this.out(req, res, await this.sourcing.trackingQueue());
+  forwardAdvanceToBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.tracking.forwardAdvanceToBroker(req.params.loadId));
+  forwardChargeToBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.tracking.forwardChargeToBroker(req.params.loadId, req.params.chargeId!),
+    );
   partnerAdvance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -1056,6 +1081,8 @@ export class LoadsmartOpsController {
       res,
       await this.receivables.recalculateInvoice(actorOf(req), req.params.invoiceId!),
     );
+  remindAdvance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.receivables.remindAdvance(actorOf(req), req.params.loadId!));
   remindShipper = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.receivables.remindShipper(actorOf(req), req.params.invoiceId!));
   invoiceDelivery = async (req: Request<LoadsmartRouteParams>, res: Response) =>

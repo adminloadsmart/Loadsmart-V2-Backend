@@ -4,6 +4,7 @@ import {
   OfferAction,
   RateFormReply,
   PaymentFormReply,
+  LoadingPapersFormReply,
   ReceiverFormReply,
   RecipientLoadStage,
   ReplyValueKind,
@@ -19,6 +20,7 @@ import {
 } from '../router/reply-router.ports';
 import { TruckAvailabilityActions } from './truck-availability-actions';
 import { PaymentFormActions } from './payment-form-actions';
+import { LoadingPapersFormActions } from './loading-papers-form-actions';
 import { ReceiverFormActions } from './receiver-form-actions';
 import { TruckReplacementActions } from './truck-replacement-actions';
 
@@ -38,16 +40,44 @@ export class CompositeReplyActions implements ReplyActions {
     private readonly receiverForm?: ReceiverFormActions,
     /** LS_N_0091 payment forms — shipper users. */
     private readonly paymentForm?: PaymentFormActions,
+    /** LS_N_0074 papers forms — shipper users. */
+    private readonly papersForm?: LoadingPapersFormActions,
   ) {}
+
+  async applyQuestion(
+    context: RecipientLoadContext,
+    text: string,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const actions = this.byKind[context.recipientKind];
+    if (!actions?.applyQuestion) {
+      return { resolution: 'needs_review', note: 'questions are not taken from this recipient' };
+    }
+    return actions.applyQuestion(context, text, inbound);
+  }
 
   async applyPaymentForm(
     context: RecipientLoadContext,
     form: PaymentFormReply,
+    _inbound?: unknown,
+    templateKey: string | null = null,
   ): Promise<ActionOutcome> {
     if (!this.paymentForm) {
       return { resolution: 'needs_review', note: 'payment forms are not taken on WhatsApp' };
     }
-    return this.paymentForm.applyPaymentForm(context, form);
+    return this.paymentForm.applyPaymentForm(context, form, templateKey);
+  }
+
+  async applyPapersForm(
+    context: RecipientLoadContext,
+    form: LoadingPapersFormReply,
+    _inbound?: unknown,
+    templateKey: string | null = null,
+  ): Promise<ActionOutcome> {
+    if (!this.papersForm) {
+      return { resolution: 'needs_review', note: 'papers forms are not taken on WhatsApp' };
+    }
+    return this.papersForm.applyPapersForm(context, form, templateKey);
   }
 
   async applyReceiverForm(
@@ -140,6 +170,21 @@ export class CompositeReplyActions implements ReplyActions {
       };
     }
     return actions.applyRateForm(context, form, inbound);
+  }
+
+  async applyReduceBidForm(
+    context: RecipientLoadContext,
+    newRate: number | null,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const actions = this.for(context);
+    if (!actions.applyReduceBidForm) {
+      return {
+        resolution: 'needs_review',
+        note: `a reduce-bid form from a ${context.recipientKind} is not taken on WhatsApp`,
+      };
+    }
+    return actions.applyReduceBidForm(context, newRate, inbound);
   }
 
   applyTruck(

@@ -281,6 +281,11 @@ export const ADVANCE_REMINDER_AFTER_MS = 24 * 60 * 60 * 1000;
 /** LS_N_0086 — the "Upload the POD" reminder goes this long after the truck reached the unloading
  *  point, if no POD is in. */
 export const POD_UPLOAD_REMINDER_DELAY_MS = 6 * 60 * 60 * 1000;
+/** LS_N_0078 — a charge still waiting for the shipper is sent again after 6 hours, then the next day. */
+export const CHARGE_TO_APPROVE_REMINDER_DELAYS_MS = {
+  '6h': 6 * 60 * 60 * 1000,
+  '1d': 24 * 60 * 60 * 1000,
+} as const;
 
 /** LS_N_0086 — the routes where the shipper's own side records the POD (every route but
  *  Loadsmart, where Loadsmart's Tracking team handles it). */

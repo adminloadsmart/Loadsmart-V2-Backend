@@ -72,7 +72,11 @@ export type OutboundContent =
       urlButtons?: { position: number; value: string }[];
       /** WhatsApp Flow buttons, by 1-based place in the template; `flowToken` is set at queue
        *  time to the message's own id. */
-      flowButtons?: { position: number; flowToken?: string }[];
+      flowButtons?: {
+        position: number;
+        flowToken?: string;
+        flowActionData?: Record<string, string>;
+      }[];
     };
 
 export interface TemplateSendRequest extends OutboundLoadRef {
@@ -81,6 +85,9 @@ export interface TemplateSendRequest extends OutboundLoadRef {
   variables: Record<string, string>;
   headerDocument?: { link: string; filename: string };
   headerImage?: TemplateHeaderImage;
+  /** Values handed to the template's Flow form when it opens (`flow_action_data`), e.g. BID-T5's
+   *  `max_allowed` for the reduce form (BID-T6). */
+  flowData?: Record<string, string>;
   /** Drivers only: registered on the driver app (the channel rules then keep WhatsApp off). */
   driverHasApp?: boolean;
   replyToInboundId?: string | null;
@@ -236,7 +243,10 @@ export class OutboundMessageService {
           )
         : [];
     const urlButtons = urlButtonsOf(request.templateKey, request.variables);
-    const flowButtons = flowButtonsOf(request.templateKey);
+    const flowButtons = flowButtonsOf(request.templateKey).map((button) => ({
+      ...button,
+      ...(request.flowData ? { flowActionData: request.flowData } : {}),
+    }));
     return this.queueMessage(
       baseRow,
       request,
