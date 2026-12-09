@@ -16,6 +16,7 @@ import {
   CreateLoadVerificationData,
   DriverCheckInput,
   DriverCheckLoad,
+  DriverLicenceDetails,
   LoadChecksView,
   ManualDriverCheckInput,
   ManualTruckCheckInput,
@@ -69,8 +70,26 @@ export const toCheckView = (check: LoadVerificationEntity): CheckView => ({
   // the "Confirm the truck" screen shows one row per paper.
   papers:
     check.subject === 'truck' ? ((check.details?.papers as TruckPapers | undefined) ?? null) : null,
+  // Sarathi's (or a manual check's) read of the licence — holder name, validity and class.
+  licence: check.subject === 'driver' ? driverLicenceDetailsOf(check.details) : null,
   checkedAt: check.checkedAt.toISOString(),
 });
+
+/** `details` as Sarathi's check recorded it (`holderName`/`validUntil`/`licenseClass`/
+ *  `transportClass`), or as a manual check did (`licenceChecked`/`validUntil` only — class is
+ *  left null, since an admin can't assert what Sarathi didn't confirm). Either way, "nothing
+ *  recorded" (a check that couldn't run) also comes back null. */
+function driverLicenceDetailsOf(
+  details: Record<string, unknown> | null,
+): DriverLicenceDetails | null {
+  if (!details || !('validUntil' in details)) return null;
+  return {
+    holderName: (details.holderName as string | null | undefined) ?? null,
+    validUntil: (details.validUntil as string | null | undefined) ?? null,
+    licenceClass: (details.licenseClass as string | null | undefined) ?? null,
+    transportClass: (details.transportClass as string | null | undefined) ?? null,
+  };
+}
 
 const statusOf = (failures: string[]): VerificationStatus =>
   failures.length ? 'failed' : 'passed';
