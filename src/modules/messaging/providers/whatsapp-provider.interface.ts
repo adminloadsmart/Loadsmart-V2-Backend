@@ -37,7 +37,7 @@ export interface TemplateMessage {
   urlButtons?: { position: number; value: string }[];
   /** The template's WhatsApp Flow buttons, by 1-based place. `flowToken` (our message_log id)
    *  rides in the button so the form's answer comes back with it (`flow_token` in response_json). */
-  flowButtons?: { position: number; flowToken?: string }[];
+  flowButtons?: { position: number; flowToken?: string; flowActionData?: Record<string, string> }[];
 }
 
 export interface ReplyButton {

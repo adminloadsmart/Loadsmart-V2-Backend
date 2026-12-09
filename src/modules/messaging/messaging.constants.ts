@@ -70,6 +70,11 @@ export const PRICE_FORM_TEMPLATE_KEYS: readonly string[] = [
   'PLC_02',
 ];
 export const PRICE_FORM_FIELDS = ['price', 'rate'] as const;
+/** BID-T5: its Reduce bid opens ls_price_form (BID-T6); the submit is a reduction of his own bid,
+ *  not the shipper's counter, so it is routed apart from PRICE_FORM_TEMPLATE_KEYS. */
+export const REDUCE_BID_TEMPLATE_KEY = 'BID_T5';
+/** BID-T4: the confirmation after a saved bid or reduction. */
+export const BID_RECEIVED_TEMPLATE_KEY = 'BID_T4';
 export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as const;
 
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
@@ -459,6 +464,7 @@ export const MESSAGE_LOG_ID_PATTERN =
 export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
   ...RATE_FORM_TEMPLATE_KEYS,
   ...PRICE_FORM_TEMPLATE_KEYS,
+  REDUCE_BID_TEMPLATE_KEY,
   ...TRUCK_FORM_TEMPLATE_KEYS,
   ...DRIVER_FORM_TEMPLATE_KEYS,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,

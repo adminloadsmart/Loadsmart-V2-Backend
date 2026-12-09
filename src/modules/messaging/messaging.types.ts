@@ -122,6 +122,10 @@ export const OFFER_ACTIONS = [
   'accept_offer',
   /** PLC-02 Reject: the broker turns down Loadsmart's offer; his earlier rate stays. */
   'reject_offer',
+  /** BID-T5 Reduce bid: opens the reduce form (BID-T6, WhatsApp Flow ls_price_form). */
+  'reduce_bid',
+  /** BID-T5 No, keep my bid: no more reduce alerts on this load (BID-T7). */
+  'keep_bid',
 ] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 

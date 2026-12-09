@@ -131,6 +131,21 @@ export class CompositeReplyActions implements ReplyActions {
     return actions.applyRateForm(context, form, inbound);
   }
 
+  async applyReduceBidForm(
+    context: RecipientLoadContext,
+    newRate: number | null,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const actions = this.for(context);
+    if (!actions.applyReduceBidForm) {
+      return {
+        resolution: 'needs_review',
+        note: `a reduce-bid form from a ${context.recipientKind} is not taken on WhatsApp`,
+      };
+    }
+    return actions.applyReduceBidForm(context, newRate, inbound);
+  }
+
   applyTruck(
     context: RecipientLoadContext,
     truckNumber: string,

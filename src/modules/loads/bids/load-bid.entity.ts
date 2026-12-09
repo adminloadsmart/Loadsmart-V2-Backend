@@ -123,6 +123,11 @@ export class LoadBidEntity {
   @Column({ name: 'rate_history', type: 'jsonb', default: () => "'[]'" })
   rateHistory!: BidRateStep[];
 
+  /** BID-T7: the transporter tapped No, keep my bid — no more reduce alerts (BID-T5) on this
+   *  load. */
+  @Column({ name: 'reduce_alerts_stopped', type: 'boolean', default: false })
+  reduceAlertsStopped!: boolean;
+
   @Column({ name: 'decided_at', type: 'timestamptz', nullable: true })
   decidedAt!: Date | null;
 
