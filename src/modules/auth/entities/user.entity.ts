@@ -121,6 +121,10 @@ export class UserEntity {
   @Column({ name: 'whatsapp_opt_in', type: 'boolean', nullable: true, default: true })
   whatsappOptIn!: boolean | null;
 
+  // The user's own profile photo (storage 'profile' upload key) — set via PATCH /auth/me.
+  @Column({ name: 'profile_photo_key', type: 'varchar', length: 500, nullable: true })
+  profilePhotoKey!: string | null;
+
   // Settings → Users & Roles "Based at" — the loading point/site an org teammate works from.
   @Column({ name: 'based_at_loading_point_id', type: 'uuid', nullable: true })
   basedAtLoadingPointId!: string | null;

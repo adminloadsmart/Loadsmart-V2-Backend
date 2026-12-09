@@ -167,6 +167,55 @@ export const authValidators = {
       .strict(),
   }),
   saveUserDetails: z.object({ body: userDetailsSchema }),
+  // Self-service profile edit, shared by the shipper and superadmin/staff portals. Email, phone
+  // and every admin-managed field are deliberately absent — .strict() rejects them.
+  updateProfile: z.object({
+    body: z
+      .object({
+        name: z
+          .string()
+          .trim()
+          .min(3, 'Name must be at least 3 characters long')
+          .max(100, 'Name must not exceed 100 characters')
+          .regex(/^[A-Za-z]+(?:[ ]+[A-Za-z]+)*$/, 'Name may contain only alphabets and spaces')
+          .optional(),
+        profilePhotoKey: z.string().trim().min(1).max(500).nullable().optional(),
+      })
+      .strict()
+      .refine((data) => data.name !== undefined || data.profilePhotoKey !== undefined, {
+        message: 'Provide at least one field to update',
+      }),
+  }),
+  changePassword: z.object({
+    body: z
+      .object({
+        currentPassword: z.string().min(1, 'Current password is required'),
+        newPassword: z
+          .string()
+          .min(8, 'Password must be at least 8 characters long')
+          .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
+          .regex(/[0-9]/, 'Password must contain at least one number')
+          .regex(/[^A-Za-z0-9]/, 'Password must contain at least one special character'),
+        confirmPassword: z.string().min(1, 'Please confirm your new password'),
+      })
+      .strict()
+      .superRefine((data, ctx) => {
+        if (data.newPassword !== data.confirmPassword) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['confirmPassword'],
+            message: 'Passwords do not match',
+          });
+        }
+        if (data.currentPassword === data.newPassword) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['newPassword'],
+            message: 'New password must be different from the current password',
+          });
+        }
+      }),
+  }),
   updateWhatsappOptIn: z.object({
     body: z.object({ optIn: z.boolean() }).strict(),
   }),
