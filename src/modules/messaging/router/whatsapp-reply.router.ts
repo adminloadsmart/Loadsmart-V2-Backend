@@ -5,11 +5,14 @@ import {
   ASKS_FOR_VARIABLE,
   FLOW_FORM_TEMPLATE_KEYS,
   FLOW_TOKEN_FIELD,
+  DRIVER_FORM_TEMPLATE_KEYS,
   PRICE_FORM_TEMPLATE_KEYS,
+  REDUCE_BID_TEMPLATE_KEY,
   LAST_ASK_WINDOW_MS,
   MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
   MEMO_ID_VARIABLE,
+  NO_TRUCK_TEMPLATE_KEY,
   RATE_FORM_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
@@ -39,6 +42,7 @@ import {
   loadCodesIn,
   parsePriceForm,
   parseRateForm,
+  parseNewReportingForm,
   parseTruckForm,
   parseLoadingPapersForm,
   parsePaymentForm,
@@ -414,8 +418,11 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const templateKey = answeredMessage?.templateKey ?? null;
     const isRateForm = templateKey !== null && RATE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isReduceBidForm = templateKey === REDUCE_BID_TEMPLATE_KEY;
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
+    const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
+    const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
     const isPaymentForm = templateKey !== null && PAYMENT_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isPapersForm = templateKey === PAPERS_FORM_TEMPLATE_KEY;
@@ -423,10 +430,13 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       !answeredMessage ||
       (!isRateForm &&
         !isPriceForm &&
+        !isReduceBidForm &&
         !isTruckForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
+        !isDriverForm &&
         !isPaymentForm &&
+        !isNewReportingForm &&
         !isPapersForm)
     ) {
       await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.teamWillCheck(null), inbound.id);
@@ -437,6 +447,25 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isReduceBidForm && context && context.recipientKind === 'transporter') {
+      // (A broker's Reduce bid goes through the rate form below.)
+      // BID-T6 Send new bid: the rate reduces his own bid (not the shipper's counter).
+      const outcome: ActionOutcome = this.actions.applyReduceBidForm
+        ? await this.actions.applyReduceBidForm(
+            context,
+            parsePriceForm(inbound.flowResponse),
+            inbound,
+          )
+        : { resolution: 'needs_review', note: 'reduce-bid forms are not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isNewReportingForm && context) {
+      // LS_N_0138 Still need it: the new reporting time reopens bidding.
+      const outcome: ActionOutcome = this.actions.applyStillNeedIt
+        ? await this.actions.applyStillNeedIt(context, parseNewReportingForm(inbound.flowResponse))
+        : { resolution: 'needs_review', note: 'Still need it is not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, 'context_id');
+    }
     if (isPriceForm && context) {
       // LS_N_0067 Negotiate: the price in the form is the shipper's counter to Loadsmart's bid.
       const price = parsePriceForm(inbound.flowResponse);
@@ -448,6 +477,21 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
             confirmationText: REPLY_TEXTS.priceFormNotReadable,
           };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isDriverForm && context) {
+      // LS_N_0107 Send driver details: name, mobile and DL photos are kept with the reply for
+      // Placement, who enters the DL number and date of birth (no DL OCR yet).
+      return this.finish(
+        {
+          resolution: 'needs_review',
+          note: 'driver form received — Placement enters the DL number and date of birth',
+          confirmationText: REPLY_TEXTS.driverFormReceived,
+        },
+        context,
+        senderIdentity,
+        inbound.id,
+        routingMethod,
+      );
     }
     if (isReceiverForm && context) {
       // LS_N_0081 Add contact: the receiver is saved on the load.

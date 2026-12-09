@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./driver-licence-lookup-cache', () => ({
-  getCachedLicenceLookup: vi.fn(async () => null),
-  setCachedLicenceLookup: vi.fn(async () => undefined),
-}));
 vi.mock('../../adapters/idfy.client', async (importActual) => ({
   ...(await importActual<typeof import('../../adapters/idfy.client')>()),
   toBankVerificationColumns: vi.fn(() => ({ verificationStatus: 'pending' })),

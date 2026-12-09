@@ -114,12 +114,22 @@ export const SEND_ERROR_CODES = [
 export type SendErrorCode = (typeof SEND_ERROR_CODES)[number];
 
 /** Actions encoded in our reply-button ids / template button payloads. */
+// keep_bid: "No, keep my bid" on BID-T5 (Placement console v2).
+// not_confirmed: "Not confirmed by me" on LS_N_0137 (a rate agreed on a call).
 export const OFFER_ACTIONS = [
   'accept',
   'negotiate',
   'reject',
   'give_rate',
+  'keep_bid',
+  'not_confirmed',
+  // Placed elsewhere on LS_N_0138 (no truck yet).
+  'placed_elsewhere',
   'compare_bids',
+  /** NEG-01 Accept offer: the transporter accepts the shipper's counter. */
+  'accept_offer',
+  /** PLC-02 Reject: the broker turns down Loadsmart's offer; his earlier rate stays. */
+  'reject_offer',
   /** LS_N_0078 Raise query: asks "Type your question"; the typed text queries the charge. */
   'raise_query',
   /** LS_N_0074 Not reached: the shipper says the truck is not at the loading point. */

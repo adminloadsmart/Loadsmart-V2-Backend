@@ -39,8 +39,15 @@ import {
   StageChangedContext,
   LoadsmartBidAcceptedContext,
   LoadsmartBidContext,
+  BiddingClosedContext,
+  BiddingClosingContext,
   BidsReceivedContext,
+  TransporterRepliedContext,
   LoadPostedContext,
+  ReportingChangedContext,
+  LoadCancelledContext,
+  CallRateAgreedContext,
+  NoTruckYetContext,
   MemoToAcceptContext,
   MemoTimedOutContext,
   IndentTransporterContext,
@@ -59,7 +66,6 @@ import {
   RecordPaymentContext,
   UploadInvoiceContext,
   UploadPodContext,
-  LoadCancelledContext,
   AddReceiverContext,
   VehicleLoadedContext,
   VehicleNotReportedContext,
@@ -238,6 +244,12 @@ export function createLoadEventNotifier(
             await triggers.enqueue('load.load_cancelled', tenantId, {
               loadId,
               cancelledAt: event.at.toISOString(),
+              cancelledBy:
+                event.actorType === 'shipper'
+                  ? 'shipper'
+                  : event.actorType === 'ls_team'
+                    ? 'loadsmart'
+                    : undefined,
             });
             return;
           }
@@ -271,13 +283,43 @@ export function createLoadEventNotifier(
           await triggers.enqueue('load.bids_received', tenantId, { loadId, bidId: event.bidId });
           return;
         case 'bid_rejected':
-          await cards?.closeBidCards(tenantId, loadId, ['load.loadsmart_bid'], 'Rejected.');
+          await cards?.closeBidCards(
+            tenantId,
+            loadId,
+            ['load.loadsmart_bid', 'load.transporter_replied'],
+            'Rejected.',
+          );
+          return;
+        case 'bidding_closing':
+          await triggers.enqueue('load.bidding_closing', tenantId, {
+            loadId,
+            closesAt: event.closesAt.toISOString(),
+          });
+          return;
+        case 'bidding_closed':
+          await triggers.enqueue('load.bidding_closed', tenantId, {
+            loadId,
+            step: event.step,
+            reportingAt: event.reportingAt.toISOString(),
+          });
+          return;
+        case 'counter_replied':
+          await triggers.enqueue('load.transporter_replied', tenantId, {
+            loadId,
+            bidId: event.bidId,
+          });
           return;
         case 'loadsmart_bid_accepted':
           await cards?.closeBidCards(
             tenantId,
             loadId,
-            ['load.loadsmart_bid', 'load.bids_received'],
+            [
+              'load.loadsmart_bid',
+              'load.bids_received',
+              'load.bidding_closing',
+              'load.bidding_closed',
+              'load.transporter_replied',
+            ],
             'Accepted.',
           );
           await triggers.enqueue('load.loadsmart_bid_accepted', tenantId, {
@@ -367,6 +409,35 @@ export function createLoadEventNotifier(
           await triggers.enqueue('load.load_posted', tenantId, {
             loadId,
             postedAt: event.at.toISOString(),
+          });
+          return;
+        case 'no_truck_yet':
+          await triggers.enqueue('load.no_truck_yet', tenantId, {
+            loadId,
+            reportingAt: event.reportingAt.toISOString(),
+            closesAt: event.closesAt.toISOString(),
+          });
+          return;
+        case 'load_cancelled':
+          await triggers.enqueue('load.load_cancelled', tenantId, {
+            loadId,
+            cancelledBy: event.cancelledBy,
+            reason: event.reason,
+            cancelledAt: event.at.toISOString(),
+          });
+          return;
+        case 'call_rate_agreed':
+          await triggers.enqueue('load.call_rate_agreed', tenantId, {
+            loadId,
+            price: event.price,
+            agreedAt: event.at.toISOString(),
+          });
+          return;
+        case 'reporting_changed':
+          await triggers.enqueue('load.reporting_changed', tenantId, {
+            loadId,
+            reportingAt: event.reportingAt.toISOString(),
+            closesAt: event.closesAt.toISOString(),
           });
           return;
         case 'at_plant':
@@ -934,6 +1005,51 @@ export function createLoadAlertResolvers(
       };
     },
 
+    /** BID-S1 / BID-S2 (in app) — the live bids' count and lowest rate; null when none are live
+     *  or a bid is already accepted (the load left Bids received). */
+    biddingWindow: async <T extends BiddingClosingContext | BiddingClosedContext>(
+      tenantId: string,
+      context: T,
+    ): Promise<T | null> => {
+      const [snapshot, summary] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findLiveBidSummary(tenantId, context.loadId),
+      ]);
+      if (!snapshot || summary.count === 0 || summary.bestRate === null) return null;
+      if (snapshot.status !== 'bids_received') return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        bidCount: summary.count,
+        bestRate: formatRupees(summary.bestRate),
+      };
+    },
+
+    /** NEG-02 (in app) — the transporter's price and the offer it answers; null once the bid is
+     *  no longer live or its counter was answered another way. */
+    transporterReplied: async (
+      tenantId: string,
+      context: TransporterRepliedContext,
+    ): Promise<TransporterRepliedContext | null> => {
+      const [snapshot, bid] = await Promise.all([
+        loadAlertRepository.findSnapshot(tenantId, context.loadId),
+        loadAlertRepository.findBid(tenantId, context.bidId),
+      ]);
+      if (!snapshot || !bid || bid.status !== 'received' || !bid.transporterId) return null;
+      if (snapshot.status !== 'bids_received') return null;
+      const previousOffer = [...(bid.rateHistory ?? [])]
+        .reverse()
+        .find((step) => step.kind === 'counter');
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        transporterName: await loadAlertRepository.findTransporterName(tenantId, bid.transporterId),
+        price: formatRupees(Number(bid.rate)),
+        priceValue: bid.rate,
+        counter: previousOffer ? formatRupees(Number(previousOffer.rate)) : null,
+      };
+    },
+
     /** LS_N_0069 (in app, and its reminder) — the memo's truck, driver and price; null once this
      *  version is no longer open (accepted, rejected, withdrawn, superseded or expired). */
     memoToAccept: async (
@@ -1146,6 +1262,37 @@ export function createLoadAlertResolvers(
         destination: snapshot.destinationCity,
         reportingAt: reportingAt ? reportingAt.toISOString() : null,
       };
+    },
+
+    /** LS_N_0138 (in app) — the load's code and lane; null once it is gone, cancelled or has a
+     *  truck. */
+    noTruckYet: async (
+      tenantId: string,
+      context: NoTruckYetContext,
+    ): Promise<NoTruckYetContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status === 'cancelled') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0137 (in app) — the load's code and lane; null once the load is gone or cancelled. */
+    callRateAgreed: async (
+      tenantId: string,
+      context: CallRateAgreedContext,
+    ): Promise<CallRateAgreedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status === 'cancelled') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
+    },
+
+    /** LS_N_0139 — the load's code and lane; null once the load is gone or cancelled. */
+    reportingChanged: async (
+      tenantId: string,
+      context: ReportingChangedContext,
+    ): Promise<ReportingChangedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.status === 'cancelled') return null;
+      return { ...context, ...summaryOf(context.loadId, snapshot) };
     },
 
     /** LS_N_0024 — the load's documents and cargo, and who confirmed loading. */

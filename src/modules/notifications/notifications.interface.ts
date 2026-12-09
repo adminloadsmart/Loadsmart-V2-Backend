@@ -211,9 +211,58 @@ export type LoadEvent =
   /** The shipper rejected a live bid (in the app or on WhatsApp) — the bidder is told on
    *  WhatsApp when its 24-h window is open (load-party-whatsapp.ts). */
   | { kind: 'bid_rejected'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** NEG-01 — the shipper countered a transporter's bid (app, Compare bids, or after NEG-02):
+   *  the transporter gets the offer on WhatsApp. */
+  | { kind: 'bid_countered'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** NEG-02 — the transporter answered the counter with his own price: load.transporter_replied. */
+  | { kind: 'counter_replied'; tenantId: string; loadId: string; bidId: string; at: Date }
+  /** BID-S1 — bidding closes in 15 minutes with bids in and none accepted: load.bidding_closing. */
+  | { kind: 'bidding_closing'; tenantId: string; loadId: string; closesAt: Date; at: Date }
+  /** BID-S2 — bidding closed with no bid accepted (`close`), and its reminder 20 min later. */
+  | {
+      kind: 'bidding_closed';
+      tenantId: string;
+      loadId: string;
+      step: 'close' | 'reminder';
+      reportingAt: Date;
+      at: Date;
+    }
   /** LS_N_0066 — a market-fleet or indent load was posted (by the shipper, or by Loadsmart staff
    *  for the shipper). load.load_posted. Own-fleet posts don't send it. */
   | { kind: 'load_posted'; tenantId: string; loadId: string; at: Date }
+  /** LS_N_0138 (in app) — no truck confirmed 15 minutes before bidding closes: Placed elsewhere
+   *  or Still need it on the load. load.no_truck_yet. */
+  | {
+      kind: 'no_truck_yet';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      reportingAt: Date;
+      closesAt: Date;
+    }
+  /** LS_N_0101 (in app) — the load was cancelled, by the shipper or by Loadsmart's admin.
+   *  load.load_cancelled. */
+  | {
+      kind: 'load_cancelled';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      cancelledBy: 'shipper' | 'loadsmart';
+      reason: string | null;
+    }
+  /** LS_N_0137 (in app) — Placement recorded the rate agreed with the shipper on a call; he can
+   *  tap Not confirmed by me until he accepts the memo. load.call_rate_agreed. */
+  | { kind: 'call_rate_agreed'; tenantId: string; loadId: string; at: Date; price: string }
+  /** LS_N_0139 — Placement changed the reporting time after agreeing it with the shipper on a
+   *  call (Extend bidding). In app only. load.reporting_changed. */
+  | {
+      kind: 'reporting_changed';
+      tenantId: string;
+      loadId: string;
+      at: Date;
+      reportingAt: Date;
+      closesAt: Date;
+    }
   /** LS_N_0069 (in app) — a load memo version went to the shipper; it expires at `expiresAt`. */
   | {
       kind: 'memo_sent';
@@ -985,4 +1034,12 @@ export interface NotificationSentEntry {
  *  into the dispatch. */
 export interface NotificationSentLog {
   record(entries: NotificationSentEntry[]): Promise<void>;
+}
+
+/** A market load still taking bids — what the bidding sweep (bidding-checks.ts) works from. */
+export interface BiddingLoad extends LoadRef {
+  /** When the posting went out, and the reporting time and extension that set its close. */
+  sentAt: Date;
+  reportingAt: Date;
+  extraMinutes: number;
 }

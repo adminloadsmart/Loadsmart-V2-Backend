@@ -76,6 +76,30 @@ export const REPLY_TEXTS = {
   // LS_N_0105 (load-flow spec §13): the Give rate form's confirmation, and Reject on a rate
   // request. No load code: brokers know a load by its route and truck.
   rateIn: 'Thanks. Your rate is in.',
+  // BID-T7 for own transporters (load-flow spec §13): the session reply to No, keep my bid.
+  transporterBidKept: (bid: string) =>
+    `👍 *Noted, your bid stays*\n\n💰 Your bid: ₹${bid}\n\nWe won't ask you to reduce it again on this load.`,
+  // BID-T6: the reduce form's refusals (the form's own max_allowed check is checked again here).
+  reduceTooHigh: (maxAllowed: string) =>
+    `Your new bid must be ₹${maxAllowed} or lower. Please tap Reduce bid and try again.`,
+  reduceLocked: 'Your bid is locked, so it cannot be reduced again.',
+  reduceNoBid: 'You have no bid on this load to reduce.',
+  reduceNotReadable: 'We could not read the new rate. Please tap Reduce bid and try again.',
+  /** BID-T4 — a bid or cut saved, with the cuts left (Placement console v2). */
+  bidSaved: (rate: number, cutsLeft: number) =>
+    cutsLeft > 0
+      ? `Thanks. Your bid of ₹${rate.toLocaleString('en-IN')} is in. You can reduce it ${cutsLeft === 1 ? '1 more time' : `${cutsLeft} more times`}.`
+      : `Thanks. Your bid of ₹${rate.toLocaleString('en-IN')} is in. That was your last change on WhatsApp — Loadsmart will call you if needed.`,
+  /** The 4th change: the bid is locked after 3 cuts. */
+  bidLocked:
+    "You've used all 3 changes to your bid on WhatsApp, so it's locked. Loadsmart will call you to discuss.",
+  /** BID-T7 — No, keep my bid. */
+  // PLC-05 (Ask the broker): his answer to Placement's lower rate.
+  brokerCounterAgreed: (rate: number) =>
+    `Thanks. Your rate for this load is now ₹${Math.round(rate).toLocaleString('en-IN')}. We'll confirm once the shipper accepts.`,
+  brokerCounterDeclined: "Okay, we'll keep your bid as it is.",
+  bidKept:
+    "Okay, we'll keep your bid as it is. We won't send you more position updates for this load.",
   rateRequestRejected: 'Noted. Thanks for letting us know.',
   biddingClosed: 'Bidding on this load has closed, so this rate was not recorded.',
   // The form came without a usable rate or truck number.
@@ -122,11 +146,40 @@ export const REPLY_TEXTS = {
   priceRequest: (loadRef: string) => `${loadRef}: Type your price in ₹.`,
   counterRecorded: (loadRef: string, _price: number) =>
     `${loadRef}: Thanks. Our representative will call you shortly.`,
+  offerSent: (loadRef: string) =>
+    `${loadRef}: Thanks. Your offer has been sent to the transporter.`,
+  offerNeedsTruck: (loadRef: string) =>
+    `Could not accept, ${loadRef}: Truck details are not available yet.`,
+  driverFormReceived: "Thanks. We're checking the driver details.",
+  offerAcceptedRate: (loadRef: string, rate: number) =>
+    `${loadRef}: Done. Your rate is now ₹${rate.toLocaleString('en-IN')}.`,
+  offerDeclinedKept: 'Noted. Your earlier rate stays.',
+  noRateOfferWaiting: (loadRef: string) =>
+    `${loadRef}: There is no offer waiting for you on this load any more.`,
+  partnerTruckChecking: 'Thanks. We are checking the truck.',
+  counterAgreed: 'Done. The price is agreed.',
+  noOfferWaiting: (loadRef: string) =>
+    `${loadRef}: There is no offer waiting for you on this load any more.`,
   loadsmartBidAlreadyAccepted: (loadRef: string) => `${loadRef}: This bid is already accepted.`,
   loadsmartBidUpdated: (loadRef: string) =>
     `${loadRef}: This bid has been updated. Check the latest one.`,
   bidListPrompt: (loadRef: string) => `${loadRef}: Pick a bid to see its details.`,
   noBidsToCompare: (loadRef: string) => `${loadRef}: There are no open bids to compare now.`,
+  /** A tap on an older LS_N_0067 after a revised bid went out. */
+  bidUpdated: 'This bid has been updated. Check the latest one.',
+  bidAlready: (state: 'accepted' | 'rejected' | 'expired') => `This bid is already ${state}.`,
+  /** LS_N_0138 answers. */
+  placedElsewhere: "Noted. We've stopped looking for a truck.",
+  stillNeedIt: (reportingAt: string) => `Done. We're finding a truck for ${reportingAt}.`,
+  stillNeedItNotReadable:
+    "We couldn't read the new reporting time. Please tap Still need it again and pick a date and time.",
+  noTruckClosed: 'This load is no longer open for a truck from Loadsmart.',
+  /** LS_N_0137 Not confirmed by me. */
+  callRateDisputed: 'Noted. Our team will call you.',
+  callRateConfirmedByMemo:
+    'You have accepted the load memo, so this rate is confirmed. Our team will call you if needed.',
+  loadsmartBidRejected: (loadRef: string) =>
+    `${loadRef}: Noted. We'll come back with a better bid.`,
   // CTA sheet: Accept memo (WhatsApp) → "Confirmed. Truck {{vehicle_no}} is on its way."; an
   // expired memo → "This memo has expired. We'll send a new one."
   // LS_N_0078 Approve charge (load-flow spec wording).
@@ -183,15 +236,4 @@ export const REPLY_TEXTS = {
     kind === 'slip'
       ? 'Which load is this loading slip for? Pick it from the list or type the load code.'
       : `Which load is "${sourceText}" for? Pick it from the list or type the load code.`,
-} as const;
-
-/**
- * Free-text notices the shipper's own actions trigger (load-party-whatsapp.ts). Session messages
- * with no approved template: they reach a transporter / broker only inside its 24-h window
- * (it wrote to us in the last 24 h); outside it they are logged as suppressed.
- */
-export const NOTICE_TEXTS = {
-  // The shipper rejected this transporter's bid.
-  bidRejected: (loadRef: string, rate: string, origin: string, destination: string) =>
-    `${loadRef}: Your rate of ₹${rate} for ${origin} to ${destination} was not accepted.`,
 } as const;

@@ -20,6 +20,9 @@ export interface CancelTruckInput {
   note?: string;
   /** `new_truck`: the same transporter sends another truck. `reopen`: back to Created. */
   next: TruckCancellationNextStep;
+  /** A fixed reason from the caller's own list (Placement console's ADM-PLC-029), with its label —
+   *  then `reasonCode` is not looked up in Settings. */
+  reasonLabel?: string;
 }
 
 /**
@@ -72,10 +75,11 @@ export class TruckCancellationService {
       if (!TRUCK_CANCELLABLE_STAGES.includes(load.status)) {
         throw new ConflictError('A truck is cancelled from Truck assigned until Loaded');
       }
-      const { values } = await this.settings.forLoad(load);
-      const reason = values.reasonCodes.find(
-        (code) => code.code === input.reasonCode && code.active,
-      );
+      const reason = input.reasonLabel
+        ? { code: input.reasonCode, label: input.reasonLabel }
+        : (await this.settings.forLoad(load)).values.reasonCodes.find(
+            (code) => code.code === input.reasonCode && code.active,
+          );
       if (!reason) throw new ValidationError(`"${input.reasonCode}" is not an active reason code`);
 
       const reopen = input.next === 'reopen';

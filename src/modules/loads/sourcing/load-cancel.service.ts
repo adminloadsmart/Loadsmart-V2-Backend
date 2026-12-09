@@ -53,6 +53,13 @@ export type LoadCancelledHook = (
 export class LoadCancelService {
   private readonly cancellations: Repository<LoadCancellationEntity>;
   private cancelledHook?: LoadCancelledHook;
+  /** LS_N_0101 to the shipper in app (composition root → notifications). */
+  private shipperNotifier?: (event: {
+    tenantId: string;
+    loadId: string;
+    cancelledBy: LoadCancelledBy;
+    reason: string | null;
+  }) => Promise<void>;
   private tripCancelledHook?: TripCancelledHook;
 
   constructor(
@@ -71,6 +78,10 @@ export class LoadCancelService {
 
   setCancelledHook(hook: LoadCancelledHook): void {
     this.cancelledHook = hook;
+  }
+
+  setShipperNotifier(notifier: NonNullable<LoadCancelService['shipperNotifier']>): void {
+    this.shipperNotifier = notifier;
   }
 
   /** LS_N_0133 — the driver on the load is told the trip is cancelled. */
@@ -176,6 +187,16 @@ export class LoadCancelService {
       } catch (error) {
         console.warn(`[loads] cancelled hook failed for load ${loadId}`, error);
       }
+    }
+    try {
+      await this.shipperNotifier?.({
+        tenantId,
+        loadId,
+        cancelledBy: by,
+        reason: reason.label ?? null,
+      });
+    } catch (error) {
+      console.warn(`[loads] LS_N_0101 failed for load ${loadId}`, error);
     }
     return { outcome: 'cancelled', load: updated, cancellation };
   }

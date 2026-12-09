@@ -358,6 +358,10 @@ export class LsConsoleService {
               };
             },
           );
+    // The owner's name, for Super Admin's list ("Shipper · From → To · owner").
+    const owners = await this.consoleRepository.staffContacts(
+      found.map(({ load }) => deskLoad.get(load.id)?.trackingOwnerId ?? null),
+    );
     return found.map(({ alert, load }) => ({
       id: alert.id,
       ruleId: alert.ruleId,
@@ -374,6 +378,7 @@ export class LsConsoleService {
         fromCity: routeOf.get(load.id)?.fromCity ?? null,
         toCity: routeOf.get(load.id)?.toCity ?? null,
         trackingOwnerId: deskLoad.get(load.id)?.trackingOwnerId ?? null,
+        trackingOwnerName: owners.get(deskLoad.get(load.id)?.trackingOwnerId ?? '')?.name ?? null,
         onDesk: deskLoad.has(load.id),
       },
     }));

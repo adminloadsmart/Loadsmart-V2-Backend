@@ -60,6 +60,7 @@ import { TypeormTransporterOfferStore } from './integration/transporter-load-sto
 import { CompositeReplyActions } from './integration/composite-reply-actions';
 import { PartnerBoardGateway, PartnerReplyActions } from './integration/partner-reply-actions';
 import { PartnerBoardNotifier } from './integration/partner-board-notifier';
+import { PlacementBrokerNotifier } from './integration/placement-broker-notifier';
 import { LoadRecipientStatusListener } from './integration/load-recipient-status.listener';
 import { RequirementRecipientStatusListener } from './integration/requirement-recipient-status.listener';
 import { TemplateFallbackListener } from './outbound/template-fallback.listener';
@@ -68,6 +69,8 @@ import { PaymentFormActions } from './integration/payment-form-actions';
 import { LoadingPapersFormActions } from './integration/loading-papers-form-actions';
 import { ReceiverFormActions } from './integration/receiver-form-actions';
 import {
+  CallRateGateway,
+  NoTruckGateway,
   FileLinker,
   PaymentReportGateway,
   LoadingArrivalGateway,
@@ -126,6 +129,10 @@ export interface MessagingModule {
     shipperCharges: ShipperChargeGateway;
     /** LS_N_0129 — a driver's photo reply replaces the rejected document. */
     driverDocuments: DriverDocumentGateway;
+    /** LS_N_0137 Not confirmed by me — LsPlacementOfferService. */
+    callRates?: CallRateGateway;
+    /** LS_N_0138 Placed elsewhere / Still need it — LsPlacementBiddingService. */
+    noTruck?: NoTruckGateway;
     /** LS_N_0081 — the receiver form saves the unloading contact (LoadService). */
     receiverContacts: ReceiverContactGateway;
     /** LS_N_0091 — the payment form reports the payment on Loadsmart's invoice. */
@@ -143,6 +150,9 @@ export interface MessagingModule {
   /** Sends loads posted on Loadsmart's board to the partners on their lane
    *  (LsSourcingService.setLoadBoardNotifier). */
   createPartnerBoardNotifier(): PartnerBoardNotifier;
+  /** Placement console v2's broker messages: BID-T5, BID-T8, PLC-01, PLC-03, PLC-04
+   *  (LsPlacementBiddingService.setMessenger). */
+  createPlacementBrokerNotifier(): PlacementBrokerNotifier;
 }
 
 /** MSG91 sends when MSG91_AUTH_KEY and MSG91_WHATSAPP_INTEGRATED_NUMBER are set; otherwise every
@@ -250,6 +260,8 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       shipperBids,
       shipperCharges,
       driverDocuments,
+      callRates,
+      noTruck,
       receiverContacts,
       paymentReports,
       loadingArrivals,
@@ -273,6 +285,8 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             new TypeormShipperLoadStore(dataSource),
             memos,
             shipperBids,
+            callRates,
+            noTruck,
             shipperCharges,
             papersForm,
           ),
@@ -292,6 +306,9 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
     },
     createPartnerBoardNotifier() {
       return new PartnerBoardNotifier(outbound);
+    },
+    createPlacementBrokerNotifier() {
+      return new PlacementBrokerNotifier(outbound);
     },
     createLoadNotices({ settings, linkFile, tripEta }) {
       const schedules = createJobQueue(MESSAGING_QUEUES.schedules);
@@ -325,7 +342,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         (job, delayMs) =>
           schedules.enqueue(LOAD_NOTICE_REMINDER_JOB, job, {
             delay: delayMs,
-            jobId: `${LOAD_NOTICE_REMINDER_JOB_ID_PREFIX}${job.kind}-${job.loadId}`,
+            jobId: `${LOAD_NOTICE_REMINDER_JOB_ID_PREFIX}${job.kind}-${job.loadId}${job.bidId ? `-${job.bidId}-${job.counteredAtMs ?? ''}` : ''}`,
           }),
         tripEta,
       );

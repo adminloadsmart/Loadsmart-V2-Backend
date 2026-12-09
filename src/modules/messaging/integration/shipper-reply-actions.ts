@@ -7,6 +7,7 @@ import { sortByLoadCode } from '../../loads/utils/code.util';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import { MessageLogEntity } from '../entities/message-log.entity';
 import {
+  BID_ID_VARIABLE,
   CHARGE_ID_VARIABLE,
   CHARGE_APPROVAL_TEMPLATE_KEY,
   CHARGE_QUERY_MAX_LENGTH,
@@ -30,9 +31,12 @@ import {
 import { bidIdOfButton } from '../parsers/reply-value.parsers';
 import { REPLY_TEXTS } from '../router/reply-texts';
 import { storedPhoneVariantsOf } from './phone-variants';
+import { formatReportingTime } from './offer-formatting';
 import { LoadingPapersFormActions } from './loading-papers-form-actions';
 import {
+  CallRateGateway,
   LiveBidSummaryRow,
+  NoTruckGateway,
   LiveLoadsmartBid,
   MemoGateway,
   ShipperBidGateway,
@@ -40,6 +44,7 @@ import {
   ShipperLoad,
   ShipperLoadStore,
   ShipperUser,
+  TappedBid,
 } from './load-notices.interface';
 
 /**
@@ -55,6 +60,10 @@ export class ShipperReplyActions implements ReplyActions {
     private readonly store: ShipperLoadStore,
     private readonly memos: MemoGateway,
     private readonly bids: ShipperBidGateway,
+    /** Placement console v2: Not confirmed by me on LS_N_0137 (LsPlacementOfferService). */
+    private readonly callRates?: CallRateGateway,
+    /** Placement console v2: Placed elsewhere / Still need it on LS_N_0138. */
+    private readonly noTruck?: NoTruckGateway,
     private readonly charges?: ShipperChargeGateway,
     /** LS_N_0074 Not reached. */
     private readonly arrivals?: LoadingPapersFormActions,
@@ -113,6 +122,8 @@ export class ShipperReplyActions implements ReplyActions {
   ): Promise<ActionOutcome> {
     const load = await this.loadFor(context);
     if (!load) return closed(context.loadRef);
+    if (action === 'not_confirmed') return this.disputeCallRate(load, context.recipientRefId);
+    if (action === 'placed_elsewhere') return this.placedElsewhere(load, context.recipientRefId);
     // Approve charge on LS_N_0078 (the charge is the message's `charge_id`).
     if (
       context.messageLogId &&
@@ -129,6 +140,23 @@ export class ShipperReplyActions implements ReplyActions {
     // Accept / Reject on a bid picked from the Compare bids list (LS_N_0103).
     const pickedBidId = bidIdOfButton(inbound.buttonId);
     if (pickedBidId) return this.answerPickedBid(load, pickedBidId, context.recipientRefId, action);
+    // Accept / Reject on NEG-02: the transporter's price on the bid that message names.
+    const negotiatedBidId = await this.negotiatedBidOf(context.messageLogId);
+    if (negotiatedBidId) {
+      return this.answerPickedBid(load, negotiatedBidId, context.recipientRefId, action);
+    }
+    // A tap on an older LS_N_0067 after a revised bid went out: "This bid has been updated."
+    const tappedBid =
+      context.messageLogId &&
+      LOADSMART_BID_TEMPLATE_KEYS.includes(
+        (await this.store.templateKeyOfMessage(context.messageLogId)) ?? '',
+      )
+        ? await this.store.bidOfMessage(context.messageLogId)
+        : null;
+    if (tappedBid) {
+      const live = await this.store.findLiveLoadsmartBid(load.tenantId, load.loadId);
+      if (live?.id !== tappedBid.bidId) return lateBidTap(tappedBid);
+    }
     // A tap on an LS_N_0069 message is about the memo, even if Loadsmart's bid is live again
     // (a rejected memo puts it back).
     const tappedMemo = context.messageLogId
@@ -141,7 +169,9 @@ export class ShipperReplyActions implements ReplyActions {
       !bid &&
       !tappedMemo &&
       context.messageLogId &&
-      (await this.store.templateKeyOfMessage(context.messageLogId)) === 'LS_N_0067';
+      LOADSMART_BID_TEMPLATE_KEYS.includes(
+        (await this.store.templateKeyOfMessage(context.messageLogId)) ?? '',
+      );
     if (tappedBidCard && (await this.currentMemo(load))) {
       // A tap on an old bid card once the bid was accepted (a memo exists).
       return {
@@ -170,6 +200,26 @@ export class ShipperReplyActions implements ReplyActions {
     _inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome> {
     const load = await this.loadFor(context);
+    // Counter on NEG-02: the next offer to that transporter (NEG-01 goes out again).
+    const negotiatedBidId = await this.negotiatedBidOf(context.messageLogId);
+    if (load && negotiatedBidId) {
+      return this.attempt(load, async () => {
+        await this.bids.counterBid(
+          load.tenantId,
+          context.recipientRefId,
+          load.loadId,
+          negotiatedBidId,
+          {
+            rate,
+          },
+        );
+        return {
+          resolution: 'bid_recorded',
+          note: "shipper's counter to a transporter's price",
+          confirmationText: REPLY_TEXTS.offerSent(load.loadCode),
+        };
+      });
+    }
     const bid = load ? await this.store.findLiveLoadsmartBid(load.tenantId, load.loadId) : null;
     if (!load || !bid) return { resolution: 'needs_review', note: 'price from a shipper user' };
     return this.attempt(load, async () => {
@@ -182,6 +232,13 @@ export class ShipperReplyActions implements ReplyActions {
         confirmationText: REPLY_TEXTS.counterRecorded(load.loadCode, rate),
       };
     });
+  }
+
+  /** The bid a tapped NEG-02 message is about, or null for any other message. */
+  private async negotiatedBidOf(messageLogId: string | null): Promise<string | null> {
+    if (!messageLogId) return null;
+    if ((await this.store.templateKeyOfMessage(messageLogId)) !== 'NEG_02') return null;
+    return (await this.store.bidOfMessage(messageLogId))?.bidId ?? null;
   }
 
   /** The text typed after Raise query on LS_N_0078: the shipper's question on the charge, which
@@ -261,6 +318,85 @@ export class ShipperReplyActions implements ReplyActions {
         });
       default:
         return { resolution: 'needs_review', note: `"${action}" on Loadsmart's bid` };
+    }
+  }
+
+  /** LS_N_0138 Still need it: the new reporting time from the form reopens bidding. */
+  async applyStillNeedIt(
+    context: RecipientLoadContext,
+    reportingAt: Date | null,
+  ): Promise<ActionOutcome> {
+    const load = await this.loadFor(context);
+    if (!load) return closed(context.loadRef);
+    if (!this.noTruck) return { resolution: 'needs_review', note: 'Still need it' };
+    if (!reportingAt) {
+      return {
+        resolution: 'validation_failed',
+        note: 'new reporting time not readable',
+        confirmationText: REPLY_TEXTS.stillNeedItNotReadable,
+      };
+    }
+    return this.attempt(load, async () => {
+      const answer = await this.noTruck!.stillNeedIt(
+        load.tenantId,
+        load.loadId,
+        context.recipientRefId,
+        reportingAt,
+      );
+      return answer.outcome === 'reopened'
+        ? {
+            resolution: 'accepted',
+            note: `still needs the truck, reporting ${answer.reportingAt.toISOString()}`,
+            confirmationText: REPLY_TEXTS.stillNeedIt(formatReportingTime(answer.reportingAt)),
+          }
+        : {
+            resolution: 'late',
+            note: 'no truck prompt on a closed load',
+            confirmationText: REPLY_TEXTS.noTruckClosed,
+          };
+    });
+  }
+
+  /** LS_N_0138 Placed elsewhere: Loadsmart stops working the load (Lost, placed elsewhere). */
+  private async placedElsewhere(load: ShipperLoad, userId: string): Promise<ActionOutcome> {
+    if (!this.noTruck) return { resolution: 'needs_review', note: 'Placed elsewhere' };
+    return this.attempt(load, async () => {
+      const outcome = await this.noTruck!.placedElsewhere(load.tenantId, load.loadId, userId);
+      return outcome === 'stopped'
+        ? {
+            resolution: 'rejected',
+            note: 'placed elsewhere',
+            confirmationText: REPLY_TEXTS.placedElsewhere,
+          }
+        : {
+            resolution: 'late',
+            note: 'placed elsewhere on a closed load',
+            confirmationText: REPLY_TEXTS.noTruckClosed,
+          };
+    });
+  }
+
+  /** LS_N_0137 Not confirmed by me: the rate is marked Disputed and Placement is alerted —
+   *  until he accepts the memo, after which the tap changes nothing. */
+  private async disputeCallRate(load: ShipperLoad, userId: string): Promise<ActionOutcome> {
+    if (!this.callRates) return { resolution: 'needs_review', note: 'call-rate dispute' };
+    const outcome = await this.callRates.disputeCallRate(load.tenantId, load.loadId, userId);
+    switch (outcome) {
+      case 'disputed':
+      case 'already_disputed':
+        return {
+          resolution: 'rejected',
+          note: `call rate ${outcome === 'disputed' ? 'disputed' : 'already disputed'}`,
+          confirmationText: REPLY_TEXTS.callRateDisputed,
+        };
+      case 'confirmed_by_memo':
+        return {
+          resolution: 'late',
+          note: 'dispute after the memo was accepted',
+          confirmationText: REPLY_TEXTS.callRateConfirmedByMemo,
+        };
+      default:
+        return { resolution: 'needs_review', note: 'dispute with no call rate on the load' };
     }
   }
 
@@ -623,6 +759,20 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
     return bid ? { id: bid.id, rate: bid.rate } : null;
   }
 
+  async bidOfMessage(messageLogId: string): Promise<TappedBid | null> {
+    const log = await this.dataSource.getRepository(MessageLogEntity).findOne({
+      where: { id: messageLogId },
+      select: { id: true, variables: true },
+    });
+    const bidId = (log?.variables as Record<string, unknown> | null)?.[BID_ID_VARIABLE];
+    if (typeof bidId !== 'string') return null;
+    const bid = await this.dataSource.getRepository(LoadBidEntity).findOne({
+      where: { id: bidId },
+      select: { id: true, status: true, rejectionReason: true },
+    });
+    return bid ? { bidId: bid.id, status: bid.status, rejectionReason: bid.rejectionReason } : null;
+  }
+
   async memoOfMessage(
     messageLogId: string,
   ): Promise<{ memoId: string; templateKey: string | null } | null> {
@@ -666,4 +816,22 @@ export class TypeormShipperLoadStore implements ShipperLoadStore {
     });
     return latest?.resolution ?? null;
   }
+}
+
+/** The messages carrying Loadsmart's bid to the shipper (v1 and the Placement console v2). */
+const LOADSMART_BID_TEMPLATE_KEYS: readonly string[] = ['LS_N_0067', 'LS_N_0067_V2'];
+
+/** The answer to a tap on an LS_N_0067 that is no longer the live bid. */
+function lateBidTap(tapped: TappedBid): ActionOutcome {
+  const text =
+    tapped.status === 'rejected' && tapped.rejectionReason === 'replaced'
+      ? REPLY_TEXTS.bidUpdated
+      : tapped.status === 'received'
+        ? REPLY_TEXTS.bidUpdated
+        : REPLY_TEXTS.bidAlready(tapped.status as 'accepted' | 'rejected' | 'expired');
+  return {
+    resolution: 'late',
+    note: `tap on bid ${tapped.bidId} (${tapped.status})`,
+    confirmationText: text,
+  };
 }

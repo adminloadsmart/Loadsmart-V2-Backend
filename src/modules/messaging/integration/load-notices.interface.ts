@@ -151,6 +151,14 @@ export interface LoadNoticeStore {
   listTransporterBidders(tenantId: string, loadId: string): Promise<NoticeContact[]>;
   /** The partners who bid on Loadsmart's sourcing of the load. */
   listPartnerBidders(loadId: string): Promise<PartnerBidderContact[]>;
+  /** The load's received bids (expiry not yet applied), for BID-T5's positions. */
+  listReceivedBids(tenantId: string, loadId: string): Promise<LoadBidEntity[]>;
+  /** Every transporter who got the requirement (posting recipients, including those who rejected
+   *  or never replied) plus any who bid: the audience of LS_N_0122. */
+  listTransporterRequirementRecipients(tenantId: string, loadId: string): Promise<NoticeContact[]>;
+  /** Every broker Placement sent the requirement to, plus any who bid: the audience of
+   *  LS_N_0109. */
+  listPartnerRequirementRecipients(loadId: string): Promise<NoticeContact[]>;
 }
 
 /** Who a load-flow notice can go to on the offer side: the shipper's transporters and
@@ -185,6 +193,8 @@ export interface NoticeSendOptions {
   headerDocument?: { link: string; filename: string };
   headerImage?: TemplateHeaderImage;
   driverHasApp?: boolean;
+  /** Values handed to the template's Flow form when it opens (BID-T5's `max_allowed`). */
+  flowData?: Record<string, string>;
 }
 
 // ---- The shipper's answers (Loadsmart's bid, the load memo)
@@ -202,6 +212,37 @@ export interface ShipperLoad {
   loadCode: string;
   vehicleNumber: string | null;
   driverName: string | null;
+}
+
+/** The bid behind a tapped LS_N_0067 message. */
+export interface TappedBid {
+  bidId: string;
+  status: string;
+  rejectionReason: string | null;
+}
+
+/** LS_N_0138 answers — LsPlacementBiddingService satisfies this. */
+export interface NoTruckGateway {
+  placedElsewhere(
+    tenantId: string,
+    loadId: string,
+    userId: string,
+  ): Promise<'stopped' | 'already_closed'>;
+  stillNeedIt(
+    tenantId: string,
+    loadId: string,
+    userId: string,
+    reportingAt: Date,
+  ): Promise<{ outcome: 'reopened'; reportingAt: Date } | { outcome: 'already_closed' }>;
+}
+
+/** LS_N_0137 Not confirmed by me — LsPlacementOfferService satisfies this. */
+export interface CallRateGateway {
+  disputeCallRate(
+    tenantId: string,
+    loadId: string,
+    userId: string,
+  ): Promise<'disputed' | 'already_disputed' | 'confirmed_by_memo' | 'no_call_rate'>;
 }
 
 /** Loadsmart's live bid on a load, as the shipper answers it. */
@@ -236,6 +277,9 @@ export interface ShipperLoadStore {
   findLiveLoadsmartBid(tenantId: string, loadId: string): Promise<LiveLoadsmartBid | null>;
   /** The user's latest answer (Accept / Counter / Reject) on this load. */
   latestAnswer(loadId: string, userId: string): Promise<InboundResolution | null>;
+  /** The bid a sent message names (its stored `bid_id` — on LS_N_0067 Loadsmart's bid, on NEG-02
+   *  the transporter's) and where it stands, or null. */
+  bidOfMessage(messageLogId: string): Promise<TappedBid | null>;
   /** The memo version a sent LS_N_0069 message was for (its memo_id), or null. */
   /** The memo a message was sent for (`memo_id` in its variables) and its template, or null. */
   memoOfMessage(
@@ -361,12 +405,16 @@ export type DetailsReminderScheduler = (job: DetailsReminderJob, delayMs: number
 
 /** The delayed WhatsApp asks on a load: LS_N_0132 Send the POD (3 h after arrival) and LS_N_0081
  *  Add the receiver (4 h before the ETA). One job per load and kind. */
-export type LoadNoticeReminderKind = 'send_pod' | 'add_receiver' | 'send_loading_slip';
+export type LoadNoticeReminderKind =
+  'send_pod' | 'add_receiver' | 'counter_offer' | 'driver_form' | 'send_loading_slip';
 
 export interface LoadNoticeReminderJob {
   tenantId: string;
   loadId: string;
   kind: LoadNoticeReminderKind;
+  /** NEG-01 reminders: the countered bid and when it was countered (a newer counter replaces it). */
+  bidId?: string;
+  counteredAtMs?: number;
 }
 
 export type LoadNoticeReminderScheduler = (

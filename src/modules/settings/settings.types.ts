@@ -131,7 +131,8 @@ export type SettingsValues = z.infer<typeof settingsInputSchema>;
 /** "Value today" column of the spec's settings table. Version 1 (migration) stores exactly this. */
 export const DEFAULT_SETTINGS: SettingsValues = {
   centralMarginPercent: 5,
-  marginFloorPercent: 2,
+  // Placement console spec (30 Nov 2026): "the lowest margin Loadsmart accepts … −5% today".
+  marginFloorPercent: -5,
   minReportingLeadMinutes: 30,
   memoExpiryMinutes: 60,
   defaultShipperAdvancePercent: 0,

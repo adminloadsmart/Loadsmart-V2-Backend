@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - staging
+      - main
 
 jobs:
   build:
@@ -27,6 +28,20 @@ jobs:
 
       - name: Build Project
         run: npm run build
+
+      - name: Package release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          npm pkg delete scripts.prepare
+          tar czf release.tgz dist package.json package-lock.json
+
+      - name: Upload release
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release.tgz
+          retention-days: 7
 
   deploy-staging:
     needs: build
@@ -58,24 +73,46 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    environment: production
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
 
     steps:
-      - name: Deploy to production server
+      - name: Download release
+        uses: actions/download-artifact@v4
+        with:
+          name: release
+
+      - name: Upload release to server
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.SSH_HOST_PROD }}
+          username: ${{ secrets.SSH_USER_PROD }}
+          key: ${{ secrets.SSH_PRIVATE_KEY_PROD }}
+          port: ${{ secrets.SSH_PORT_PROD || 22 }}
+          source: release.tgz
+          target: /tmp/loadsmart_release
+
+      - name: Install and restart
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.SSH_HOST_PROD }}
           username: ${{ secrets.SSH_USER_PROD }}
           key: ${{ secrets.SSH_PRIVATE_KEY_PROD }}
           port: ${{ secrets.SSH_PORT_PROD || 22 }}
+          command_timeout: 15m
           script: |
-            set -e
-            cd /path/to/production/app # TODO: replace with the real deploy path on the production server
-            git pull origin main
-            npm ci
+            set -euo pipefail
+            cd /var/www/loadsmart_backend
             rm -rf dist
-            npm run build
+            tar xzf /tmp/loadsmart_release/release.tgz
+            rm -rf /tmp/loadsmart_release
+            npm ci --omit=dev --no-audit --no-fund
             node ./node_modules/typeorm/cli.js migration:run -d dist/db/data-source.js
             node -r reflect-metadata dist/db/seed-roles.js
             node -r reflect-metadata dist/db/seed-platform-admin.js
             node -r reflect-metadata dist/db/seed.js
-            pm2 restart loadsmart_backend
+            pm2 reload loadsmart_backend --update-env || pm2 start dist/server.js --name loadsmart_backend
+            pm2 save

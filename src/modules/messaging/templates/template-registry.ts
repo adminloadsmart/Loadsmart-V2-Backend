@@ -242,6 +242,24 @@ export const TEMPLATE_REGISTRY = {
       'Your rate for this load is still pending.',
     buttons: RATE_REQUEST_BUTTONS,
   },
+  // BID-T4 — a bid or a reduction was saved: the confirmation to its bidder. A session message
+  // when his 24-hour window is open (it follows his form), else this template. It never states a
+  // position. At 0 reductions left `reductions_left` carries "Your bid is now locked." (MSG91
+  // bid_t4_bid_received, named parameters).
+  BID_T4: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'bid', 'reductions_left'],
+    catalogParameterNames: true,
+    body:
+      '📊 *Your bid is in*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your bid: ₹{{bid}}\n' +
+      '🔁 Reductions left: {{reductions_left}}\n\n' +
+      "If someone bids lower, we'll tell you your position.",
+  },
   // The rate offer for a load with a target price (Accept / Negotiate / Reject) — kept by user
   // decision 27 Nov 2026 (load-flow spec C20); MSG91 ls_n_0105, named parameters.
   LS_N_0105_RATE_OFFER: {
@@ -354,6 +372,74 @@ export const TEMPLATE_REGISTRY = {
       { title: 'Reject', action: 'reject' },
     ],
   },
+  // LS_N_0067 v2 (Placement console spec, 30 Nov 2026): Loadsmart's bid with the truck number and
+  // truck type, never the broker; Counter became Negotiate. Sent on WhatsApp and in app, before
+  // the memo (the spec overrides the 23 Nov hold). Until its MSG91 name is set, the approved v1
+  // goes out (its quick reply "Counter" still means Negotiate).
+  LS_N_0067_V2: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'vehicle_no', 'truck_type', 'reporting_time', 'price'],
+    catalogParameterNames: true,
+    sendsBeforeMemo: true,
+    fallbackTemplateKey: 'LS_N_0067',
+    body:
+      "🚛 *Loadsmart's bid for your load*\n\n" +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}* · {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Price: *₹{{price}}*\n\n' +
+      'Accept it, or tap Negotiate to tell us the price you want.',
+    buttons: [
+      { title: 'Accept', action: 'accept' },
+      { title: 'Negotiate', action: 'negotiate' },
+      { title: 'Reject', action: 'reject' },
+    ],
+  },
+  // LS_N_0137 — "Rate agreed on call" (new, Placement console spec): Placement recorded the rate
+  // agreed with the shipper on a call. No reply means confirmed; Not confirmed by me works until he
+  // accepts the memo. WhatsApp and app, before the memo.
+  LS_N_0137: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'vehicle_no', 'price'],
+    catalogParameterNames: true,
+    sendsBeforeMemo: true,
+    body:
+      '📞 *Rate agreed on call*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '💰 Revised rate: *₹{{price}}*\n\n' +
+      'As discussed on call, this is the revised rate. If it is not what you agreed, tap Not confirmed by me.',
+    buttons: [{ title: 'Not confirmed by me', action: 'not_confirmed' }],
+  },
+  // LS_N_0138 — "No truck confirmed yet" (new, Placement console spec): 15 minutes before bidding
+  // closes on a Loadsmart load with no memo accepted. Placed elsewhere ends Loadsmart's work on it;
+  // Still need it opens a form for the new reporting time (ls_new_reporting_form) and reopens
+  // bidding. WhatsApp and app, before the memo.
+  LS_N_0138: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'reporting_time', 'close_time'],
+    catalogParameterNames: true,
+    sendsBeforeMemo: true,
+    body:
+      '⏳ *No truck confirmed yet*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'No truck is confirmed for this load yet. Has it been placed elsewhere, or do you still need it?',
+    buttons: [
+      { title: 'Placed elsewhere', action: 'placed_elsewhere' },
+      { title: 'Still need it', flow: true },
+    ],
+  },
   // LS_N_0103 — bids received on an own-transporter route (MSG91 ls_n_0103_bids_received, named
   // parameters). Real time. Compare bids is a quick reply: it opens the list of bids (session
   // list, then the bid with Accept / Counter / Reject). Sent as a template only outside the
@@ -373,6 +459,170 @@ export const TEMPLATE_REGISTRY = {
       '💰 Lowest: *₹{{best_rate}}*\n\n' +
       'Compare them and pick one right here.',
     buttons: [{ title: 'Compare bids', action: 'compare_bids' }],
+  },
+  // BID-S1 — bidding closes in 15 minutes (shipper; once per load, only with a live bid and no
+  // bid accepted). Compare bids is the same quick reply as LS_N_0103. No MSG91 name yet (the
+  // artifact has none): the send is logged as suppressed until the template name is set.
+  BID_S1: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    sendsBeforeMemo: true,
+    variables: ['origin', 'destination', 'bid_count', 'best_rate', 'close_time'],
+    catalogParameterNames: true,
+    body:
+      '⏳ *Bidding closes in 15 minutes*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🔢 Bids: *{{bid_count}}*\n' +
+      '💰 Lowest: *₹{{best_rate}}*\n' +
+      '🗓️ Bidding closes: *{{close_time}}*\n\n' +
+      'Compare the bids and pick one right here.',
+    buttons: [{ title: 'Compare bids', action: 'compare_bids' }],
+  },
+  // BID-S2 — bidding closed with no bid accepted (shipper; at close, and once more 20 minutes
+  // later). Transporters are not messaged at close. Nothing is sent when there was no bid.
+  BID_S2: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    sendsBeforeMemo: true,
+    variables: ['origin', 'destination', 'bid_count', 'best_rate', 'reporting_time'],
+    catalogParameterNames: true,
+    body:
+      '⏰ *Bidding has closed*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🔢 Bids: *{{bid_count}}*\n' +
+      '💰 Lowest: *₹{{best_rate}}*\n' +
+      '🗓️ Reporting: *{{reporting_time}}*\n\n' +
+      'Pick a bid now so the truck can reach on time.',
+    buttons: [{ title: 'Compare bids', action: 'compare_bids' }],
+  },
+  // NEG-01 — the shipper's counter offer to the transporter whose bid it is (MSG91
+  // neg_01_counter_offer; form ls_price_form). Accept offer accepts the bid at the offer; Send my
+  // price opens the one-field price form, and his price goes back to the shipper as NEG-02.
+  NEG_01: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['shipper_name', 'origin', 'destination', 'bid', 'counter'],
+    catalogParameterNames: true,
+    body:
+      '🤝 *Counter offer from {{shipper_name}}*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your price: ₹{{bid}}\n' +
+      '🤝 Their offer: *₹{{counter}}*\n\n' +
+      'Accept their offer or send your price.',
+    buttons: [
+      { title: 'Accept offer', action: 'accept_offer' },
+      { title: 'Send my price', action: 'negotiate', flow: true },
+    ],
+  },
+  // NEG-02 — the transporter's own price after a counter, to the shipper (MSG91
+  // neg_02_transporter_replied; form ls_price_form). Accept = accept the bid at his price,
+  // Counter = the next offer (NEG-01 again), Reject = the bid leaves his list (NEG-03).
+  NEG_02: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    sendsBeforeMemo: true,
+    variables: ['transporter_name', 'origin', 'destination', 'counter', 'price'],
+    catalogParameterNames: true,
+    body:
+      '🤝 *{{transporter_name}} replied to your offer*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🤝 Your offer: ₹{{counter}}\n' +
+      '💰 Their price: *₹{{price}}*\n\n' +
+      'Accept, counter again or reject.',
+    buttons: [
+      { title: 'Accept', action: 'accept' },
+      { title: 'Counter', action: 'negotiate', flow: true },
+      { title: 'Reject', action: 'reject' },
+    ],
+  },
+  // NEG-03 — rate not accepted (MSG91 neg_03_rate_not_accepted), to the own transporter whose
+  // bid or price the shipper turned down. No buttons. Once per rejected bid.
+  NEG_03: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'bid', 'buyer_name'],
+    catalogParameterNames: true,
+    body:
+      '❌ *Rate not accepted*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your rate: ₹{{bid}}\n\n' +
+      '{{buyer_name}} has not accepted this rate. Thank you for bidding.',
+  },
+  // PLC-01 — Placement asks the broker for the truck number on his rate (MSG91
+  // plc_01_truck_no_needed). Add truck number opens ls_truck_form; its submit saves the truck on
+  // his bid and VAHAN runs at once.
+  PLC_01: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['from_area', 'to_area', 'reporting_time', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '🚛 *Truck number needed to confirm*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Your rate: ₹{{rate}}\n\n' +
+      'Please share the truck number so we can confirm this load with you.',
+    buttons: [{ title: 'Add truck number', flow: true }],
+  },
+  // PLC-02 — Placement's rate offer to a broker (MSG91 plc_02_loadsmart_rate_offer; the artifact
+  // marks it dropped 30 Nov — built on the user's request, 8 Dec). Accept = his bid moves to the
+  // offer; Negotiate opens ls_price_form (his price becomes his bid); Reject keeps his earlier rate.
+  PLC_02: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['from_area', 'to_area', 'truck_type', 'bid', 'offer'],
+    catalogParameterNames: true,
+    body:
+      '🤝 *Rate offer from Loadsmart*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '💰 Your rate: ₹{{bid}}\n' +
+      '🤝 Our offer: ₹{{offer}}\n\n' +
+      'Accept our offer, send your price, or reject.',
+    buttons: [
+      { title: 'Accept', action: 'accept_offer' },
+      { title: 'Negotiate', action: 'negotiate', flow: true },
+      { title: 'Reject', action: 'reject_offer' },
+    ],
+  },
+  // PLC-03 — Placement extended the rate deadline: every broker who got the rate request. The
+  // artifact gives no MSG91 name yet. Give or update rate opens ls_rate_form.
+  PLC_03: {
+    audience: BROKER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: [
+      'from_area',
+      'to_area',
+      'truck_type',
+      'reporting_time',
+      'newclosetime',
+      'oldclosetime',
+    ],
+    catalogParameterNames: true,
+    body:
+      '⏰ *Rate deadline extended*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏰ Rates now close: {{newclosetime}} (was {{oldclosetime}})\n\n' +
+      'You can give or update your rate until then.',
+    buttons: [{ title: 'Give or update rate', flow: true }],
   },
   // LS_N_0069 — the load memo to accept (load-flow spec §13; MSG91 ls_n_0069_load_memo, named
   // parameters). The memo PDF rides as the document header. Accept / Reject are quick replies; a
@@ -400,6 +650,41 @@ export const TEMPLATE_REGISTRY = {
       '👤 Driver: {{driver_name}}\n' +
       '📞 Mobile: {{driver_phone}}\n' +
       '🪪 DL: {{dl_no}} (photo in the memo above)\n' +
+      '💰 Rate: *₹{{price}}*\n\n' +
+      '⏰ Accept by *{{expiry_time}}* to confirm the truck.',
+    headerDocument: true,
+    buttons: [
+      { title: 'Accept memo', action: 'accept' },
+      { title: 'Reject memo', action: 'reject' },
+    ],
+  },
+  // LS_N_0069 v2 (Placement console spec, 30 Nov 2026): the DL number only — "photo in the memo
+  // above" is gone, and the memo PDF never carries the DL photo. Same variables; the approved v1
+  // goes out until v2 has its MSG91 name.
+  LS_N_0069_V2: {
+    audience: ['shipper_user'],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'origin',
+      'destination',
+      'vehicle_no',
+      'driver_name',
+      'driver_phone',
+      'dl_no',
+      'price',
+      'expiry_time',
+    ],
+    catalogParameterNames: true,
+    fallbackTemplateKey: 'LS_N_0069',
+    body:
+      '📄 *Your load memo is ready*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '👤 Driver: {{driver_name}}\n' +
+      '📞 Mobile: {{driver_phone}}\n' +
+      '🪪 DL: {{dl_no}}\n' +
       '💰 Rate: *₹{{price}}*\n\n' +
       '⏰ Accept by *{{expiry_time}}* to confirm the truck.',
     headerDocument: true,
@@ -656,13 +941,43 @@ export const TEMPLATE_REGISTRY = {
   },
 
   // ---- Task 8: confirmations, papers approved, payment advice, POD, balance on hold
+  // LS_N_0107 — vehicle confirmed at the agreed rate, to the broker behind Loadsmart's bid (MSG91
+  // ls_n_0107_rate_accepted_broker, v2). Send driver details opens ls_driver_form (driver name,
+  // mobile, DL front and back photos); its submit goes to Placement's review until the DL OCR is
+  // built. A form reminder follows after 15 minutes.
   LS_N_0107: {
     audience: BROKER,
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['rate', 'from_area', 'to_area'],
-    body: "Your rate of ₹{{rate}} for {{from_area}} to {{to_area}} is accepted. Reply with the truck number, driver name, driver mobile, DL number and the driver's date of birth.",
+    variables: ['from_area', 'to_area', 'vehicle_no', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '✅ *Vehicle confirmed*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '💰 Agreed rate: ₹{{rate}}\n\n' +
+      'This is the rate for your loading slip. Tap Send driver details to add the driver and DL.',
+    buttons: [{ title: 'Send driver details', flow: true }],
+  },
+  // LS_N_0107 v2 (Placement console spec, 30 Nov 2026): "Kindly share the driver details for us to
+  // confirm this truck at ₹X", with the truck; Send driver details opens the driver form
+  // (ls_driver_details_form: name, mobile, DL front and back photos). The approved v1 (a typed
+  // reply) goes out until v2 has its MSG91 name. Reminder 15 minutes after.
+  LS_N_0107_V2: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['from_area', 'to_area', 'vehicle_no', 'rate'],
+    catalogParameterNames: true,
+    fallbackTemplateKey: 'LS_N_0107',
+    body:
+      '🚛 *Driver details needed*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n\n' +
+      'Kindly share the driver details for us to confirm this truck at *₹{{rate}}*.',
+    buttons: [{ title: 'Send driver details', flow: true }],
   },
   // LS_N_0108 — the truck failed its VAHAN check (MSG91 ls_n_0108_truck_check_failed, named
   // parameters) — to the broker on a Loadsmart load, else the transporter. Send new truck opens
@@ -762,9 +1077,38 @@ export const TEMPLATE_REGISTRY = {
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
-    body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    variables: ['from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
+    catalogParameterNames: true,
+    // No load ID in the text (brokers know a load by route and truck). Track truck →
+    // https://loadsmart.in/track/{{1}}, {{1}} = the tracking code.
+    body:
+      '✅ *Confirmed, send the truck*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '⏰ Report by: {{reporting_time}}\n\n' +
+      'Driver {{driver_name}} has the loading point.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
+  },
+  // LS_N_0110 v2 (Placement console spec, 30 Nov 2026): carries the agreed rate — the broker's
+  // written proof for his loading slip — and no load ID (no load ID in any broker message). Sent
+  // only once the shipper accepts the memo; a new memo version sends it again. The approved v1
+  // goes out until v2 has its MSG91 name.
+  LS_N_0110_V2: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['from_area', 'to_area', 'vehicle_no', 'rate', 'reporting_time', 'driver_name'],
+    catalogParameterNames: true,
+    fallbackTemplateKey: 'LS_N_0110',
+    body:
+      '✅ *Vehicle confirmed, send the truck*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: *{{vehicle_no}}*\n' +
+      '💰 Agreed rate: *₹{{rate}}*\n' +
+      '⏰ Report by: *{{reporting_time}}*\n\n' +
+      'This is the rate for your loading slip. Driver {{driver_name}} has the loading point.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
   // LS_N_0113 — the load entered In-transit for unloading: the broker (Loadsmart load) or the
   // transporter (own transporter, indent) with the truck gets the live link, once (MSG91
@@ -1118,7 +1462,12 @@ export const TEMPLATE_REGISTRY = {
     category: 'UTILITY',
     kind: 'template',
     variables: ['shipper_name', 'origin', 'destination'],
-    body: 'The load from {{shipper_name}}, {{origin}} to {{destination}}, is now closed. Thanks for your rate.',
+    catalogParameterNames: true,
+    body:
+      '📭 *Truck requirement closed*\n\n' +
+      '🏢 {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n\n' +
+      'The truck requirement for this load has been closed. Thank you.',
   },
   LS_N_0109: {
     audience: BROKER,
@@ -1126,7 +1475,11 @@ export const TEMPLATE_REGISTRY = {
     category: 'UTILITY',
     kind: 'template',
     variables: ['from_area', 'to_area'],
-    body: "The load {{from_area}} to {{to_area}} is now filled. Thanks for your rate. We'll send you more loads on this route.",
+    catalogParameterNames: true,
+    body:
+      '📭 *Truck requirement closed*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n\n' +
+      'The truck requirement for this load has been closed. Thank you.',
   },
   LS_N_0092: {
     audience: ['shipper_user'],
@@ -1159,6 +1512,89 @@ export const TEMPLATE_REGISTRY = {
       '🚛 Truck: {{vehicle_no}}\n' +
       '🔎 Issue: {{issue_type}}\n\n' +
       "Your balance is on hold until it's settled. Our team will call you.",
+  },
+
+  // ---- Placement console v2 (spec 30 Nov 2026): broker messages after the rate request. No rate
+  // but the broker's own, no shipper name and no load id; the load travels in the metadata.
+  // BID-T5 — after a new or lower bid, to every bidder but the lowest who hasn't locked or kept
+  // his bid: brokers (Placement console v2) and own transporters (load-flow spec §13). Reduce bid
+  // opens the form (ls_price_form = BID-T6, `max_allowed` handed in); No, keep my bid → BID-T7.
+  // The live copy, user decision 9 Dec (spec C2). MSG91 bid_t5_position_update.
+  BID_T5: {
+    audience: [...BROKER, ...TRANSPORTER],
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'bid', 'position', 'min_step'],
+    catalogParameterNames: true,
+    body:
+      '📉 *Someone has bid lower*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your bid: ₹{{bid}}\n' +
+      '🏅 Your position: {{position}}\n\n' +
+      'Someone has given a lower bid than you. Do you want to reduce your bid (by at least ₹{{min_step}}) to get to the lowest position?',
+    buttons: [
+      { title: 'Reduce bid', action: 'give_rate', flow: true },
+      { title: 'No, keep my bid', action: 'keep_bid' },
+    ],
+  },
+  // BID-T8-CALL — the rate Placement logged after a call with the broker (Placement console v2,
+  // spec Q8 / criterion 9; BID-T7 stays the "keep my bid" answer). Not a cut; his written proof is
+  // LS_N_0110 after the memo. Its own key: BID_T8 is the own-transporter nudge (MSG91
+  // bid_t8_rate_request_open). No MSG91 name yet — the send is logged as not configured.
+  BID_T8_CALL: {
+    audience: BROKER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '📞 *Rate noted from our call*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your rate: *₹{{rate}}*\n\n' +
+      'We have noted this rate for the load. We will confirm once the load is placed.',
+  },
+  // PLC-04 — the shipper changed the load while bidding is open, or bidding reopened (Still need it
+  // on LS_N_0138). Bids are not marked stale.
+  PLC_04: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['from_address', 'to_address', 'truck_type', 'reporting_time', 'close_time'],
+    catalogParameterNames: true,
+    body:
+      '🔄 *Load updated*\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '⏳ Bidding closes: *{{close_time}}*\n\n' +
+      'You can give or update your rate.',
+    buttons: [{ title: 'Give or update rate', action: 'give_rate', flow: true }],
+  },
+  // PLC-05 — "Ask the broker": the shipper asked a lower price, so Placement offers the broker
+  // behind Loadsmart's bid a lower rate (the shipper's price less the margin). Never the shipper's
+  // price. Accept moves his bid to this rate; Decline keeps his bid as it is.
+  PLC_05: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: ['origin', 'destination', 'reporting_time', 'current_rate', 'rate'],
+    catalogParameterNames: true,
+    body:
+      '🤝 *Can you do this rate?*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Your bid: ₹{{current_rate}}\n' +
+      '✅ Our offer: *₹{{rate}}*\n\n' +
+      'The load is yours at this rate. Tap Accept to take it, or Decline to keep your bid.',
+    buttons: [
+      { title: 'Accept', action: 'accept' },
+      { title: 'Decline', action: 'reject' },
+    ],
   },
 } as const satisfies Record<string, TemplateDefinition>;
 

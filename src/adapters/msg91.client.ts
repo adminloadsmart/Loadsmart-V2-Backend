@@ -74,7 +74,7 @@ export interface Msg91TemplateExtras {
   urlButtons?: { position: number; value: string }[];
   /** WhatsApp Flow buttons (a form opened from the message), by 1-based place in the template.
    *  `flowToken` is returned by the form in `response_json.flow_token` (Meta's default is "unused"). */
-  flowButtons?: { position: number; flowToken?: string }[];
+  flowButtons?: { position: number; flowToken?: string; flowActionData?: Record<string, string> }[];
 }
 
 /**
@@ -114,7 +114,11 @@ export function templateExtraComponents(extras: Msg91TemplateExtras): Msg91Whats
         {
           subtype: 'flow',
           type: 'action',
-          value: button.flowToken ? { flow_token: button.flowToken } : {},
+          // `flow_action_data` hands values to the form when it opens (BID-T5's max_allowed).
+          value: {
+            ...(button.flowToken ? { flow_token: button.flowToken } : {}),
+            ...(button.flowActionData ? { flow_action_data: button.flowActionData } : {}),
+          },
         },
       ]),
     ),

@@ -74,7 +74,11 @@ import { createDigests, digestJobs, scheduleDigests } from './modules/notificati
 import { createJobQueue } from './jobs/queue-registry';
 import { createGstVerificationWorker } from './modules/masters/gst/workers/gst-verification.worker';
 import { createVehicleVahanVerificationWorker } from './modules/masters/vehicle/workers/vehicle-vahan-verification.worker';
-import { VahanIpRateGate } from './modules/masters/vehicle/vahan-ip-rate-gate';
+import {
+  SARATHI_SLOT_KEY_PREFIX,
+  VahanIpRateGate,
+} from './modules/masters/vehicle/vahan-ip-rate-gate';
+import { createDriverSarathiVerificationWorker } from './modules/driver/workers/driver-sarathi-verification.worker';
 import {
   GstBackgroundVerification,
   GstTargetRecord,
@@ -106,6 +110,11 @@ import {
   scheduleTripTimingChecks,
   TRIP_TIMING_JOB,
 } from './modules/notifications/trip-timing';
+import {
+  BIDDING_CHECK_JOB,
+  createBiddingChecks,
+  scheduleBiddingChecks,
+} from './modules/notifications/bidding/bidding-checks';
 import {
   createLateDeliveryCheck,
   LATE_DELIVERY_JOB,
@@ -390,6 +399,11 @@ export function buildContainer(dataSource: DataSource): Container {
     tracking: trackingClient,
     triggers: notifications.triggers,
   });
+  // BID-S1 / BID-S2 — the 1-minute bidding-window sweep. Its events reach the in-app cards and
+  // the WhatsApp notices through the same fan-out as every other load event (loadEventFanOut).
+  const biddingChecks = createBiddingChecks(notifications.loadAlertRepository, (event) =>
+    loadEventFanOut(event),
+  );
   const notificationScheduleWorker = createNotificationScheduleWorker(
     vehicleDocumentAlerts,
     {
@@ -403,6 +417,7 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0021 not reported / LS_N_0023 detention at loading — every 5 minutes.
       [TRIP_TIMING_JOB]: () => tripTimingChecks.run(),
       [LATE_DELIVERY_JOB]: () => lateDeliveryCheck.run(),
+      [BIDDING_CHECK_JOB]: () => biddingChecks.run(),
       // Drivers whose "fit to drive again from" date has come go back to Available (00:05 IST).
       [DRIVER_AVAILABILITY_RETURN_JOB]: (today) =>
         driver.driverService.returnFitDriversToAvailable(today),
@@ -416,6 +431,9 @@ export function buildContainer(dataSource: DataSource): Container {
   );
   scheduleTripTimingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register trip-timing schedule', error),
+  );
+  scheduleBiddingChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
+    console.error('Failed to register bidding-window schedule', error),
   );
   scheduleLateDeliveryChecks(createJobQueue(NOTIFICATION_SCHEDULES_QUEUE)).catch((error) =>
     console.error('Failed to register late-delivery schedule', error),
@@ -580,22 +598,31 @@ export function buildContainer(dataSource: DataSource): Container {
       // LS_N_0067 / LS_N_0103 (in app) — Loadsmart's bid, and bids received.
       'load.loadsmart_bid': loadAlertResolvers.loadsmartBid,
       'load.bids_received': loadAlertResolvers.bidsReceived,
+      'load.bidding_closing': loadAlertResolvers.biddingWindow,
+      'load.bidding_closed': loadAlertResolvers.biddingWindow,
+      'load.transporter_replied': loadAlertResolvers.transporterReplied,
       // LS_N_0066 — a market-fleet or indent load was posted.
       'load.load_posted': loadAlertResolvers.loadPosted,
+      // LS_N_0138 / LS_N_0100 (in app) — no truck yet; truck cancelled after the memo.
+      'load.no_truck_yet': loadAlertResolvers.noTruckYet,
+      'load.truck_cancelled': loadAlertResolvers.truckCancelled,
+      // LS_N_0137 (in app) — the rate agreed with the shipper on a call.
+      'load.call_rate_agreed': loadAlertResolvers.callRateAgreed,
+      // LS_N_0139 — Placement changed the reporting time (Extend bidding).
+      'load.reporting_changed': loadAlertResolvers.reportingChanged,
+      // LS_N_0101 — the load was cancelled (by the shipper, or by Loadsmart's admin).
+      'load.load_cancelled': loadAlertResolvers.loadCancelled,
       // LS_N_0069 (in app) — the memo to accept, and its 20-minute P1 reminder.
       'load.memo_to_accept': loadAlertResolvers.memoToAccept,
       'load.memo_expiring': loadAlertResolvers.memoToAccept,
       'load.memo_timed_out': loadAlertResolvers.memoTimedOut,
       'load.indent_rejected': loadAlertResolvers.indentRejected,
-      // LS_N_0100 — Placement marked the truck cancelled.
-      'load.truck_cancelled': loadAlertResolvers.truckCancelled,
       'load.driver_changed': loadAlertResolvers.driverChanged,
       // LS_N_0076 (in app) — the e-LR is ready.
       'load.elr_ready': loadAlertResolvers.elrReady,
       'load.indent_accepted': loadAlertResolvers.indentAccepted,
       'load.truck_assigned': loadAlertResolvers.truckAssigned,
       'load.trip_started': loadAlertResolvers.tripStarted,
-      'load.load_cancelled': loadAlertResolvers.loadCancelled,
       'load.add_receiver': loadAlertResolvers.addReceiver,
       'load.add_receiver_reminder': loadAlertResolvers.addReceiver,
       'load.memo_truck_unavailable': loadAlertResolvers.memoTruckUnavailable,
@@ -681,6 +708,12 @@ export function buildContainer(dataSource: DataSource): Container {
     notifications.triggers,
     notifications.loadAlertRepository,
   );
+  const loadEventFanOut = async (event: Parameters<typeof notifyLoadEventInApp>[0]) => {
+    await notifyLoadEventInApp(event);
+    await loadNotices.onLoadEvent(event);
+    // Placement console v2: the memo's status and alerts on the console.
+    await loadsmart.placementMemo.onLoadEvent(event);
+  };
   const onLoadEvent = async (event: Parameters<typeof notifyLoadEventInApp>[0]) => {
     await notifyLoadEventInApp(event);
     await loadNotices.onLoadEvent(event);
@@ -702,7 +735,7 @@ export function buildContainer(dataSource: DataSource): Container {
     // Stage handoffs, e-way bill expiry, E-POD uploaded, advance due, truck assigned / blocked
     // (notifications/load-alerts.ts).
     // …and the same events drive the load-flow WhatsApp notices.
-    onLoadEvent,
+    onLoadEvent: (event) => loadEventFanOut(event),
     // Load-time truck (VAHAN via ULIP) and driver (Sarathi) checks.
     vehicleRegistry: ulipClient,
     dlVerificationClient: driver.dlVerificationClient,
@@ -758,6 +791,24 @@ export function buildContainer(dataSource: DataSource): Container {
   // WhatsApp: board loads go to partners; replies (accept / rate / truck number) from transporters
   // and partners become bids, indent acceptances and partner bids (modules/messaging/integration).
   loadsmart.sourcingService.setLoadBoardNotifier(messaging.createPartnerBoardNotifier());
+  // Placement console v2: BID-T5 / BID-T8 / PLC-01 / PLC-03 / PLC-04 to brokers, LS_N_0139 to the
+  // shipper in app, and the minute timer sweep.
+  loadsmart.placementBidding.setMessenger(messaging.createPlacementBrokerNotifier());
+  loadsmart.placementOffer.setCallRateNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'call_rate_agreed', at: new Date(), ...event }),
+  );
+  loadsmart.placementBidding.setNoTruckNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'no_truck_yet', at: new Date(), ...event }),
+  );
+  loads.loadCancelService.setShipperNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'load_cancelled', at: new Date(), ...event }),
+  );
+  loadsmart.placementBidding.setReportingChangedNotifier((event) =>
+    notifyLoadEventInApp({ kind: 'reporting_changed', at: new Date(), ...event }),
+  );
+  loadsmart
+    .schedulePlacementTimers()
+    .catch((error) => console.error('Failed to register the Placement timer sweep', error));
   // Masters → Drivers: drivers Placement names on a broker's load join that broker's drivers.
   loadsmart.sourcingService.setBrokerDriverRecorder((driver) =>
     loads.brokerDriverService.recordFromPlacement(driver),
@@ -771,6 +822,9 @@ export function buildContainer(dataSource: DataSource): Container {
     shipperCharges: loadsmart.shipperService,
     driverDocuments: loads.whatsappResubmissionService,
     receiverContacts: loads.loadService,
+    // LS_N_0137 Not confirmed by me; LS_N_0138 Placed elsewhere / Still need it (Placement v2).
+    callRates: loadsmart.placementOffer,
+    noTruck: loadsmart.placementBidding,
     // LS_N_0074 — Not reached and the papers form act as the app's buttons do.
     loadingArrivals: loads.loadingArrivalService,
     // LS_N_0091 — the WhatsApp payment form reports the payment like the app's Record payment.
@@ -836,15 +890,21 @@ export function buildContainer(dataSource: DataSource): Container {
       },
     },
   });
+  // The memo's and bids' WhatsApp notices also raise Placement's alerts (check failed, memo
+  // rejected, shipper still wants the truck).
+  const notifyAndAlertPlacement: typeof loadNotices.notify = async (notice) => {
+    await loadNotices.notify(notice);
+    await loadsmart.placementMemo.onPartyNotice(notice);
+  };
   // LS_N_0081 — the in-app reminder goes with the WhatsApp one, 4 h before the ETA.
   loadNotices.setReceiverReminderHook((tenantId, loadId) =>
     notifications.triggers.enqueue('load.add_receiver_reminder', tenantId, { loadId }),
   );
-  loads.loadMemoService.setPartyNotifier(loadNotices.notify);
+  loads.loadMemoService.setPartyNotifier(notifyAndAlertPlacement);
   // BID-T9 Remind (POST /loads/:loadId/details-reminder).
   loads.loadMemoService.setDetailsReminder(loadNotices.remindDetails);
   loads.loadPaymentService.setPartyNotifier(loadNotices.notify);
-  loads.loadBidService.setPartyNotifier(loadNotices.notify);
+  loads.loadBidService.setPartyNotifier(notifyAndAlertPlacement);
   // LS_N_0129 — "Photo not accepted" on WhatsApp for a driver not on the app.
   loads.photoRejectionNotifier.setPartyNotifier(loadNotices.notify);
   loads.tripCancelledNotifier.setPartyNotifier(loadNotices.notify);
@@ -1017,6 +1077,7 @@ export function buildContainer(dataSource: DataSource): Container {
       messaging.inboundWorker,
       messaging.outboundWorker,
       loadNotices.worker,
+      loadsmart.placementTimersWorker,
       notificationTriggerWorker,
       notificationScheduleWorker,
       organization.documentVerificationWorker,
@@ -1049,6 +1110,14 @@ export function buildContainer(dataSource: DataSource): Container {
       createVehicleVahanVerificationWorker(
         masters.vehicleVahanVerification,
         new VahanIpRateGate(redisManager),
+      ),
+      createDriverSarathiVerificationWorker(
+        driver.sarathiVerification,
+        new VahanIpRateGate(
+          redisManager,
+          env.sarathiVerificationRateLimitMs,
+          SARATHI_SLOT_KEY_PREFIX,
+        ),
       ),
       loads.loadRemindersWorker,
     ],

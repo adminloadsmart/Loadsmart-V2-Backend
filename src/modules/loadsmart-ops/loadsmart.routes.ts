@@ -77,6 +77,200 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
   );
   // Placement work queue and load page: the queue, the page, brokers added by hand, bid history,
   // broker calls, extending the bid window and sending the requirement.
+  // Placement console v2: the work queue (ADM-PLC-001), its Excel export and the load header.
+  router.get(
+    '/placement/queue',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementQueue),
+    asyncHandler(c.placementQueueList),
+  );
+  router.get(
+    '/placement/queue/export',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementQueue),
+    asyncHandler(c.placementQueueExport),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/brokers',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementBrokersTable),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/calls',
+    team(LS_PLACEMENT),
+    validate(v.placementCall),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementLogCall),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/brokers/:partnerId/ask-truck',
+    team(LS_PLACEMENT),
+    validate(v.sourcingBroker),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementAskTruck),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/brokers/:partnerId/verify-truck',
+    team(LS_PLACEMENT),
+    validate(v.placementVerifyBidTruck),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementVerifyBidTruck),
+  );
+  router.put(
+    '/placement/loads/:sourcingId/min-cut',
+    team(LS_PLACEMENT),
+    validate(v.placementMinCut),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementMinCut),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/extend-bidding',
+    team(LS_PLACEMENT),
+    validate(v.placementExtendBidding),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementExtendBidding),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/offer',
+    team(LS_PLACEMENT),
+    validate(v.placementSendOffer),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementSendOffer),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/shipper-bid',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementShipperBid),
+  );
+  // Ask the broker on the shipper's Negotiate price (Placement never accepts it for him).
+  router.post(
+    '/placement/loads/:sourcingId/shipper-bid/ask-broker',
+    team(LS_PLACEMENT),
+    validate(v.placementAskBroker),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementAskBroker),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-bid/broker-answer',
+    team(LS_PLACEMENT),
+    validate(v.placementBrokerAnswer),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementBrokerAnswer),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-bid/reject-price',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementRejectShipperPrice),
+  );
+  // Send load memo / Resend memo (the four checks are enforced again here) and Change truck.
+  router.post(
+    '/placement/loads/:sourcingId/memo',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementSendMemo),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/change-truck',
+    team(LS_PLACEMENT),
+    validate(v.placementChangeTruck),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementChangeTruck),
+  );
+  // The owner hands the load to another member, or releases it to New loads.
+  router.post(
+    '/placement/loads/:sourcingId/reassign',
+    team(LS_PLACEMENT),
+    validate(v.placementReassign),
+    asyncHandler(c.placementReassign),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/shipper-calls',
+    team(LS_PLACEMENT),
+    validate(v.placementShipperCall),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementShipperCall),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/floor-approvals',
+    team(LS_PLACEMENT),
+    validate(v.placementFloorRequest),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementFloorRequest),
+  );
+  // The Approvals queue's below-floor items: Placement sees them, only Super Admin decides.
+  router.get(
+    '/placement/floor-approvals',
+    team(LS_SETTINGS_MANAGE, LS_PLACEMENT),
+    validate(v.placementFloorList),
+    asyncHandler(c.placementFloorList),
+  );
+  router.post(
+    '/placement/floor-approvals/:approvalId/decision',
+    team(LS_SETTINGS_MANAGE),
+    validate(v.placementFloorDecision),
+    asyncHandler(c.placementFloorDecision),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/truck-cancelled',
+    team(LS_PLACEMENT),
+    validate(v.placementTruckCancelled),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementTruckCancelled),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/timeline',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementTimeline),
+    asyncHandler(c.placementTimelineList),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/final-bids',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementFinalBids),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/final-bids/export',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementFinalBidsExport),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/checklist',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementChecklist),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/memo/after-acceptance',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementAfterAcceptance),
+  );
+  router.post(
+    '/placement/loads/:sourcingId/remind-broker',
+    team(LS_PLACEMENT),
+    validate(v.sourcing),
+    c.placementOwner('sourcing'),
+    asyncHandler(c.placementRemindBroker),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/broker-search',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.placementBrokerSearch),
+    asyncHandler(c.placementBrokerSearch),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/header',
+    team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
+    validate(v.sourcing),
+    asyncHandler(c.placementHeader),
+  );
   router.get(
     '/placement/loads',
     team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
@@ -93,18 +287,21 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/sourcings/:sourcingId/brokers',
     team(LS_PLACEMENT),
     validate(v.addBroker),
+    c.placementOwner('sourcing'),
     asyncHandler(c.addBroker),
   );
   router.post(
     '/sourcings/:sourcingId/brokers/bulk',
     team(LS_PLACEMENT),
     validate(v.addBrokers),
+    c.placementOwner('sourcing'),
     asyncHandler(c.addBrokers),
   );
   router.delete(
     '/sourcings/:sourcingId/brokers/:partnerId',
     team(LS_PLACEMENT),
     validate(v.sourcingBroker),
+    c.placementOwner('sourcing'),
     asyncHandler(c.removeBroker),
   );
   router.get(
@@ -132,29 +329,25 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.extendBidWindow),
   );
   router.post(
+    '/sourcings/:sourcingId/bids/:bidId/ask-truck',
+    team(LS_PLACEMENT),
+    validate(v.askBrokerForTruck),
+    asyncHandler(c.askBrokerForTruck),
+  );
+  router.post(
     '/sourcings/:sourcingId/requirement',
     team(LS_PLACEMENT),
     validate(v.sendRequirement),
+    c.placementOwner('sourcing'),
     asyncHandler(c.sendRequirement),
   );
 
-  // Placement — inbox, round-robin roster (Super Admin), owner, lost, memo withdrawal.
+  // Placement — inbox, owner (claim; Super Admin moves), lost, memo withdrawal.
   router.get(
     '/placement/inbox',
     team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
     validate(v.placementInbox),
     asyncHandler(c.placementInbox),
-  );
-  router.get(
-    '/placement/roster',
-    team(LS_SETTINGS_MANAGE, LS_PLACEMENT),
-    asyncHandler(c.getRoster),
-  );
-  router.put(
-    '/placement/roster',
-    team(LS_SETTINGS_MANAGE),
-    validate(v.saveRoster),
-    asyncHandler(c.saveRoster),
   );
   router.patch(
     '/sourcings/:sourcingId/owner',
@@ -258,6 +451,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/sourcings/:sourcingId/lost',
     team(LS_PLACEMENT),
     validate(v.markLost),
+    c.placementOwner('sourcing'),
     asyncHandler(c.markLost),
   );
   // Placement marks the truck cancelled before loading (LS_N_0100 to the shipper).
@@ -271,6 +465,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/loads/:loadId/memo/withdraw',
     team(LS_PLACEMENT),
     validate(v.withdrawMemo),
+    c.placementOwner('load'),
     asyncHandler(c.withdrawMemo),
   );
 
@@ -453,18 +648,21 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     '/loads/:loadId/driver',
     team(LS_PLACEMENT),
     validate(v.nameDriver),
+    c.placementOwner('load'),
     asyncHandler(c.nameDriver),
   );
   router.post(
     '/loads/:loadId/driver/documents',
     team(LS_PLACEMENT),
     validate(v.updateDriverDocuments),
+    c.placementOwner('load'),
     asyncHandler(c.updateDriverDocuments),
   );
   router.post(
     '/loads/:loadId/verifications/rerun',
     team(LS_PLACEMENT),
     validate(v.rerunChecks),
+    c.placementOwner('load'),
     asyncHandler(c.rerunChecks),
   );
   router.post(
@@ -473,6 +671,7 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     // when VAHAN can't be reached; the Admin team still can.
     team(LS_TRUCK_VERIFY_MANUAL, LS_PLACEMENT),
     validate(v.verifyTruckManually),
+    c.placementOwner('load'),
     asyncHandler(c.verifyTruckManually),
   );
   router.post(
@@ -481,12 +680,14 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     // hand when Sarathi can't confirm it; the Admin team still can.
     team(LS_DRIVER_VERIFY_MANUAL, LS_PLACEMENT),
     validate(v.verifyDriverManually),
+    c.placementOwner('load'),
     asyncHandler(c.verifyDriverManually),
   );
   router.post(
     '/loads/:loadId/memo/confirm',
     team(LS_PLACEMENT),
     validate(v.confirmMemo),
+    c.placementOwner('load'),
     asyncHandler(c.confirmMemo),
   );
   router.get(
@@ -935,6 +1136,24 @@ export function createLoadsmartShipperRoutes(c: LoadsmartShipperController): Rou
   // Charges and claims are money, but dispatch decides them — so either key reads them.
   const canSeeChargesAndClaims = requirePermission(PAYMENTS_MANAGE, DISPATCH_PLANNING_MANAGE);
 
+  // Placement console v2 — LS_N_0137 in the app: Not confirmed by me (until the memo is accepted).
+  router.post(
+    '/loads/:loadId/no-truck',
+    canDispatch,
+    validate(v.noTruckAnswer),
+    asyncHandler(c.answerNoTruck),
+  );
+  router.get(
+    '/loads/:loadId/placement-prompts',
+    validate(v.load),
+    asyncHandler(c.placementPrompts),
+  );
+  router.post(
+    '/loads/:loadId/call-rate/dispute',
+    canDispatch,
+    validate(v.load),
+    asyncHandler(c.disputeCallRate),
+  );
   router.get(
     '/loads/:loadId/charges',
     canSeeChargesAndClaims,

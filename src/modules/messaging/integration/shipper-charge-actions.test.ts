@@ -31,7 +31,9 @@ function actionsWith(decideCharge = vi.fn().mockResolvedValue(undefined)) {
   } as unknown as ShipperLoadStore;
   return {
     decideCharge,
-    actions: new ShipperReplyActions(store, {} as never, {} as never, { decideCharge }),
+    actions: new ShipperReplyActions(store, {} as never, {} as never, undefined, undefined, {
+      decideCharge,
+    }),
   };
 }
 

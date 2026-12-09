@@ -146,6 +146,17 @@ export class CompositeReplyActions implements ReplyActions {
     return this.for(context).applyRate(context, rate, truckNumber, inbound);
   }
 
+  async applyStillNeedIt(
+    context: RecipientLoadContext,
+    reportingAt: Date | null,
+  ): Promise<ActionOutcome> {
+    const actions = this.for(context);
+    if (!actions.applyStillNeedIt) {
+      return { resolution: 'needs_review', note: `Still need it from a ${context.recipientKind}` };
+    }
+    return actions.applyStillNeedIt(context, reportingAt);
+  }
+
   async applyRateForm(
     context: RecipientLoadContext,
     form: RateFormReply,
@@ -159,6 +170,21 @@ export class CompositeReplyActions implements ReplyActions {
       };
     }
     return actions.applyRateForm(context, form, inbound);
+  }
+
+  async applyReduceBidForm(
+    context: RecipientLoadContext,
+    newRate: number | null,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const actions = this.for(context);
+    if (!actions.applyReduceBidForm) {
+      return {
+        resolution: 'needs_review',
+        note: `a reduce-bid form from a ${context.recipientKind} is not taken on WhatsApp`,
+      };
+    }
+    return actions.applyReduceBidForm(context, newRate, inbound);
   }
 
   applyTruck(

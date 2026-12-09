@@ -1,4 +1,5 @@
 import {
+  NEW_REPORTING_FORM_FIELDS,
   BARE_LOAD_CODE_PATTERN,
   BUTTON_ID_SEPARATOR,
   INDIAN_MOBILE_DIGITS,
@@ -260,6 +261,18 @@ export function parseRateForm(response: Record<string, unknown> | null): RateFor
       ? (findTruckNumber(rawTruck)?.truckNumber ?? null)
       : null;
   return { rate, truckNumber };
+}
+
+/** LS_N_0138 Still need it (WhatsApp Flow ls_new_reporting_form): the new reporting time from its
+ *  date (YYYY-MM-DD) and time (HH:mm, India time), or null when either is missing or unreadable. */
+export function parseNewReportingForm(response: Record<string, unknown> | null): Date | null {
+  const date = response?.[NEW_REPORTING_FORM_FIELDS.date];
+  const time = response?.[NEW_REPORTING_FORM_FIELDS.time];
+  if (typeof date !== 'string' || typeof time !== 'string') return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim()) || !/^\d{1,2}:\d{2}$/.test(time.trim())) return null;
+  const [hours, minutes] = time.trim().split(':');
+  const at = new Date(`${date.trim()}T${hours.padStart(2, '0')}:${minutes}:00+05:30`);
+  return Number.isNaN(at.getTime()) ? null : at;
 }
 
 /** The price form's answer (WhatsApp Flow ls_price_form, LS_N_0067 Negotiate): whole rupees inside

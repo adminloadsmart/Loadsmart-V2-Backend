@@ -12,7 +12,14 @@ export class DriverImportController {
   import = async (req: Request, res: Response) =>
     respond(
       res,
-      await this.service.import(requireTenantId(req), req.user!.id, req.user!, req.body.drivers),
+      await this.service.import(
+        requireTenantId(req),
+        req.user!.id,
+        req.user!,
+        req.body.drivers,
+        // The importer's IP is its lane on the 'sarathi-verification' queue (VahanIpRateGate).
+        req.ip ?? 'unknown',
+      ),
       201,
     );
 }

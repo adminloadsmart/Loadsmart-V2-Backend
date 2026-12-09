@@ -95,6 +95,13 @@ export interface ReplyActions {
     form: RateFormReply,
     inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
+  /** BID-T6 Send new bid: the submitted rate reduces his own bid (BID-T5's Reduce bid form,
+   *  WhatsApp Flow ls_price_form). Only transporters implement it. */
+  applyReduceBidForm?(
+    context: RecipientLoadContext,
+    newRate: number | null,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome>;
   /** LS_N_0103 Compare bids: the load's live bids, lowest first (up to the list's row limit). */
   listBidsToCompare?(context: RecipientLoadContext): Promise<ComparableBid[]>;
   /** LS_N_0081 Add contact: the submitted receiver is saved on the load by the shipper user. */
@@ -121,6 +128,11 @@ export interface ReplyActions {
   applyTruckReplacement?(
     context: RecipientLoadContext,
     truckNumber: string,
+  ): Promise<ActionOutcome>;
+  /** LS_N_0138 Still need it: the new reporting time from the form (shipper users only). */
+  applyStillNeedIt?(
+    context: RecipientLoadContext,
+    reportingAt: Date | null,
   ): Promise<ActionOutcome>;
   /** MEMO-01 Yes, truck available / Not available, for the memo the message was sent for. */
   applyTruckAvailability?(

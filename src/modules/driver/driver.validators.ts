@@ -127,7 +127,7 @@ export const driverCoreFields = {
   hasLifeInsurance: z.enum(DRIVER_INSURANCE_ANSWERS).optional(),
 };
 
-/** dateOfBirth is required here (unlike driverCoreFields) — IDfy's verify_with_source rejects a
+/** dateOfBirth is required here (unlike driverCoreFields) — ULIP's SARATHI lookup rejects a
  * driving-licence lookup without it, so there's no point accepting the call without one. */
 const driverVerifyDlBody = z.object({
   licenseNumber,

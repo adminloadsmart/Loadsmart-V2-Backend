@@ -11,8 +11,34 @@ export type LoadPartyNotice =
   /** LS_N_0103 — a transporter's bid (new or revised) on a market load; the shipper gets the
    *  first one and a roll-up at most every 30 minutes. */
   | { kind: 'bid_received'; tenantId: string; loadId: string; bidId: string }
+  /** BID-T4 / BID-T5 — a bid was saved (first bid, a reduction, or Loadsmart's quote): its
+   *  transporter gets the confirmation when `rateChanged`, and every live transporter bid that is
+   *  not the lowest gets their position. */
+  | { kind: 'bid_ranked'; tenantId: string; loadId: string; bidId: string; rateChanged: boolean }
   /** LS_N_0067 — Placement sent Loadsmart's bid (new or revised) to the shipper. */
   | { kind: 'loadsmart_bid_sent'; tenantId: string; loadId: string; bidId: string }
+  /** LS_N_0138 — 15 minutes before bidding closes on a Loadsmart load with no memo accepted. */
+  | { kind: 'no_truck_yet'; tenantId: string; loadId: string; reportingAt: Date; closesAt: Date }
+  /** LS_N_0133 — the truck was cancelled after the memo: its driver is told the trip stops. */
+  | {
+      kind: 'truck_cancelled';
+      tenantId: string;
+      loadId: string;
+      vehicleNumber: string | null;
+      driverId: string | null;
+      driverName: string | null;
+      driverPhone: string | null;
+    }
+  /** LS_N_0107 again — Placement's Remind broker, or the 15-minute reminder (Placement console v2). */
+  | { kind: 'driver_details_reminder'; tenantId: string; loadId: string }
+  /** LS_N_0137 — Placement recorded the rate agreed with the shipper on a call (trip total). */
+  | {
+      kind: 'call_rate_agreed';
+      tenantId: string;
+      loadId: string;
+      price: string;
+      vehicleNumber: string | null;
+    }
   /** LS_N_0069 — a load memo version was sent; the shipper accepts it. */
   | { kind: 'memo_sent'; tenantId: string; loadId: string; memoId: string }
   /** MEMO-02 — the shipper rejected the load memo: the broker (Loadsmart load) or transporter

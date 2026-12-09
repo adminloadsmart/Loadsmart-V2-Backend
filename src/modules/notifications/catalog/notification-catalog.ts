@@ -494,6 +494,10 @@ export interface TripStartedContext extends LoadSummary {
 export interface LoadCancelledContext extends LoadSummary {
   /** When it was cancelled (ISO) — the stage move's time. */
   cancelledAt: string;
+  /** Who cancelled it, when known (the stage move's actor). */
+  cancelledBy?: 'shipper' | 'loadsmart';
+  /** The reason's label, when known. */
+  reason?: string | null;
   // Filled in by the resolver:
   createdBy?: string | null;
 }
@@ -524,6 +528,28 @@ export interface LoadPostedContext extends LoadSummary {
   destination?: string | null;
   /** When the truck must report at the loading point (ISO); null when the load has none. */
   reportingAt?: string | null;
+}
+
+/** LS_N_0138 — no truck confirmed yet. */
+export interface NoTruckYetContext extends LoadSummary {
+  reportingAt: string;
+  closesAt: string;
+}
+
+/** LS_N_0137 — the rate agreed with the shipper on a call. */
+export interface CallRateAgreedContext extends LoadSummary {
+  /** The agreed trip total, in rupees. */
+  price: string;
+  /** When Placement recorded it (ISO). */
+  agreedAt: string;
+}
+
+/** LS_N_0139 — Placement changed the reporting time, as agreed with the shipper on a call. */
+export interface ReportingChangedContext extends LoadSummary {
+  /** The new reporting time (ISO). */
+  reportingAt: string;
+  /** When bidding now closes (ISO). */
+  closesAt: string;
 }
 
 /** load.stage_changed — a stage without a notification of its own (STAGE_CHANGED_CARD_LABELS). */
@@ -766,6 +792,35 @@ export interface BidsReceivedContext extends LoadSummary {
   bestRate?: string | null;
   /** Loadsmart's bid is on top (the lowest). */
   loadsmartOnTop?: boolean;
+}
+
+/** BID-S1 — bidding closes in 15 minutes (in app). */
+export interface BiddingClosingContext extends LoadSummary {
+  /** When bidding closes (ISO). */
+  closesAt: string;
+  // Filled in by the resolver:
+  bidCount?: number;
+  bestRate?: string | null;
+}
+
+/** BID-S2 — bidding closed with no bid accepted (in app), and its reminder. */
+export interface BiddingClosedContext extends LoadSummary {
+  step: 'close' | 'reminder';
+  /** When the truck must report (ISO). */
+  reportingAt: string;
+  // Filled in by the resolver:
+  bidCount?: number;
+  bestRate?: string | null;
+}
+
+/** NEG-02 — the transporter answered the shipper's counter with his own price (in app). */
+export interface TransporterRepliedContext extends LoadSummary {
+  bidId: string;
+  // Filled in by the resolver:
+  price?: string | null;
+  counter?: string | null;
+  /** The transporter's last price — one card per price he sends. */
+  priceValue?: string | null;
 }
 
 /** LS_N_0077 — the load moved to Loaded (papers in, or approved by Tracking). */
@@ -2947,9 +3002,13 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: LoadCancelledContext) => context.loadId,
     buildContent: (context: LoadCancelledContext) => {
       const loadRef = context.loadCode ?? 'Your load';
+      const why = context.reason ? ` Reason: ${context.reason}.` : '';
       return {
         title: 'Load cancelled',
-        body: `${loadRef} is cancelled. We've told the transporter and stopped tracking.`,
+        body:
+          context.cancelledBy === 'loadsmart'
+            ? `Loadsmart cancelled ${loadRef}.${why} Call us if this is unexpected.`
+            : `${loadRef} is cancelled. We've told the transporter and stopped tracking.${why}`,
         highlights: [loadRef],
         metadata: {
           ...loadMetadataOf(context),
@@ -3039,6 +3098,82 @@ export const NOTIFICATION_CATALOG = {
         title: `Load posted: ${lane}`,
         body: `We're finding a truck${forWhen}. Bids will show here.`,
         highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0138 — "No truck confirmed yet" (Placement console spec), in app; the WhatsApp half goes
+  // from modules/messaging. The app shows Placed elsewhere / Still need it on the load.
+  'load.no_truck_yet': {
+    label: 'No truck confirmed yet',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Bidding closes soon and no truck is confirmed. Tell us if you still need it.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: NoTruckYetContext) => `${context.loadId}:${context.closesAt}`,
+    buildContent: (context: NoTruckYetContext) => ({
+      title: `No truck confirmed yet: ${context.loadCode ?? 'your load'}`,
+      body: `Reporting ${formatIndiaDateTime(context.reportingAt)}; bidding closes ${formatIndiaDateTime(context.closesAt)}. Has it been placed elsewhere, or do you still need it?`,
+      highlights: [context.loadCode ?? 'Your load'],
+      metadata: {
+        ...loadMetadataOf(context),
+        cta_label: 'Answer',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // LS_N_0137 — "Rate agreed on call" (Placement console spec, 30 Nov 2026), in app; the WhatsApp
+  // half goes from modules/messaging. The app shows Not confirmed by me on the load until he
+  // accepts the memo.
+  'load.call_rate_agreed': {
+    label: 'Rate agreed on call',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Loadsmart recorded the rate you agreed on a call.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: CallRateAgreedContext) => `${context.loadId}:${context.agreedAt}`,
+    buildContent: (context: CallRateAgreedContext) => {
+      const price = Number(context.price).toLocaleString('en-IN');
+      return {
+        title: `Rate agreed on call: ₹${price}`,
+        body: `As discussed on call, the revised rate for ${context.loadCode ?? 'your load'} is ₹${price}. If this is not what you agreed, tap Not confirmed by me on the load.`,
+        highlights: [context.loadCode ?? 'Your load'],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0139 — "Reporting time changed" (Placement console spec, 30 Nov 2026). Information only,
+  // so in app only, to every user on the shipper account.
+  'load.reporting_changed': {
+    label: 'Reporting time changed',
+    category: 'trip_execution',
+    intent: 'update',
+    description: 'Loadsmart changed the truck reporting time, as agreed with you on a call.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p3_info',
+    dedupeKey: (context: ReportingChangedContext) => `${context.loadId}:${context.reportingAt}`,
+    buildContent: (context: ReportingChangedContext) => {
+      const reporting = formatIndiaDateTime(context.reportingAt);
+      return {
+        title: `Reporting time changed to ${reporting}`,
+        body: `As agreed on call, the truck for ${context.loadCode ?? 'your load'} now reports at ${reporting}. Bidding closes at ${formatIndiaDateTime(context.closesAt)}.`,
+        highlights: [context.loadCode ?? 'Your load'],
         metadata: {
           ...loadMetadataOf(context),
           cta_label: 'View load',
@@ -3559,6 +3694,87 @@ export const NOTIFICATION_CATALOG = {
           bid_id: context.bidId,
           cta_label: 'Compare bids',
           cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // BID-S1 (in app) — bidding closes in 15 minutes, with bids in and none accepted. Once per load.
+  'load.bidding_closing': {
+    label: 'Bidding closes soon',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Bidding on your load closes in 15 minutes: pick a bid.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: BiddingClosingContext) => context.loadId,
+    buildContent: (context: BiddingClosingContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: `Bidding closes at ${formatIndiaDateTime(context.closesAt)}`,
+        body: `${context.bidCount ?? 0} bids on ${loadName}, lowest ${context.bestRate ?? '-'}. Pick one before bidding closes.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'Compare bids',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // BID-S2 (in app) — bidding closed with no bid accepted; once at close, one reminder 20 minutes
+  // later. Transporters are not told at close.
+  'load.bidding_closed': {
+    label: 'Bidding closed',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Bidding on your load has closed and no bid is accepted yet.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: BiddingClosedContext) => `${context.loadId}-${context.step}`,
+    buildContent: (context: BiddingClosedContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: 'Bidding closed: pick a bid',
+        body: `Reporting is at ${formatIndiaDateTime(context.reportingAt)}. Pick a bid now so the truck reaches on time.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          cta_label: 'Compare bids',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // NEG-02 (in app) — the transporter's price after the shipper's counter; Accept and Counter
+  // open the load, where the bid is. One card per price he sends.
+  'load.transporter_replied': {
+    label: 'Transporter replied',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'A transporter replied to your counter offer with his own price.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: TransporterRepliedContext) =>
+      `${context.bidId}-${context.priceValue ?? ''}`,
+    buildContent: (context: TransporterRepliedContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      return {
+        title: `${context.transporterName ?? 'The transporter'} replied: ${context.price ?? '-'}`,
+        body: `Your offer was ${context.counter ?? '-'} for ${loadName}. Accept, counter again or reject.`,
+        highlights: [loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          bid_id: context.bidId,
+          cta_label: 'Accept',
+          cta_path: `/loads/${context.loadId}`,
+          secondary_cta_label: 'Counter',
+          secondary_cta_path: `/loads/${context.loadId}`,
         },
       };
     },

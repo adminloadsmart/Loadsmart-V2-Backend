@@ -174,19 +174,18 @@ describe('OutboundMessageService', () => {
       recipient,
       templateKey: 'LS_N_0110',
       variables: {
-        load_id: 'LS-2001',
         from_area: 'Delhi',
         to_area: 'Jaipur',
         vehicle_no: 'PB10AB1234',
         reporting_time: '15 Nov, 10:00 am',
         driver_name: 'Ramesh',
-        load_uuid: 'load-uuid',
+        tracking_code: 'abc123',
       },
     });
     expect(queue.jobs[0].payload.content).toMatchObject({
       type: 'template',
-      bodyVariables: ['LS-2001', 'Delhi', 'Jaipur', 'PB10AB1234', '15 Nov, 10:00 am', 'Ramesh'],
-      urlButtons: [{ position: 1, value: 'load-uuid' }],
+      bodyVariables: ['Delhi', 'Jaipur', 'PB10AB1234', '15 Nov, 10:00 am', 'Ramesh'],
+      urlButtons: [{ position: 1, value: 'abc123' }],
     });
     expect(store.logs[0]).toMatchObject({ kind: 'template', templateKey: 'LS_N_0110' });
   });
@@ -261,7 +260,12 @@ describe('OutboundMessageService', () => {
       content: { type: 'text', text: 'details?' },
       fallbackTemplate: {
         templateKey: 'LS_N_0107',
-        variables: { rate: '45,000', from_area: 'Delhi 110037', to_area: 'Jaipur' },
+        variables: {
+          from_area: 'Delhi 110037',
+          to_area: 'Jaipur',
+          vehicle_no: 'PB10AB1234',
+          rate: '45,000',
+        },
       },
     });
     expect(withFallback.status).toBe('queued');

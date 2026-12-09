@@ -1,9 +1,6 @@
-import { ageFromDateOfBirth } from '../shared/utils/date';
-
 /**
- * Provider-agnostic driving-licence verification contract. `SarathiClient` implements this; a
- * future swap to `UlipClient` (SARATHI DL + VAHAN, see feat/ulip-integration) only needs to
- * satisfy this same shape — no call site outside the composition root needs to change.
+ * Provider-agnostic driving-licence verification contract. `UlipClient` (SARATHI through ULIP)
+ * implements it; call sites depend only on this shape.
  */
 export interface DlVerificationClient {
   lookupDrivingLicence(
@@ -13,8 +10,8 @@ export interface DlVerificationClient {
 }
 
 /**
- * Result of a driving-licence lookup against the Sarathi registry. No registry is currently
- * queried (see SarathiClient), so every lookup is `manual_review` without registry fields.
+ * Result of a driving-licence lookup against the Sarathi registry. `manual_review` means the
+ * registry did not confirm an Active licence; a registry that could not be reached throws instead.
  */
 export interface SarathiDrivingLicenceResult {
   status: 'verified' | 'manual_review';
@@ -33,19 +30,4 @@ export interface SarathiDrivingLicenceResult {
   city?: string;
   pinCode?: string;
   rawResponse?: Record<string, unknown>;
-}
-
-/**
- * Placeholder licence verifier: no external registry is called, so nothing is confirmed. Every
- * lookup resolves `manual_review` with only the age derived from the date of birth — the licence
- * is never marked `verified` without a registry answer. Replace the body with a real provider
- * (e.g. ULIP SARATHI) when one is available — the contract above is unchanged.
- */
-export class SarathiClient implements DlVerificationClient {
-  async lookupDrivingLicence(
-    _licenseNumber: string,
-    dateOfBirth: string,
-  ): Promise<SarathiDrivingLicenceResult> {
-    return { status: 'manual_review', age: ageFromDateOfBirth(dateOfBirth) };
-  }
 }
