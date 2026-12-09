@@ -11,6 +11,10 @@ export type LoadPartyNotice =
   /** LS_N_0103 — a transporter's bid (new or revised) on a market load; the shipper gets the
    *  first one and a roll-up at most every 30 minutes. */
   | { kind: 'bid_received'; tenantId: string; loadId: string; bidId: string }
+  /** BID-T4 / BID-T5 — a bid was saved (first bid, a reduction, or Loadsmart's quote): its
+   *  transporter gets the confirmation when `rateChanged`, and every live transporter bid that is
+   *  not the lowest gets their position. */
+  | { kind: 'bid_ranked'; tenantId: string; loadId: string; bidId: string; rateChanged: boolean }
   /** LS_N_0067 — Placement sent Loadsmart's bid (new or revised) to the shipper. */
   | { kind: 'loadsmart_bid_sent'; tenantId: string; loadId: string; bidId: string }
   /** LS_N_0138 — 15 minutes before bidding closes on a Loadsmart load with no memo accepted. */

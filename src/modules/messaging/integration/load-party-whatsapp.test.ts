@@ -178,6 +178,15 @@ class FakeStore implements LoadNoticeStore {
   async listPartnerBidders() {
     return this.partnerBidders;
   }
+  async listReceivedBids() {
+    return [];
+  }
+  async listTransporterRequirementRecipients() {
+    return this.transporterBidders;
+  }
+  async listPartnerRequirementRecipients() {
+    return this.partnerBidders;
+  }
 }
 
 const settings: SettingsReader = {
@@ -377,11 +386,10 @@ describe('LoadPartyWhatsapp — bids and the memo', () => {
       recipient: { kind: 'partner' },
       variables: {
         rate: '41,000',
-        load_id: 'LD-1001',
         vehicle_no: 'PB10AB1234',
         driver_name: 'Ramesh',
         reporting_time: '15 Nov, 10:00 am',
-        load_uuid: 'load-1',
+        tracking_code: expect.any(String),
       },
     });
 

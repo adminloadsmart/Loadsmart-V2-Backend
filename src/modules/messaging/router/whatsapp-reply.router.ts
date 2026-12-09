@@ -7,6 +7,7 @@ import {
   FLOW_TOKEN_FIELD,
   DRIVER_FORM_TEMPLATE_KEYS,
   PRICE_FORM_TEMPLATE_KEYS,
+  REDUCE_BID_TEMPLATE_KEY,
   LAST_ASK_WINDOW_MS,
   MESSAGE_LOG_ID_PATTERN,
   LOAD_PICK_TTL_MS,
@@ -415,6 +416,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const templateKey = answeredMessage?.templateKey ?? null;
     const isRateForm = templateKey !== null && RATE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isTruckForm = templateKey !== null && TRUCK_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isReduceBidForm = templateKey === REDUCE_BID_TEMPLATE_KEY;
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
     const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
@@ -425,6 +427,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       !answeredMessage ||
       (!isRateForm &&
         !isPriceForm &&
+        !isReduceBidForm &&
         !isTruckForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
@@ -440,6 +443,18 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
+    if (isReduceBidForm && context && context.recipientKind === 'transporter') {
+      // (A broker's Reduce bid goes through the rate form below.)
+      // BID-T6 Send new bid: the rate reduces his own bid (not the shipper's counter).
+      const outcome: ActionOutcome = this.actions.applyReduceBidForm
+        ? await this.actions.applyReduceBidForm(
+            context,
+            parsePriceForm(inbound.flowResponse),
+            inbound,
+          )
+        : { resolution: 'needs_review', note: 'reduce-bid forms are not taken on WhatsApp' };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
     if (isNewReportingForm && context) {
       // LS_N_0138 Still need it: the new reporting time reopens bidding.
       const outcome: ActionOutcome = this.actions.applyStillNeedIt

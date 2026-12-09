@@ -147,6 +147,14 @@ export interface LoadNoticeStore {
   listTransporterBidders(tenantId: string, loadId: string): Promise<NoticeContact[]>;
   /** The partners who bid on Loadsmart's sourcing of the load. */
   listPartnerBidders(loadId: string): Promise<PartnerBidderContact[]>;
+  /** The load's received bids (expiry not yet applied), for BID-T5's positions. */
+  listReceivedBids(tenantId: string, loadId: string): Promise<LoadBidEntity[]>;
+  /** Every transporter who got the requirement (posting recipients, including those who rejected
+   *  or never replied) plus any who bid: the audience of LS_N_0122. */
+  listTransporterRequirementRecipients(tenantId: string, loadId: string): Promise<NoticeContact[]>;
+  /** Every broker Placement sent the requirement to, plus any who bid: the audience of
+   *  LS_N_0109. */
+  listPartnerRequirementRecipients(loadId: string): Promise<NoticeContact[]>;
 }
 
 /** Who a load-flow notice can go to on the offer side: the shipper's transporters and
@@ -181,6 +189,8 @@ export interface NoticeSendOptions {
   headerDocument?: { link: string; filename: string };
   headerImage?: TemplateHeaderImage;
   driverHasApp?: boolean;
+  /** Values handed to the template's Flow form when it opens (BID-T5's `max_allowed`). */
+  flowData?: Record<string, string>;
 }
 
 // ---- The shipper's answers (Loadsmart's bid, the load memo)

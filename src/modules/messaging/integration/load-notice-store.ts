@@ -11,6 +11,8 @@ import { LoadPostingEntity } from '../../loads/load-posting/entities/load-postin
 import { PostAddress } from '../../loads/load-posting/utils/load-posting.types';
 import { newTripDetailsOf } from '../../loads/utils/new-trip-details';
 import { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
+import { LoadRecipientEntity } from '../../loads/load-posting/entities/load-recipient.entity';
+import { LsRequirementRecipientEntity } from '../../loadsmart-ops/entities/ls-requirement-recipient.entity';
 import { LsOriginalPodEntity } from '../../loadsmart-ops/entities/ls-original-pod.entity';
 import { LsPartnerEntity } from '../../loadsmart-ops/entities/ls-partner.entity';
 import { LsPartnerBidEntity } from '../../loadsmart-ops/entities/ls-partner-bid.entity';
@@ -366,6 +368,70 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       id: transporter.id,
       name: transporter.name,
       phone: transporter.phone,
+    }));
+  }
+
+  listReceivedBids(tenantId: string, loadId: string): Promise<LoadBidEntity[]> {
+    return this.dataSource
+      .getRepository(LoadBidEntity)
+      .find({ where: { tenantId, loadId, status: 'received' } });
+  }
+
+  async listTransporterRequirementRecipients(
+    tenantId: string,
+    loadId: string,
+  ): Promise<NoticeContact[]> {
+    const load = await this.dataSource
+      .getRepository(LoadEntity)
+      .findOne({ where: { tenantId, id: loadId }, select: { id: true, postingId: true } });
+    const recipients = load?.postingId
+      ? await this.dataSource.getRepository(LoadRecipientEntity).find({
+          where: { tenantId, postingId: load.postingId, transporterId: Not(IsNull()) },
+          select: { id: true, transporterId: true },
+        })
+      : [];
+    const bidders = await this.listTransporterBidders(tenantId, loadId);
+    const ids = [
+      ...new Set([
+        ...recipients.map((recipient) => recipient.transporterId as string),
+        ...bidders.map((bidder) => bidder.id),
+      ]),
+    ];
+    if (ids.length === 0) return [];
+    const transporters = await this.dataSource
+      .getRepository(TransporterEntity)
+      .find({ where: { tenantId, id: In(ids) } });
+    return transporters.map((transporter) => ({
+      id: transporter.id,
+      name: transporter.name,
+      phone: transporter.phone,
+    }));
+  }
+
+  async listPartnerRequirementRecipients(loadId: string): Promise<NoticeContact[]> {
+    const sourcing = await this.dataSource
+      .getRepository(LsSourcingEntity)
+      .findOne({ where: { loadId }, select: { id: true } });
+    const recipients = sourcing
+      ? await this.dataSource
+          .getRepository(LsRequirementRecipientEntity)
+          .find({ where: { sourcingId: sourcing.id }, select: { id: true, partnerId: true } })
+      : [];
+    const bidders = await this.listPartnerBidders(loadId);
+    const ids = [
+      ...new Set([
+        ...recipients.map((recipient) => recipient.partnerId),
+        ...bidders.map((bidder) => bidder.id),
+      ]),
+    ];
+    if (ids.length === 0) return [];
+    const partners = await this.dataSource
+      .getRepository(LsPartnerEntity)
+      .find({ where: { id: In(ids) } });
+    return partners.map((partner) => ({
+      id: partner.id,
+      name: partner.name,
+      phone: partner.phone,
     }));
   }
 

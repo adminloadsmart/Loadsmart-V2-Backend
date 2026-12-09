@@ -242,6 +242,24 @@ export const TEMPLATE_REGISTRY = {
       'Your rate for this load is still pending.',
     buttons: RATE_REQUEST_BUTTONS,
   },
+  // BID-T4 — a bid or a reduction was saved: the confirmation to its bidder. A session message
+  // when his 24-hour window is open (it follows his form), else this template. It never states a
+  // position. At 0 reductions left `reductions_left` carries "Your bid is now locked." (MSG91
+  // bid_t4_bid_received, named parameters).
+  BID_T4: {
+    audience: TRANSPORTER,
+    intent: 'update',
+    category: 'UTILITY',
+    kind: 'template',
+    variables: ['origin', 'destination', 'bid', 'reductions_left'],
+    catalogParameterNames: true,
+    body:
+      '📊 *Your bid is in*\n\n' +
+      '📍 {{origin}} → {{destination}}\n' +
+      '💰 Your bid: ₹{{bid}}\n' +
+      '🔁 Reductions left: {{reductions_left}}\n\n' +
+      "If someone bids lower, we'll tell you your position.",
+  },
   // The rate offer for a load with a target price (Accept / Negotiate / Reject) — kept by user
   // decision 27 Nov 2026 (load-flow spec C20); MSG91 ls_n_0105, named parameters.
   LS_N_0105_RATE_OFFER: {
@@ -982,9 +1000,17 @@ export const TEMPLATE_REGISTRY = {
     intent: 'action',
     category: 'UTILITY',
     kind: 'template',
-    variables: ['load_id', 'from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
-    body: 'Confirmed: load {{load_id}}, {{from_area}} to {{to_area}}. Truck {{vehicle_no}} must report by {{reporting_time}}. Driver {{driver_name}} has the loading point.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    variables: ['from_area', 'to_area', 'vehicle_no', 'reporting_time', 'driver_name'],
+    catalogParameterNames: true,
+    // No load ID in the text (brokers know a load by route and truck). Track truck →
+    // https://loadsmart.in/track/{{1}}, {{1}} = the tracking code.
+    body:
+      '✅ *Confirmed, send the truck*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n' +
+      '🚛 Truck: {{vehicle_no}}\n' +
+      '⏰ Report by: {{reporting_time}}\n\n' +
+      'Driver {{driver_name}} has the loading point.',
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
   // LS_N_0110 v2 (Placement console spec, 30 Nov 2026): carries the agreed rate — the broker's
   // written proof for his loading slip — and no load ID (no load ID in any broker message). Sent
@@ -1005,7 +1031,7 @@ export const TEMPLATE_REGISTRY = {
       '💰 Agreed rate: *₹{{rate}}*\n' +
       '⏰ Report by: *{{reporting_time}}*\n\n' +
       'This is the rate for your loading slip. Driver {{driver_name}} has the loading point.',
-    buttons: [{ title: 'Track truck', url: true, urlVariable: 'load_uuid' }],
+    buttons: [{ title: 'Track truck', url: true, urlVariable: 'tracking_code' }],
   },
   // LS_N_0113 — the load entered In-transit for unloading: the broker (Loadsmart load) or the
   // transporter (own transporter, indent) with the truck gets the live link, once (MSG91
@@ -1269,7 +1295,12 @@ export const TEMPLATE_REGISTRY = {
     category: 'UTILITY',
     kind: 'template',
     variables: ['shipper_name', 'origin', 'destination'],
-    body: 'The load from {{shipper_name}}, {{origin}} to {{destination}}, is now closed. Thanks for your rate.',
+    catalogParameterNames: true,
+    body:
+      '📭 *Truck requirement closed*\n\n' +
+      '🏢 {{shipper_name}}\n' +
+      '📍 {{origin}} → {{destination}}\n\n' +
+      'The truck requirement for this load has been closed. Thank you.',
   },
   LS_N_0109: {
     audience: BROKER,
@@ -1277,7 +1308,11 @@ export const TEMPLATE_REGISTRY = {
     category: 'UTILITY',
     kind: 'template',
     variables: ['from_area', 'to_area'],
-    body: "The load {{from_area}} to {{to_area}} is now filled. Thanks for your rate. We'll send you more loads on this route.",
+    catalogParameterNames: true,
+    body:
+      '📭 *Truck requirement closed*\n\n' +
+      '📍 {{from_area}} → {{to_area}}\n\n' +
+      'The truck requirement for this load has been closed. Thank you.',
   },
   LS_N_0092: {
     audience: ['shipper_user'],
@@ -1314,21 +1349,23 @@ export const TEMPLATE_REGISTRY = {
 
   // ---- Placement console v2 (spec 30 Nov 2026): broker messages after the rate request. No rate
   // but the broker's own, no shipper name and no load id; the load travels in the metadata.
-  // BID-T5 — after a new or lower bid, to every broker but the lowest who hasn't locked or kept
-  // his bid. Reduce bid opens the rate form (ls_rate_form, = BID-T6); No, keep my bid → BID-T7.
+  // BID-T5 — after a new or lower bid, to every bidder but the lowest who hasn't locked or kept
+  // his bid: brokers (Placement console v2) and own transporters (load-flow spec §13). Reduce bid
+  // opens the form (ls_price_form = BID-T6, `max_allowed` handed in); No, keep my bid → BID-T7.
+  // The live copy, user decision 9 Dec (spec C2). MSG91 bid_t5_position_update.
   BID_T5: {
-    audience: BROKER,
+    audience: [...BROKER, ...TRANSPORTER],
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['origin', 'destination', 'bid', 'position', 'min_step', 'cuts_left_text'],
+    variables: ['origin', 'destination', 'bid', 'position', 'min_step'],
     catalogParameterNames: true,
     body:
       '📉 *Someone has bid lower*\n\n' +
       '📍 {{origin}} → {{destination}}\n' +
       '💰 Your bid: ₹{{bid}}\n' +
-      '🏅 Your position: *{{position}}*\n\n' +
-      'Someone has given a lower bid than you. Do you want to reduce your bid (by at least ₹{{min_step}}) to get to the lowest position? You can reduce {{cuts_left_text}} on WhatsApp.',
+      '🏅 Your position: {{position}}\n\n' +
+      'Someone has given a lower bid than you. Do you want to reduce your bid (by at least ₹{{min_step}}) to get to the lowest position?',
     buttons: [
       { title: 'Reduce bid', action: 'give_rate', flow: true },
       { title: 'No, keep my bid', action: 'keep_bid' },

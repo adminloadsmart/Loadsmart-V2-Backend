@@ -50,7 +50,7 @@ import {
   DRIVER_FORM_REMINDER_AFTER_MS,
 } from '../messaging.constants';
 import { OutboundMessageService, OutboundRecipient } from '../outbound/outbound-message.service';
-import { TemplateKey } from '../templates/template-registry';
+import { renderTemplateBody, TemplateKey } from '../templates/template-registry';
 import type { LoadMemoEntity } from '../../loads/memo/load-memo.entity';
 import type { DetailsReminderResult } from '../../loads/utils/load-memo.interface';
 import {
@@ -71,6 +71,17 @@ import {
   DetailsReminderJob,
   DetailsReminderScheduler,
 } from './load-notices.interface';
+import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
+import {
+  BID_LOCKED_TEXT,
+  DEFAULT_MIN_BID_STEP_RUPEES,
+} from '../../loads/bids/reduction/bid-reduction.constants';
+import {
+  maxAllowedRate,
+  ordinalOf,
+  positionsOf,
+  reductionsLeft,
+} from '../../loads/bids/reduction/bid-reduction.rules';
 import { formatDueDate, formatReportingTime, formatRupees } from './offer-formatting';
 
 const valueOr = (value: string | null | undefined): string => value || TEMPLATE_VALUE_NOT_GIVEN;
@@ -562,14 +573,12 @@ export class LoadPartyWhatsapp {
           rate: formatRupees(partner.partnerRate),
           reporting_time: reportingTime,
           driver_name: valueOr(load.driverName),
-          load_uuid: load.id,
-          // v1's only (it is the fallback until v2 is approved).
-          load_id: load.code,
+          tracking_code: TRACKING_CODE_PENDING,
         },
         { once: true },
       );
       // LS_N_0109 to every other broker who bid on the load.
-      for (const bidder of await this.store.listPartnerBidders(loadId)) {
+      for (const bidder of await this.store.listPartnerRequirementRecipients(loadId)) {
         if (bidder.id === partner.contact.id) continue;
         await this.send(
           notice,
@@ -896,9 +905,13 @@ export class LoadPartyWhatsapp {
     }
   }
 
-  /** LS_N_0122 to the shipper's other transporters who bid (an indent has none). */
+  /** LS_N_0122 to every other transporter who got the requirement, including those who rejected
+   *  or never replied. */
   private async notChosenTransporters(notice: NoticeLoad, chosenId: string): Promise<void> {
-    const bidders = await this.store.listTransporterBidders(notice.load.tenantId, notice.load.id);
+    const bidders = await this.store.listTransporterRequirementRecipients(
+      notice.load.tenantId,
+      notice.load.id,
+    );
     const others = bidders.filter((bidder) => bidder.id !== chosenId);
     if (others.length === 0) return;
     const shipperName = await this.shipperNameOf(notice);
@@ -1075,6 +1088,8 @@ export class LoadPartyWhatsapp {
         return this.originalPodReceived(notice.tenantId, notice.loadId);
       case 'bid_received':
         return this.bidsReceived(notice.tenantId, notice.loadId, notice.bidId);
+      case 'bid_ranked':
+        return this.bidRanked(notice.tenantId, notice.loadId, notice.bidId, notice.rateChanged);
       case 'loadsmart_bid_sent':
         return this.loadsmartBidSent(notice.tenantId, notice.loadId, notice.bidId);
       case 'no_truck_yet':
@@ -1236,6 +1251,79 @@ export class LoadPartyWhatsapp {
       best_rate: formatRupees(summary.bestRate),
       // Not in the template: the number the revised-bid rule compares against.
       best_rate_value: String(summary.bestRate ?? ''),
+    });
+  }
+
+  /**
+   * BID-T4 / BID-T5 after a bid or reduction is saved (own transporters; load-flow spec §13).
+   * BID-T4 confirms the bid to its bidder, with no position: a session message when his window is
+   * open, else the template. BID-T5 tells every other live transporter bidder who is not the
+   * lowest his position (Loadsmart's quote counts in the ranking; ties: truck number first, then
+   * the earlier bid), unless he tapped No, keep my bid, his bid is locked (first bid plus 3
+   * reductions) or he could not reduce by the minimum step. Only when the rate changed.
+   */
+  private async bidRanked(
+    tenantId: string,
+    loadId: string,
+    bidId: string,
+    rateChanged: boolean,
+  ): Promise<void> {
+    if (!rateChanged) return;
+    const notice = await this.store.findLoad(tenantId, loadId);
+    const load = notice?.load;
+    if (!notice || !load || load.postingType !== 'market_fleet' || load.awardedBidId) return;
+    if (!(WHATSAPP_ANSWERABLE_LOAD_STATUSES as readonly string[]).includes(load.status)) return;
+    const bids = await this.store.listReceivedBids(tenantId, loadId);
+    const savedBid = bids.find((bid) => bid.id === bidId);
+    if (savedBid?.source === 'transporter' && savedBid.transporterId) {
+      await this.bidReceived(notice, savedBid);
+    }
+    const byId = new Map(bids.map((bid) => [bid.id, bid]));
+    const positions = positionsOf(bids, new Date());
+    for (const { bidId: rankedBidId, transporterId, position } of positions.slice(1)) {
+      const bid = byId.get(rankedBidId);
+      if (!bid || !transporterId || bid.source !== 'transporter') continue;
+      if (bid.reduceAlertsStopped || reductionsLeft(bid.rateHistory) === 0) continue;
+      const maxAllowed = maxAllowedRate(bid.rate, DEFAULT_MIN_BID_STEP_RUPEES);
+      if (maxAllowed <= 0) continue;
+      const transporter = await this.store.findTransporter(tenantId, transporterId);
+      if (!transporter) continue;
+      await this.send(
+        notice,
+        'BID_T5',
+        this.transporterRecipient(transporter),
+        {
+          origin: notice.origin,
+          destination: notice.destination,
+          bid: formatRupees(bid.rate),
+          position: ordinalOf(position),
+          min_step: formatRupees(String(DEFAULT_MIN_BID_STEP_RUPEES)),
+        },
+        { flowData: { max_allowed: String(maxAllowed) } },
+      );
+    }
+  }
+
+  /** BID-T4: the confirmation to a transporter whose bid or reduction was saved. */
+  private async bidReceived(notice: NoticeLoad, bid: LoadBidEntity): Promise<void> {
+    const transporter = await this.store.findTransporter(notice.load.tenantId, bid.transporterId!);
+    if (!transporter) return;
+    const left = reductionsLeft(bid.rateHistory);
+    const variables = {
+      origin: notice.origin,
+      destination: notice.destination,
+      bid: formatRupees(bid.rate),
+      reductions_left: left === 0 ? `0. ${BID_LOCKED_TEXT}` : String(left),
+    };
+    await this.outbound.sendSession({
+      tenantId: notice.load.tenantId,
+      loadId: notice.load.id,
+      loadRef: notice.load.code,
+      recipient: this.transporterRecipient(transporter),
+      kind: 'info',
+      content: { type: 'text', text: renderTemplateBody('BID_T4', variables) },
+      fallbackTemplate: { templateKey: 'BID_T4', variables },
+      actor: MESSAGING_ACTORS.loadNotices,
     });
   }
 
@@ -1673,6 +1761,7 @@ export class LoadPartyWhatsapp {
       ...(options.headerDocument ? { headerDocument: options.headerDocument } : {}),
       ...(options.headerImage ? { headerImage: options.headerImage } : {}),
       ...(options.driverHasApp !== undefined ? { driverHasApp: options.driverHasApp } : {}),
+      ...(options.flowData ? { flowData: options.flowData } : {}),
     });
   }
 

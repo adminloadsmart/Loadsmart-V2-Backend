@@ -75,6 +75,15 @@ export const REPLY_TEXTS = {
   // LS_N_0105 (load-flow spec §13): the Give rate form's confirmation, and Reject on a rate
   // request. No load code: brokers know a load by its route and truck.
   rateIn: 'Thanks. Your rate is in.',
+  // BID-T7 for own transporters (load-flow spec §13): the session reply to No, keep my bid.
+  transporterBidKept: (bid: string) =>
+    `👍 *Noted, your bid stays*\n\n💰 Your bid: ₹${bid}\n\nWe won't ask you to reduce it again on this load.`,
+  // BID-T6: the reduce form's refusals (the form's own max_allowed check is checked again here).
+  reduceTooHigh: (maxAllowed: string) =>
+    `Your new bid must be ₹${maxAllowed} or lower. Please tap Reduce bid and try again.`,
+  reduceLocked: 'Your bid is locked, so it cannot be reduced again.',
+  reduceNoBid: 'You have no bid on this load to reduce.',
+  reduceNotReadable: 'We could not read the new rate. Please tap Reduce bid and try again.',
   /** BID-T4 — a bid or cut saved, with the cuts left (Placement console v2). */
   bidSaved: (rate: number, cutsLeft: number) =>
     cutsLeft > 0

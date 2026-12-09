@@ -96,6 +96,12 @@ class FakeBids implements TransporterBidWriter {
     this.calls.push(`bid ${loadId} rate=${input.rate ?? '-'} truck=${input.vehicleNumber ?? '-'}`);
     this.live = { vehicleNumber: input.vehicleNumber ?? this.live?.vehicleNumber ?? null };
   }
+  async reduceWhatsappBid() {
+    return { status: 'no_bid' as const };
+  }
+  async stopReduceAlerts() {
+    return null;
+  }
   async recordIndentAcceptance(
     _tenantId: string,
     actorId: null,
