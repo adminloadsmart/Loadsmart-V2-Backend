@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ewayValidTillSchema } from '../../shared/validators/eway-bill';
 import { isoDateSchema } from '../../shared/utils/date';
 import {
   CHARGE_TYPES,
@@ -1309,7 +1310,7 @@ export const loadsmartValidators = {
           docType: z.literal('eway_bill'),
           fileKey: z.string().trim().min(1),
           ewayBillNumber: z.string().trim().min(1).max(50),
-          expiresAt: z.coerce.date(),
+          expiresAt: ewayValidTillSchema,
         })
         .strict(),
       z.object({ docType: z.literal('loading_slip'), fileKey: z.string().trim().min(1) }).strict(),
@@ -1338,7 +1339,7 @@ export const loadsmartValidators = {
         invoiceFileKey: z.string().trim().min(1).optional(),
         ewayBillNumber: z.string().trim().min(1).max(50).optional(),
         ewayBillFileKey: z.string().trim().min(1).optional(),
-        ewayBillExpiresAt: z.coerce.date().optional(),
+        ewayBillExpiresAt: ewayValidTillSchema.optional(),
         elrNumber: z.string().trim().min(1).max(50).optional(),
         elrFileKey: z.string().trim().min(1).optional(),
       })
