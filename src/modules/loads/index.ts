@@ -2,6 +2,8 @@ import { createNewTripPushHook } from './alerts/new-trip-push';
 import { PhotoRejectionNotifier } from './alerts/photo-not-accepted';
 import { TripCancelledNotifier } from './alerts/trip-cancelled';
 import { DeliveryPointNotifier } from './alerts/delivery-point';
+import { LoadingArrivalService } from './arrival/loading-arrival.service';
+import { PapersApprovedNotifier } from './alerts/papers-approved';
 import { WhatsappResubmissionService } from './documents/whatsapp-resubmission.service';
 import { OnRecordFirstDlClient } from './verification/on-record-licence.client';
 import { LoadDispatchNotifier } from './load-posting/load-dispatch-notifier';
@@ -162,6 +164,11 @@ export function createLoadsModule(
   // LS_N_0131 — the driver hears where to unload (push, else WhatsApp once messaging sets the
   // party notifier): on entering In-transit for unloading, and on every save of the details.
   const deliveryPointNotifier = new DeliveryPointNotifier(loadRepository, deps.driverTripNotifier);
+  // LS_N_0130 — the driver may leave once Tracking approves the loading papers (Loaded).
+  const papersApprovedNotifier = new PapersApprovedNotifier(
+    loadRepository,
+    deps.driverTripNotifier,
+  );
   const stageHooks: LoadStageHook[] = [
     loadAlertScheduler.onStageEntered,
     // Saves loads.tracking_source when a truck is assigned.
@@ -171,6 +178,7 @@ export function createLoadsModule(
     // LS_N_0128 — "New trip" push to the driver app once the memo is accepted.
     createNewTripPushHook(loadRepository, deps.driverTripNotifier),
     deliveryPointNotifier.onStageEntered,
+    papersApprovedNotifier.onStageEntered,
   ];
   const runStageHooks = async (load: LoadEntity, to: LoadStatus) => {
     for (const hook of stageHooks) {
@@ -282,6 +290,13 @@ export function createLoadsModule(
     loadStageService,
   );
 
+  // LS_N_0074 — Not reached, Request e-LR and the papers form on a Loadsmart load at the loading point.
+  const loadingArrivalService = new LoadingArrivalService(
+    loadRepository,
+    loadDocumentService,
+    deps.storageService,
+    loadActivityService,
+  );
   const controller = new LoadsController(
     requisitionService,
     dispatchPlanningService,
@@ -289,6 +304,7 @@ export function createLoadsModule(
     loadPaymentService,
     loadActivityService,
     loadChargeService,
+    loadingArrivalService,
   );
   const protectedRouter = createLoadsProtectedRoutes(controller);
   protectedRouter.use(createLoadDocumentRoutes(new LoadDocumentController(loadDocumentService)));
@@ -355,6 +371,7 @@ export function createLoadsModule(
   loadService.setDeliveryPointHook(deliveryPointNotifier.onDetailsSaved);
   loadMemoService.setDriverAccountMatcher(matchDriverAccount);
   elrService.setDriverAccountMatcher(matchDriverAccount);
+  if (deps.onLoadEvent) elrService.setLoadEventNotifier(deps.onLoadEvent);
   loadMemoService.setDriverLicenceLookup(createDriverLicenceLookup(dataSource));
   const truckCancellationService = new TruckCancellationService(
     dataSource,
@@ -377,6 +394,7 @@ export function createLoadsModule(
   const tripCancelledNotifier = new TripCancelledNotifier(loadRepository, deps.driverTripNotifier);
   loadCancelService.setTripCancelledHook(tripCancelledNotifier.onTripCancelled);
   truckCancellationService.setTripCancelledHook(tripCancelledNotifier.onTripCancelled);
+  if (deps.onLoadEvent) truckCancellationService.setLoadEventNotifier(deps.onLoadEvent);
 
   protectedRouter.use(
     createLoadSourcingRoutes(
@@ -435,6 +453,7 @@ export function createLoadsModule(
     loadStageService,
     loadBidService,
     loadMemoService,
+    truckCancellationService,
     loadVerificationService,
     loadPaymentService,
     loadActivityService,
@@ -469,6 +488,8 @@ export function createLoadsModule(
     photoRejectionNotifier,
     tripCancelledNotifier,
     deliveryPointNotifier,
+    papersApprovedNotifier,
+    loadingArrivalService,
     whatsappResubmissionService,
     protectedRouter,
     loadRemindersWorker: createLoadRemindersWorker(loadRepository, deps.driverTripNotifier, (job) =>

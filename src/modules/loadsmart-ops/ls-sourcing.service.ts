@@ -1,7 +1,7 @@
 import type { ExtraDocument } from '../loads/documents/load-document.types';
 import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../shared/errors';
 import { LoadDocumentService } from '../loads/documents/load-document.service';
-import { In } from 'typeorm';
+import { In, IsNull } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { SALES_ROLE } from '../../shared/constants/roles';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
@@ -1372,6 +1372,35 @@ export class LsSourcingService extends LsServiceBase {
     for (const sourcing of sourcings) {
       const load = sourcing.load;
       if (!load || load.status !== 'bids_received' || load.memoAcceptedAt) continue;
+      const posting = load.postingId
+        ? await this.repository.findPosting(sourcing.tenantId, load.postingId)
+        : null;
+      offers.push(boardOfferOf(sourcing, load, posting, sourcing.partnerRate));
+    }
+    return offers;
+  }
+
+  /** Loads a partner won that are Loaded and have no loading slip yet: LS_N_0111 asked them for a
+   *  photo of it on WhatsApp. The shape is the board offer's, so the reply routes the same way. */
+  async wonLoadsAwaitingSlip(partnerIds: string[]): Promise<LoadBoardOffer[]> {
+    if (!partnerIds.length) return [];
+    const sourcings = await this.repository.sourcings.find({
+      where: { status: 'won', partnerId: In(partnerIds) },
+      relations: { load: true },
+    });
+    const offers: LoadBoardOffer[] = [];
+    for (const sourcing of sourcings) {
+      const load = sourcing.load;
+      if (!load || load.status !== 'loaded') continue;
+      const slips = await this.repository.loadDocuments.count({
+        where: {
+          tenantId: sourcing.tenantId,
+          loadId: load.id,
+          docType: 'loading_slip',
+          supersededAt: IsNull(),
+        },
+      });
+      if (slips > 0) continue;
       const posting = load.postingId
         ? await this.repository.findPosting(sourcing.tenantId, load.postingId)
         : null;

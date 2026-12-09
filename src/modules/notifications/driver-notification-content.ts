@@ -93,6 +93,15 @@ const RENDERERS: DriverMessageRenderers = {
       rejectReason: params.rejectReason,
     }),
   }),
+  // LS_N_0130 — title `Papers approved`, body `You can leave for {{destination}}.`; Get directions
+  // in the app opens the unloading location.
+  'driver.trip.papers_approved': (params, locale) => ({
+    title: t(locale, 'driverNotifications.papersApproved.title'),
+    body: t(locale, 'driverNotifications.papersApproved.body', {
+      destination:
+        params.destination ?? t(locale, 'driverNotifications.deliveryPoint.theUnloadingPoint'),
+    }),
+  }),
   // LS_N_0131 — title `Deliver at {{unloading_point}}`, body `Receiver {{receiver_name}},
   // {{receiver_phone}}. Slot {{slot}}.` (each part only when known); Get directions in the app.
   'driver.trip.delivery_point': (params, locale) => {

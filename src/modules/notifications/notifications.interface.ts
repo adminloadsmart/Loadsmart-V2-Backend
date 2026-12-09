@@ -197,6 +197,8 @@ export type LoadEvent =
       /** Who moved it — LS_N_0072 isn't sent when the shipper marked the trip started himself. */
       actorType?: StageActorType;
       loadRoute?: string;
+      /** The stage trigger (e.g. `truck_cancelled_reopen`). */
+      trigger?: string;
     }
   /** LS_N_0068 — the shipper accepted Loadsmart's bid (in the app or on WhatsApp): the truck and
    *  driver come next, then the load memo. load.loadsmart_bid_accepted. */
@@ -229,6 +231,41 @@ export type LoadEvent =
   | { kind: 'memo_accepted'; tenantId: string; loadId: string; memoId: string; at: Date }
   /** MEMO-01 Not available (in app) — the truck on the expired memo is no longer free. */
   | { kind: 'memo_truck_unavailable'; tenantId: string; loadId: string; memoId: string }
+  /** LS_N_0100 — Placement marked the truck cancelled on a Loadsmart load (the memo is void; the
+   *  load is back at Bids received, or Created when `next` is `reopen`). The truck is already off
+   *  the load, so the event carries it. */
+  | {
+      kind: 'truck_cancelled';
+      tenantId: string;
+      loadId: string;
+      cancellationId: string;
+      vehicleNumber: string | null;
+      next: 'new_truck' | 'reopen';
+    }
+  /** LS_N_0102 — Tracking replaced the driver on a running load (after the memo was accepted; before
+   *  that a new driver is a new memo version, LS_N_0069). load.driver_changed. */
+  | {
+      kind: 'driver_changed';
+      tenantId: string;
+      loadId: string;
+      /** The load's truck. */
+      vehicleNumber: string | null;
+      oldDriverName: string | null;
+      newDriverName: string | null;
+      newDriverPhone: string;
+      at: Date;
+    }
+  /** LS_N_0076 — Tracking issued the e-LR on a Loadsmart load, or edited it (a new PDF under the
+   *  same number). `revision` is the e-LR's own revision count: one notice per revision. */
+  | {
+      kind: 'elr_issued';
+      tenantId: string;
+      loadId: string;
+      elrNumber: string;
+      revision: number;
+      fileKey: string;
+      at: Date;
+    }
   /** LS_N_0104 — the contracted transporter rejected the indent and the load opened to the
    *  market (WhatsApp and in app to the shipper account). */
   | { kind: 'indent_rejected'; tenantId: string; loadId: string; transporterId: string; at: Date }

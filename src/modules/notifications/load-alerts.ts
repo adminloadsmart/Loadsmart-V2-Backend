@@ -20,6 +20,10 @@ import {
   InvoiceDueContext,
   LoadArrivalReminderContext,
   EwayBillExpiryContext,
+  ChargeToApproveContext,
+  DriverChangedContext,
+  ElrReadyContext,
+  TruckCancelledContext,
   LoadSummary,
   PodPendingContext,
   PodReviewedContext,
@@ -49,6 +53,7 @@ import {
   DeliveryIssueContext,
   InvoiceReadyContext,
   PaymentReminderContext,
+  LoadsmartAdvanceDueContext,
   LoadClosedContext,
   PaymentMatchedContext,
   RecordPaymentContext,
@@ -236,6 +241,15 @@ export function createLoadEventNotifier(
             });
             return;
           }
+          // LS_N_0100 is the card for Placement's truck cancel on a Loadsmart load (the move back
+          // to Bids received), so the generic card would be a second one.
+          if (
+            event.trigger?.startsWith('truck_cancelled') &&
+            event.actorType === 'ls_team' &&
+            event.loadRoute === 'loadsmart'
+          ) {
+            return;
+          }
           if (!STAGE_CHANGED_CARD_LABELS[event.to]) return;
           await triggers.enqueue('load.stage_changed', tenantId, {
             loadId,
@@ -299,6 +313,32 @@ export function createLoadEventNotifier(
           await triggers.enqueue('load.indent_accepted', tenantId, {
             loadId,
             transporterId: event.transporterId,
+          });
+          return;
+        case 'truck_cancelled':
+          await triggers.enqueue('load.truck_cancelled', tenantId, {
+            loadId,
+            cancellationId: event.cancellationId,
+            vehicleNumber: event.vehicleNumber,
+            next: event.next,
+          });
+          return;
+        case 'driver_changed':
+          await triggers.enqueue('load.driver_changed', tenantId, {
+            loadId,
+            changedAt: event.at.toISOString(),
+            vehicleNo: event.vehicleNumber,
+            oldDriverName: event.oldDriverName,
+            newDriverName: event.newDriverName,
+            newDriverPhone: event.newDriverPhone,
+          });
+          return;
+        case 'elr_issued':
+          await triggers.enqueue('load.elr_ready', tenantId, {
+            loadId,
+            elrNumber: event.elrNumber,
+            revision: event.revision,
+            fileKey: event.fileKey,
           });
           return;
         case 'indent_rejected':
@@ -471,6 +511,10 @@ const NOT_AT_PLANT_STATUSES: readonly LoadStatus[] = ['truck_assigned', 'in_tran
 
 const formatRupees = (amount: number) => `₹${Math.round(amount).toLocaleString('en-IN')}`;
 
+/** "unloading_detention" → "Unloading detention". */
+const chargeLabelOf = (head: string) =>
+  head.charAt(0).toUpperCase() + head.slice(1).replace(/_/g, ' ');
+
 function summaryOf(loadId: string, snapshot: LoadAlertSnapshot): LoadSummary {
   return {
     loadId,
@@ -550,6 +594,8 @@ export function createLoadAlertResolvers(
    *  ops console tells Super Admin and the load's Tracking owner too, and the shipper users get
    *  the WhatsApp template. Best-effort. */
   onEwayBillAtRisk?: (tenantId: string, context: EwayBillExpiryContext) => Promise<void>,
+  /** Called when LS_N_0078 is going out: the shipper users get the WhatsApp template. Best-effort. */
+  onChargeToApprove?: (tenantId: string, context: ChargeToApproveContext) => Promise<void>,
 ) {
   return {
     /** LS_N_0084 (was LS_N_0025) — sent only when tracking's live ETA is later than the e-way
@@ -580,6 +626,36 @@ export function createLoadAlertResolvers(
         await onEwayBillAtRisk?.(tenantId, alert);
       } catch (error) {
         console.warn('E-way bill staff alert failed', error);
+      }
+      return alert;
+    },
+
+    /** LS_N_0078 (and its 6 h / next-day sends) — null once the shipper has decided or queried the
+     *  charge (it is no longer waiting for them), or the charge or load is gone. */
+    chargeToApprove: async (
+      tenantId: string,
+      context: ChargeToApproveContext,
+    ): Promise<ChargeToApproveContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      const charge = await loadAlertRepository.findCharge(
+        tenantId,
+        context.loadId,
+        context.chargeId,
+      );
+      if (!charge || charge.status !== 'raised') return null;
+      const alert = {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        chargeHead: chargeLabelOf(charge.chargeType),
+        amount: charge.amount,
+        remark: charge.note,
+        createdBy: snapshot.createdBy,
+      };
+      try {
+        await onChargeToApprove?.(tenantId, alert);
+      } catch (error) {
+        console.warn('Charge WhatsApp notice failed', error);
       }
       return alert;
     },
@@ -753,6 +829,21 @@ export function createLoadAlertResolvers(
       };
     },
 
+    /** LS_N_0079 — the load's code and route plus the poster; null once the shipper's advance is
+     *  in or the load is gone. */
+    loadsmartAdvanceDue: async (
+      tenantId: string,
+      context: LoadsmartAdvanceDueContext,
+    ): Promise<LoadsmartAdvanceDueContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot || snapshot.advancePaidAt) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
+      };
+    },
+
     /** LS_N_0098 — the load's code and route plus the poster; null unless the load is still
      *  Closed (it was reopened or is gone). */
     loadClosed: async (
@@ -862,6 +953,50 @@ export function createLoadAlertResolvers(
         driverPhone: memo.driverMobile,
         dlNo: memo.driverLicenceNumber,
         price: memo.freightValue ? formatRupees(Number(memo.freightValue)) : null,
+      };
+    },
+
+    /** LS_N_0100 — the load's summary and its poster; the truck named is the one that came off. */
+    truckCancelled: async (
+      tenantId: string,
+      context: TruckCancelledContext,
+    ): Promise<TruckCancelledContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: context.vehicleNumber,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0102 — the load's summary and its poster; null if the load is gone. */
+    driverChanged: async (
+      tenantId: string,
+      context: DriverChangedContext,
+    ): Promise<DriverChangedContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        vehicleNo: context.vehicleNo ?? snapshot.vehicleNumber,
+        createdBy: snapshot.createdBy,
+      };
+    },
+
+    /** LS_N_0076 — the load's summary and its poster; null if the load is gone. */
+    elrReady: async (
+      tenantId: string,
+      context: ElrReadyContext,
+    ): Promise<ElrReadyContext | null> => {
+      const snapshot = await loadAlertRepository.findSnapshot(tenantId, context.loadId);
+      if (!snapshot) return null;
+      return {
+        ...context,
+        ...summaryOf(context.loadId, snapshot),
+        createdBy: snapshot.createdBy,
       };
     },
 
@@ -1079,9 +1214,9 @@ export function createLoadAlertResolvers(
         ...context,
         ...summaryOf(context.loadId, snapshot),
         origin: snapshot.originCity,
-        // LS_N_0075 on own transporter, indent and own-fleet loads; a Loadsmart load keeps the
-        // LS_N_0022 card until LS_N_0074 is built.
+        // LS_N_0075 on own transporter, indent and own-fleet loads; LS_N_0074 on a Loadsmart load.
         ownRoute: !snapshot.isLoadsmartLoad,
+        loadsmart: snapshot.isLoadsmartLoad,
         loadingPoint: snapshot.originPointName ?? snapshot.originCity,
         createdBy: snapshot.createdBy,
         reportingAt: reportingAt?.toISOString() ?? null,

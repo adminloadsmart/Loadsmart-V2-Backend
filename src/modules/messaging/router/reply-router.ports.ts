@@ -5,6 +5,7 @@ import {
   MessageRecipientKind,
   OfferAction,
   RateFormReply,
+  LoadingPapersFormReply,
   PaymentFormReply,
   ReceiverFormReply,
   RecipientLoadStage,
@@ -106,6 +107,15 @@ export interface ReplyActions {
     context: RecipientLoadContext,
     form: PaymentFormReply,
     inbound: WhatsappInboundEntity,
+    /** The template whose button opened the form: LS_N_0079 is an advance, else the invoice. */
+    templateKey: string | null,
+  ): Promise<ActionOutcome>;
+  /** LS_N_0074 Upload papers: the submitted papers land on the load, pending Tracking's review. */
+  applyPapersForm?(
+    context: RecipientLoadContext,
+    form: LoadingPapersFormReply,
+    inbound: WhatsappInboundEntity,
+    templateKey: string | null,
   ): Promise<ActionOutcome>;
   /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
   applyTruckReplacement?(
@@ -117,6 +127,12 @@ export interface ReplyActions {
     context: RecipientLoadContext,
     available: boolean,
     memoId: string,
+  ): Promise<ActionOutcome>;
+  /** LS_N_0078 Raise query: the text typed after "Type your question" is put to the charge. */
+  applyQuestion?(
+    context: RecipientLoadContext,
+    text: string,
+    inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
   /** The truck number on its own, after Accept or a rate ("Send the truck number if you have it"). */
   applyTruck(

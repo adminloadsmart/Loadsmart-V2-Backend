@@ -98,6 +98,11 @@ export const hi = {
       title: 'अनुरोध अस्वीकार हुआ',
       body: '{tenantName} से जुड़ने का आपका अनुरोध अस्वीकार कर दिया गया।',
     },
+    // LS_N_0130 — Tracking approved the loading papers.
+    papersApproved: {
+      title: 'पेपर मंज़ूर हुए',
+      body: 'आप {destination} के लिए निकल सकते हैं।',
+    },
     // LS_N_0131 — the unloading point, receiver and slot.
     deliveryPoint: {
       title: '{unloadingPoint} पर डिलीवर करें',

@@ -49,6 +49,10 @@ export class LsPartnerPaymentEntity {
   @Column({ name: 'proof_file_key', type: 'varchar', length: 500, nullable: true })
   proofFileKey!: string | null;
 
+  /** When Tracking tapped Forward to broker (LS_N_0112 — the advance goes to the broker once). */
+  @Column({ name: 'forwarded_to_broker_at', type: 'timestamptz', nullable: true })
+  forwardedToBrokerAt!: Date | null;
+
   /** What was actually paid (Tracking records it; defaults to the net amount) and how. */
   @Column({ name: 'paid_amount', type: 'numeric', precision: 12, scale: 2, nullable: true })
   paidAmount!: string | null;

@@ -400,6 +400,7 @@ export const loadsmartValidators = {
         path: ['utrReference'],
       }),
   }),
+  forwardChargeToBroker: z.object({ params: z.object({ loadId: uuid, chargeId: uuid }) }),
   chargeAdminDecision: z.object({
     params: z.object({ loadId: uuid, chargeId: uuid }),
     body: z
@@ -591,6 +592,16 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  cancelTruck: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        reasonCode: z.string().trim().min(1).max(60),
+        note: z.string().trim().max(500).optional(),
+        next: z.enum(['new_truck', 'reopen']),
+      })
+      .strict(),
+  }),
   withdrawMemo: z.object({
     params: loadParams,
     body: z.object({ reason: z.string().trim().min(3).max(500) }).strict(),
@@ -765,6 +776,11 @@ export const loadsmartValidators = {
   changeDriver: z.object({
     params: loadParams,
     body: z.object({ phone: mobile, name: z.string().trim().min(1).max(150).optional() }).strict(),
+  }),
+  /** LS_N_0074 — Tracking confirms or reverts a disputed arrival (Not reached). */
+  decideArrival: z.object({
+    params: loadParams,
+    body: z.object({ decision: z.enum(['confirm', 'revert']) }).strict(),
   }),
   /** Tracking decides the POD on a Loadsmart load — same body as the shipper's review. */
   decidePod: z.object({ params: loadParams, body: reviewPodBody }),

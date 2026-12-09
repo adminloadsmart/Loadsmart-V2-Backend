@@ -573,6 +573,20 @@ export interface PaymentReminderContext extends LoadSummary {
   createdBy?: string | null;
 }
 
+/** LS_N_0079 — the carrier advance is paid, so the shipper owes Loadsmart its advance. */
+export interface LoadsmartAdvanceDueContext extends LoadSummary {
+  /** What is still open on the advance, "₹1,25,000". */
+  amount: string;
+  /** Due date, YYYY-MM-DD (the loading date plus the shipper's advance days). */
+  dueDate: string;
+  /** Whole days past the due date; 0 when it is due today or not yet due. */
+  daysOverdue: number;
+  /** When Receivables tapped Remind (epoch ms); null on the first send, on creation. */
+  remindedAt: number | null;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
 /** LS_N_0088 — Tracking approved the POD of a Loadsmart load with an issue noted. */
 export interface DeliveryIssueContext extends LoadSummary {
   /** What the POD notes: shortage, damage, wet, both, pilferage; null reads as "POD remark". */
@@ -664,6 +678,59 @@ export interface PaymentMatchedContext extends LoadSummary {
   createdBy?: string | null;
 }
 
+/** The sends LS_N_0078 makes for one charge: at once, then after 6 hours and the next day. */
+export const CHARGE_TO_APPROVE_STEPS = ['first', '6h', '1d'] as const;
+export type ChargeToApproveStep = (typeof CHARGE_TO_APPROVE_STEPS)[number];
+
+/** LS_N_0102 — the driver on a running load was replaced. */
+export interface DriverChangedContext extends LoadSummary {
+  /** When it changed (ISO) — one card per change. */
+  changedAt: string;
+  oldDriverName: string | null;
+  newDriverName: string | null;
+  newDriverPhone: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0076 — Tracking issued the e-LR on a Loadsmart load, or edited it. */
+export interface ElrReadyContext extends LoadSummary {
+  /** The e-LR number (LSLR-000123). */
+  elrNumber: string;
+  /** The e-LR's revision: 1 for the issue, then one per edit — one card per revision. */
+  revision: number;
+  /** The e-LR PDF of this revision. */
+  fileKey: string;
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0100 — Placement marked the truck cancelled on a Loadsmart load. */
+export interface TruckCancelledContext extends LoadSummary {
+  /** One card per cancellation. */
+  cancellationId: string;
+  /** The truck that came off (the load no longer names it). */
+  vehicleNumber: string | null;
+  /** `reopen`: the load is back at Created; otherwise at Bids received. */
+  next: 'new_truck' | 'reopen';
+  // Filled in by the resolver:
+  createdBy?: string | null;
+}
+
+/** LS_N_0078 — Tracking added a charge the shipper master does not pre-approve. */
+export interface ChargeToApproveContext extends LoadSummary {
+  chargeId: string;
+  /** Which send this is. */
+  step: ChargeToApproveStep;
+  // Filled in by the resolver:
+  /** "Extra labour". */
+  chargeHead?: string;
+  /** Rupees, unformatted ("1200.00"). */
+  amount?: string;
+  remark?: string | null;
+  createdBy?: string | null;
+}
+
 /** Loadsmart answered the shipper's question on a charge — the charge is back for a decision. */
 export interface ChargeQueryAnsweredContext extends LoadSummary {
   chargeId: string;
@@ -728,7 +795,7 @@ export interface VehicleNotReportedContext extends LoadSummary {
   distanceAwayKm?: number | null;
 }
 
-/** LS_N_0075 (own routes) / LS_N_0022 (Loadsmart loads, until LS_N_0074) — from the manual
+/** LS_N_0075 (own routes) / LS_N_0074 (Loadsmart loads) — from the manual
  *  "Reached" step or tracking's geofence arrival (10 minutes inside). */
 export interface VehicleReachedPickupContext extends LoadSummary {
   /** When the vehicle reached the loading point (ISO). */
@@ -736,6 +803,8 @@ export interface VehicleReachedPickupContext extends LoadSummary {
   // Filled in by the resolver:
   /** Own transporter, indent or own fleet — LS_N_0075's copy. */
   ownRoute?: boolean;
+  /** A Loadsmart load — LS_N_0074's copy. */
+  loadsmart?: boolean;
   loadingPoint?: string | null;
   createdBy?: string | null;
   origin?: string | null;
@@ -1450,6 +1519,34 @@ const buildPaymentReminderContent = (context: PaymentReminderContext) => {
       cta_label: 'Record payment',
       cta_action: 'record_payment',
       cta_path: `/loads/${context.loadId}`,
+    },
+  };
+};
+
+/** LS_N_0079 — "Advance due: ₹1,25,000 by 12 Dec", else "Advance overdue by 3 days". */
+const buildLoadsmartAdvanceDueContent = (context: LoadsmartAdvanceDueContext) => {
+  const loadRef = context.loadCode ?? 'your load';
+  const dueLabel = formatIndiaDate(context.dueDate);
+  const days = `${context.daysOverdue} day${context.daysOverdue === 1 ? '' : 's'}`;
+  return {
+    title:
+      context.daysOverdue > 0
+        ? `Advance overdue by ${days}`
+        : `Advance due: ${context.amount} by ${dueLabel}`,
+    body: `For ${loadRef}. Pay to Loadsmart's bank or UPI, then record your payment.`,
+    highlights: [context.amount],
+    metadata: {
+      ...loadMetadataOf(context),
+      amount: context.amount,
+      due_date: context.dueDate,
+      due_date_label: dueLabel,
+      days_overdue: String(context.daysOverdue),
+      cta_label: 'Record payment',
+      cta_action: 'record_payment',
+      cta_path: `/loads/${context.loadId}`,
+      secondary_cta_label: 'See bank details',
+      secondary_cta_action: 'see_bank_details',
+      secondary_cta_path: `/loads/${context.loadId}`,
     },
   };
 };
@@ -2666,6 +2763,97 @@ export const NOTIFICATION_CATALOG = {
       },
     }),
   },
+  // LS_N_0100 "Truck cancelled" — Placement marked the truck cancelled on a Loadsmart load (stages
+  // 3–6). In app plus WhatsApp (ls_n_0100_truck_cancelled, sent by messaging from the same load
+  // event), P1 Critical, once per cancellation. View load opens the load at its current stage.
+  'load.truck_cancelled': {
+    label: 'Truck cancelled',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'The transporter cancelled the truck; Loadsmart is arranging another.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: TruckCancelledContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: TruckCancelledContext) => context.cancellationId,
+    buildContent: (context: TruckCancelledContext) => ({
+      title: `Truck ${context.vehicleNumber ?? ''} cancelled`.replace(/\s+/g, ' '),
+      body:
+        'The transporter cancelled this truck. ' +
+        (context.next === 'reopen'
+          ? "We're finding a new truck."
+          : "We're arranging another and will send a new load memo."),
+      highlights: [context.vehicleNumber ?? context.loadCode ?? ''].filter(Boolean),
+      metadata: {
+        ...loadMetadataOf(context),
+        cta_label: 'View load',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
+  // LS_N_0102 "Driver changed" — Tracking replaced the driver on a running load (stages 3–8, every
+  // route). In app only, P2 Action, once per change. (Before the memo is accepted a new driver is a
+  // new memo version, LS_N_0069.) The new driver gets LS_N_0127 / LS_N_0128 separately.
+  'load.driver_changed': {
+    label: 'Driver changed',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'The driver on the load was replaced.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: DriverChangedContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: DriverChangedContext) => `${context.loadId}:${context.changedAt}`,
+    buildContent: (context: DriverChangedContext) => {
+      const vehicleNo = context.vehicleNo ?? context.loadCode ?? 'the load';
+      const newDriver = [context.newDriverName, context.newDriverPhone].filter(Boolean).join(', ');
+      return {
+        title: `New driver on ${vehicleNo}`,
+        body: `${newDriver} replaces ${context.oldDriverName ?? 'the previous driver'}.`,
+        highlights: [vehicleNo],
+        metadata: {
+          ...loadMetadataOf(context),
+          driver_name: context.newDriverName ?? '',
+          driver_phone: context.newDriverPhone,
+          old_driver_name: context.oldDriverName ?? '',
+          cta_label: 'View load',
+          cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0076 "e-LR ready" — Tracking issued the e-LR on a Loadsmart load (and again when it is
+  // edited). In app to the account and the poster, P2 Action, once per e-LR revision. The same
+  // notice goes on WhatsApp (messaging, template ls_n_0076_elr_ready) with the PDF attached.
+  // Download e-LR opens the load, where the e-LR sits under Documents.
+  'load.elr_ready': {
+    label: 'e-LR ready',
+    category: 'trip_execution',
+    intent: 'action',
+    description: 'Tracking issued the e-LR: print it and give it to the driver.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: ElrReadyContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: ElrReadyContext) => `${context.loadId}:${context.revision}`,
+    buildContent: (context: ElrReadyContext) => ({
+      title: `e-LR ready: ${context.elrNumber}`,
+      body: 'Print it and give it to the driver before the truck leaves.',
+      highlights: [context.elrNumber],
+      metadata: {
+        ...loadMetadataOf(context),
+        elr_number: context.elrNumber,
+        elr_revision: String(context.revision),
+        elr_file_key: context.fileKey,
+        cta_label: 'Download e-LR',
+        cta_action: 'download_elr',
+        cta_path: `/loads/${context.loadId}`,
+      },
+    }),
+  },
   // LS_N_0104 (in app) — the contracted transporter rejected the indent; the load is open to the
   // market. Once per rejection. View bids opens the load.
   'load.indent_rejected': {
@@ -3253,6 +3441,40 @@ export const NOTIFICATION_CATALOG = {
     dedupeKey: (context: PaymentReminderContext) => `${context.invoiceId}-${context.remindedAt}`,
     buildContent: buildPaymentReminderContent,
   },
+  // LS_N_0079 — Payables recorded the carrier advance paid (a Loadsmart load): the shipper owes
+  // Loadsmart its advance, due the loading date plus the shipper's advance days. In app on
+  // creation (WhatsApp template ls_n_0079_advance_due goes with it from the messaging module),
+  // then again only when Receivables taps Remind shipper. P2 Action; the overdue type is P1 with
+  // the title "Advance overdue by N days" (severity is fixed per type). Dropped once the shipper's
+  // advance is in (advancePaidAt) or the load is gone.
+  'load.ls_advance_due': {
+    label: 'Advance due',
+    category: 'money',
+    intent: 'action',
+    description: 'Loadsmart has paid the broker the advance: pay yours and record the payment.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadsmartAdvanceDueContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: LoadsmartAdvanceDueContext) =>
+      `${context.loadId}-advance-${context.remindedAt ?? 'first'}`,
+    buildContent: buildLoadsmartAdvanceDueContent,
+  },
+  'load.ls_advance_overdue': {
+    label: 'Advance overdue',
+    category: 'money',
+    intent: 'action',
+    description: 'Your advance to Loadsmart is overdue: pay it and record the payment.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: LoadsmartAdvanceDueContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p1_critical',
+    dedupeKey: (context: LoadsmartAdvanceDueContext) =>
+      `${context.loadId}-advance-${context.remindedAt ?? 'first'}`,
+    buildContent: buildLoadsmartAdvanceDueContent,
+  },
   // LS_N_0098 — the load is Closed (both sides settled on a Loadsmart load; payment recorded on
   // own routes). In app only, once per load, to the account and the poster. Download files
   // fetches the memo, papers, POD and invoice. No WhatsApp / SMS / email template exists.
@@ -3422,6 +3644,41 @@ export const NOTIFICATION_CATALOG = {
           charge_id: context.chargeId,
           cta_label: 'Review charge',
           cta_path: `/loads/${context.loadId}`,
+        },
+      };
+    },
+  },
+  // LS_N_0078 "Charge to approve" — Tracking added a charge the shipper master does not pre-approve
+  // (a head and amount within the pre-approved limits is approved on its own and sends nothing).
+  // In app plus WhatsApp (ls_n_0078_charge_to_approve, sent from the resolver's hook like
+  // LS_N_0084), at once, after 6 hours and the next day while the charge is still with the shipper.
+  'load.charge_to_approve': {
+    label: 'Charge to approve',
+    category: 'money',
+    intent: 'action',
+    description: 'Loadsmart added a charge on your load. Approve it or raise a query.',
+    recipientRoles: [ORG_ADMIN_ROLE, ...ORG_ASSIGNABLE_ROLES],
+    alsoNotifyUserId: (context: ChargeToApproveContext) => context.createdBy ?? null,
+    channels: [],
+    defaultChannels: [],
+    severity: 'p2_action',
+    dedupeKey: (context: ChargeToApproveContext) => `${context.chargeId}-${context.step}`,
+    buildContent: (context: ChargeToApproveContext) => {
+      const loadName = context.loadCode ?? 'your load';
+      const head = context.chargeHead ?? 'Charge';
+      const amount = `₹${Number(context.amount ?? 0).toLocaleString('en-IN')}`;
+      return {
+        title: `Approve charge: ${amount}`,
+        body: `${head} on ${loadName}${context.remark ? `: ${context.remark}` : ''}. Approve it or raise a query.`,
+        highlights: [amount, loadName],
+        metadata: {
+          ...loadMetadataOf(context),
+          charge_id: context.chargeId,
+          cta_label: 'Approve charge',
+          cta_action: 'approve_charge',
+          cta_path: `/loads/${context.loadId}`,
+          secondary_cta_label: 'Raise query',
+          secondary_cta_action: 'raise_charge_query',
         },
       };
     },
@@ -3639,8 +3896,8 @@ export const NOTIFICATION_CATALOG = {
   // LS_N_0075 "Truck reached loading point" (own transporter, indent, own fleet) — the manual
   // "Reached" step or tracking's geofence arrival (10 minutes inside), whichever comes first; once
   // per trip. In app to the account and the poster; Upload papers opens the load, where the LR,
-  // e-way bill and goods invoice go. A Loadsmart load keeps the older LS_N_0022 copy (early/late
-  // against the reporting time, free loading time) until LS_N_0074 is built (user, 2 Dec).
+  // e-way bill and goods invoice go. A Loadsmart load gets LS_N_0074's copy (plus WhatsApp from
+  // messaging); the older early/late copy stays for loads with no `loadsmart` flag.
   'load.vehicle_reached_pickup': {
     label: 'Truck reached loading point',
     category: 'trip_execution',
@@ -3665,6 +3922,29 @@ export const NOTIFICATION_CATALOG = {
             arrived_at: context.arrivedAt,
             cta_label: 'Upload papers',
             cta_path: `/loads/${context.loadId}`,
+          },
+        };
+      }
+      if (context.loadsmart) {
+        // LS_N_0074 — a Loadsmart load: papers are sent here or on WhatsApp; Not reached disputes
+        // the arrival.
+        const loadingPoint = context.loadingPoint ?? context.origin ?? 'the loading point';
+        const vehicle = context.vehicleNo ?? 'The vehicle';
+        return {
+          title: `Truck reached ${loadingPoint}`,
+          body:
+            `As per our tracking, ${vehicle} reached at ${formatIndiaTime(context.arrivedAt)}. ` +
+            'Upload the goods invoice and e-way bill, or request an e-LR.',
+          highlights: [vehicle],
+          metadata: {
+            ...loadMetadataOf(context),
+            loading_point: loadingPoint,
+            arrived_at: context.arrivedAt,
+            cta_label: 'Upload papers',
+            cta_path: `/loads/${context.loadId}`,
+            secondary_cta_label: 'Not reached',
+            secondary_cta_action: 'not_reached',
+            secondary_cta_path: `/loads/${context.loadId}`,
           },
         };
       }

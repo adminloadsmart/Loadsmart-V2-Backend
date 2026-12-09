@@ -65,15 +65,18 @@ import { RequirementRecipientStatusListener } from './integration/requirement-re
 import { TemplateFallbackListener } from './outbound/template-fallback.listener';
 import { LoadPartyWhatsapp } from './integration/load-party-whatsapp';
 import { PaymentFormActions } from './integration/payment-form-actions';
+import { LoadingPapersFormActions } from './integration/loading-papers-form-actions';
 import { ReceiverFormActions } from './integration/receiver-form-actions';
 import {
   FileLinker,
   PaymentReportGateway,
+  LoadingArrivalGateway,
   ReceiverContactGateway,
   ReceiverReminderHook,
   TripEtaLookup,
   MemoGateway,
   ShipperBidGateway,
+  ShipperChargeGateway,
   TruckAvailabilityGateway,
   TruckReplacementGateway,
 } from './integration/load-notices.interface';
@@ -119,12 +122,16 @@ export interface MessagingModule {
     partnerBoard: PartnerBoardGateway;
     memos: MemoGateway & TruckAvailabilityGateway & TruckReplacementGateway;
     shipperBids: ShipperBidGateway;
+    /** LS_N_0078 — Approve charge decides the charge for the shipper (LsShipperService). */
+    shipperCharges: ShipperChargeGateway;
     /** LS_N_0129 — a driver's photo reply replaces the rejected document. */
     driverDocuments: DriverDocumentGateway;
     /** LS_N_0081 — the receiver form saves the unloading contact (LoadService). */
     receiverContacts: ReceiverContactGateway;
     /** LS_N_0091 — the payment form reports the payment on Loadsmart's invoice. */
     paymentReports: PaymentReportGateway;
+    /** LS_N_0074 — Not reached and the papers form (LoadingArrivalService). */
+    loadingArrivals: LoadingArrivalGateway;
   }): void;
   /** The load-flow WhatsApp notices (memo, confirmations, papers, payments, original POD). */
   createLoadNotices(deps: {
@@ -241,10 +248,16 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
       partnerBoard,
       memos,
       shipperBids,
+      shipperCharges,
       driverDocuments,
       receiverContacts,
       paymentReports,
+      loadingArrivals,
     }) {
+      const papersForm = new LoadingPapersFormActions(
+        loadingArrivals,
+        whatsappProvider ?? undefined,
+      );
       const actions = new CompositeReplyActions(
         {
           transporter: new TransporterReplyActions(
@@ -260,6 +273,8 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             new TypeormShipperLoadStore(dataSource),
             memos,
             shipperBids,
+            shipperCharges,
+            papersForm,
           ),
           driver: new DriverReplyActions(
             new TypeormDriverPhotoStore(dataSource),
@@ -271,6 +286,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         new TruckReplacementActions(memos),
         new ReceiverFormActions(receiverContacts),
         new PaymentFormActions(paymentReports, whatsappProvider ?? undefined),
+        papersForm,
       );
       pipeline.useHandler(createWhatsappReplyRouter(dataSource, actions, replySender));
     },

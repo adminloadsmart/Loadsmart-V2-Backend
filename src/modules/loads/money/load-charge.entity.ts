@@ -137,6 +137,10 @@ export class LoadChargeEntity {
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
   paidAt!: Date | null;
 
+  /** When Tracking tapped Forward to broker on a charge paid now (LS_N_0112) — goes once. */
+  @Column({ name: 'forwarded_to_broker_at', type: 'timestamptz', nullable: true })
+  forwardedToBrokerAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

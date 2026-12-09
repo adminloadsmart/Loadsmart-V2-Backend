@@ -94,7 +94,9 @@ export const INBOUND_RESOLUTIONS = [
 export type InboundResolution = (typeof INBOUND_RESOLUTIONS)[number];
 
 /** Kinds of value a typed / attached reply can carry. */
-export const REPLY_VALUE_KINDS = ['rate', 'truck', 'dispatch', 'slip'] as const;
+/** `question` is the shipper's typed question on a charge (LS_N_0078 Raise query); it is read only
+ *  right after we ask for it, never classified from a bare text. */
+export const REPLY_VALUE_KINDS = ['rate', 'truck', 'dispatch', 'slip', 'question'] as const;
 export type ReplyValueKind = (typeof REPLY_VALUE_KINDS)[number];
 
 /** Provider-neutral send failures (each provider maps its own error codes to these). */
@@ -118,6 +120,10 @@ export const OFFER_ACTIONS = [
   'reject',
   'give_rate',
   'compare_bids',
+  /** LS_N_0078 Raise query: asks "Type your question"; the typed text queries the charge. */
+  'raise_query',
+  /** LS_N_0074 Not reached: the shipper says the truck is not at the loading point. */
+  'not_reached',
 ] as const;
 export type OfferAction = (typeof OFFER_ACTIONS)[number];
 
@@ -157,6 +163,15 @@ export interface PartnerDriverChecks {
   /** The check couldn't confirm (not reachable / not found): Placement may pass it by hand. */
   truckManualAllowed: boolean;
   driverManualAllowed: boolean;
+}
+
+/** A submitted papers form (ls_papers_form, LS_N_0074): where each attachment can be downloaded
+ *  (null when none was sent), and whether the shipper ticked "Issue an e-LR for me". */
+export interface LoadingPapersFormReply {
+  invoiceRef: string | null;
+  ewayBillRef: string | null;
+  lrRef: string | null;
+  requestElr: boolean;
 }
 
 /** A submitted payment form (ls_payment_form, LS_N_0091). */

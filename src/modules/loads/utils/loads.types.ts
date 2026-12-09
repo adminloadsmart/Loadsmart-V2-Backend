@@ -301,6 +301,9 @@ export const LOAD_ACTIVITY_ACTIONS = [
   'UNLOADING_DETAILS_SAVED',
   'LOADING_POINT_CHANGED',
   'CALL_LOGGED',
+  'ARRIVAL_DISPUTED',
+  'ARRIVAL_DISPUTE_DECIDED',
+  'ELR_REQUESTED',
 ] as const;
 export type LoadActivityAction = (typeof LOAD_ACTIVITY_ACTIONS)[number];
 

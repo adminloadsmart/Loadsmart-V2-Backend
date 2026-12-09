@@ -1,3 +1,4 @@
+import type { LoadingArrivalService } from '../loads/arrival/loading-arrival.service';
 import type { PlacesService } from '../places/places.service';
 import type { ChargeReplyTag, PaymentMode } from '../loads/money/charge.types';
 import type {
@@ -16,6 +17,7 @@ import type { StorageService } from '../storage/storage.service';
 import type { LoadActivityService } from '../loads/activity/load-activity.service';
 import type { LoadBidService } from '../loads/bids/load-bid.service';
 import type { LoadMemoService } from '../loads/memo/load-memo.service';
+import type { TruckCancellationService } from '../loads/sourcing/truck-cancellation.service';
 import type { LoadPaymentService } from '../loads/payments/load-payment.service';
 import type { LoadRepository } from '../loads/core/load.repository';
 import type { LoadService } from '../loads/core/load.service';
@@ -39,7 +41,10 @@ import type {
   RequirementSendStatus,
 } from './loadsmart.types';
 import { LoadPartyNotifier } from '../loads/utils/load-party-notifier.interface';
-import type { NotificationTriggers } from '../notifications/notifications.interface';
+import type {
+  LoadEventNotifier,
+  NotificationTriggers,
+} from '../notifications/notifications.interface';
 
 /** Loadsmart ops shapes — service inputs, views and amounts (value sets live in loadsmart.types.ts). */
 
@@ -513,6 +518,8 @@ export interface SourcingPostingFields {
 
 /** What the Loadsmart ops module needs from the rest of the app (createLoadsmartOpsModule). */
 export interface LoadsmartOpsModuleDeps {
+  /** LS_N_0074 — Not reached, e-LR requests and the papers form (the loads module). */
+  loadingArrivalService: LoadingArrivalService;
   auditService: AuditService;
   storageService: StorageService;
   loadActivityService: LoadActivityService;
@@ -521,6 +528,8 @@ export interface LoadsmartOpsModuleDeps {
   loadStageService: LoadStageService;
   loadBidService: LoadBidService;
   loadMemoService: LoadMemoService;
+  /** Placement marks the truck cancelled on a Loadsmart load (LS_N_0100). */
+  truckCancellationService: TruckCancellationService;
   loadVerificationService: LoadVerificationService;
   loadPaymentService: LoadPaymentService;
   postingHooks: LoadPostingHooks;
@@ -538,6 +547,8 @@ export interface LoadsmartOpsModuleDeps {
   loadCancelService: LoadCancelService;
   /** Tells the partner on WhatsApp about payments and the original POD (modules/messaging). */
   partyNotifier?: LoadPartyNotifier;
+  /** Load events for the shipper's in-app cards and WhatsApp notices (LS_N_0102). */
+  onLoadEvent?: LoadEventNotifier;
   /** Notifications to shipper users (e.g. Tracking answered a question on a charge). */
   notificationTriggers?: NotificationTriggers;
   /** Which of Loadsmart's brokers run a load's lane (modules/lane-matching). */

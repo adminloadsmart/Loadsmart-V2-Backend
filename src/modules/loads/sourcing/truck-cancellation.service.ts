@@ -12,6 +12,7 @@ import { LoadEntity } from '../entities/load.entity';
 import { TRUCK_CANCELLABLE_STAGES } from '../money/money-rules';
 import { TRUCK_CLEARED } from '../memo/load-memo.constants';
 import type { TripCancelledHook } from '../utils/load-alert.interface';
+import type { LoadEventNotifier } from '../../notifications/notifications.interface';
 
 export interface CancelTruckInput {
   /** An active reason code from Super Admin → Settings (e.g. truck_cancelled_by_carrier). */
@@ -36,6 +37,12 @@ export class TruckCancellationService {
   private readonly cancellations: Repository<LoadCancellationEntity>;
 
   private tripCancelledHook?: TripCancelledHook;
+  private onLoadEvent?: LoadEventNotifier;
+
+  /** LS_N_0100 — the shipper hears when Placement cancels the truck on a Loadsmart load. */
+  setLoadEventNotifier(notifier: LoadEventNotifier): void {
+    this.onLoadEvent = notifier;
+  }
 
   constructor(
     dataSource: DataSource,
@@ -123,6 +130,18 @@ export class TruckCancellationService {
       );
       // The load from before the cancel: it still names the driver.
       await this.tripCancelledHook?.(load);
+      // LS_N_0100: told when Placement cancels the truck on a Loadsmart load (not when the shipper
+      // does it themselves). The truck is off the load now, so the event names it.
+      if (actorType === 'ls_team' && load.route === 'loadsmart') {
+        await this.onLoadEvent?.({
+          kind: 'truck_cancelled',
+          tenantId,
+          loadId,
+          cancellationId: cancellation.id,
+          vehicleNumber: load.vehicleNumber,
+          next: input.next,
+        });
+      }
       return updated;
     } catch (error) {
       rethrow(error, 'Failed to cancel the truck');

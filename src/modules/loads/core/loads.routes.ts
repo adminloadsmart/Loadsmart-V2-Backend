@@ -136,6 +136,19 @@ export function createLoadsProtectedRoutes(controller: LoadsController): Router 
     validate(loadValidators.updateStatus),
     asyncHandler(controller.updateLoadStatus),
   );
+  // LS_N_0074 — Not reached, and Request e-LR, on a Loadsmart load at the loading point.
+  router.post(
+    '/loads/:loadId/arrival/dispute',
+    canManageDocuments,
+    validate(loadValidators.disputeArrival),
+    asyncHandler(controller.disputeArrival),
+  );
+  router.post(
+    '/loads/:loadId/elr-request',
+    canManageDocuments,
+    validate(loadValidators.requestElr),
+    asyncHandler(controller.requestElr),
+  );
   router.post(
     '/loads/:loadId/release-truck',
     canManageDocuments,
