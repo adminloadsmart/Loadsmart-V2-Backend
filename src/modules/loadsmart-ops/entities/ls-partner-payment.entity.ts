@@ -31,6 +31,10 @@ export class LsPartnerPaymentEntity {
   @Column({ name: 'payment_number', type: 'varchar', length: 20, nullable: true })
   paymentNumber!: string | null;
 
+  /** Tracking's remarks to Super Admin when raising it. */
+  @Column({ name: 'request_note', type: 'text', nullable: true })
+  requestNote!: string | null;
+
   @Column({ name: 'gross_amount', type: 'numeric', precision: 12, scale: 2 })
   grossAmount!: string;
 

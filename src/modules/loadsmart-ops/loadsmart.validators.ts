@@ -722,8 +722,10 @@ export const loadsmartValidators = {
     params: loadParams,
     body: z
       .object({
-        chargeIds: z.array(uuid).min(1).max(20).optional(),
+        // An empty list sends the advance with no charges; leaving it out sends them all.
+        chargeIds: z.array(uuid).max(20).optional(),
         amount: z.number().positive().max(100_000_000).optional(),
+        note: z.string().trim().max(1000).optional(),
       })
       .strict()
       .default({}),

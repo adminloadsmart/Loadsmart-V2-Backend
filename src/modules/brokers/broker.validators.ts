@@ -131,6 +131,8 @@ export const brokerValidators = {
           .max(100)
           .optional(),
         bank: bank.optional(),
+        /** Whether the broker's PAN is linked to Aadhaar — unlinked means 20% TDS. */
+        aadhaarLinkedToPan: z.boolean().optional(),
         /** The truck types they source — the whole list, replaced. */
         truckTypes: truckTypePickList.optional(),
       })

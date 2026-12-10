@@ -77,6 +77,8 @@ export interface ChargeAdminDecisionInput {
 export interface RaiseAdvanceInput {
   chargeIds?: string[];
   amount?: number;
+  /** Remarks for Super Admin. */
+  note?: string;
 }
 
 /** Super Admin's decision on money going out to a carrier. */
@@ -786,10 +788,17 @@ export class LsTrackingService extends LsServiceBase {
         LOADING_SIDE_HEADS,
         existing?.id ?? null,
       );
-      const tdsPercent = await this.carrierTdsPercent(sourcing.partnerId);
+      const tds = await this.carrierTds(sourcing.partnerId);
+      const tdsPercent = tds.percent;
       const advancePercent = Math.min(
         Number(sourcing.partner?.advancePercent ?? sourcing.truckerAdvancePercent),
         MAX_ADVANCE_PERCENT,
+      );
+      // Advance charges the shipper hasn't decided yet: they can't go in this request.
+      const waiting = (await this.repository.listCharges(sourcing.tenantId, loadId)).filter(
+        (charge) =>
+          charge.paidWith === 'advance' &&
+          (charge.status === 'raised' || charge.status === 'queried'),
       );
       return {
         loaded: !!load.loadingConfirmedAt,
@@ -803,12 +812,15 @@ export class LsTrackingService extends LsServiceBase {
           partnerTrip === null ? null : Math.round(partnerTrip * MAX_ADVANCE_PERCENT) / 100,
         maxPercent: MAX_ADVANCE_PERCENT,
         tdsPercent,
+        tdsReason: tds.reason,
         charges: charges.map((charge) => ({
           id: charge.id,
           head: charge.chargeType,
           label: chargeHeadLabel(charge.chargeType),
           amount: Number(charge.amount),
+          approvedVia: charge.shipperApprovalVia,
         })),
+        waitingCharges: waiting.map((charge) => chargeHeadLabel(charge.chargeType)),
         advance: existing,
         chargePaidWithOptions: paidWithOptions(existing),
       };
@@ -892,6 +904,7 @@ export class LsTrackingService extends LsServiceBase {
         netAmount: String(amounts.net),
         lines: amounts.lines,
         status: 'raised' as const,
+        requestNote: input.note?.trim() || null,
         raisedBy: actorId,
         raisedAt: this.now(),
         decidedBy: null,
@@ -937,7 +950,9 @@ export class LsTrackingService extends LsServiceBase {
         {
           type: 'partner_advance.raised',
           title: `Carrier advance ${paymentNumber} raised — ${load.code}`,
-          body: `Tracking raised a carrier advance of ₹${amounts.net} (net of TDS) for ${load.code}. Super Admin decides, then accounts pay and Tracking records it.`,
+          body: `Tracking raised a carrier advance of ₹${amounts.net} (net of TDS) for ${load.code}. Super Admin decides, then accounts pay and Tracking records it.${
+            input.note?.trim() ? ` Remarks: ${input.note.trim()}` : ''
+          }`,
           loadId,
           metadata: { paymentId: raised.id, gross: amounts.gross, net: amounts.net },
         },
