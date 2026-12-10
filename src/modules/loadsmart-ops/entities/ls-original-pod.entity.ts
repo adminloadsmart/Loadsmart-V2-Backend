@@ -6,9 +6,20 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { ORIGINAL_POD_STATUSES, OriginalPodStatus } from '../loadsmart.types';
+import { ORIGINAL_POD_STATUSES, OriginalPodStatus, PodLostBy, PodMethod } from '../loadsmart.types';
+
+export const POD_CALL_CONTACTS = ['driver', 'carrier', 'courier', 'shipper', 'other'] as const;
+export type PodCallContact = (typeof POD_CALL_CONTACTS)[number];
 
 export interface OriginalPodCall {
+  /** Set on every call since calls became editable; older ones are keyed by `at`. */
+  id?: string;
+  /** Who was spoken to: driver, carrier, courier, shipper or other. */
+  contact?: PodCallContact;
+  name?: string | null;
+  phone?: string | null;
+  /** The day to follow up (IST `YYYY-MM-DD`). */
+  followUpOn?: string | null;
   at: string;
   by: string;
   outcome: string;
@@ -59,6 +70,32 @@ export class LsOriginalPodEntity {
 
   @Column({ name: 'filed_at', type: 'timestamptz', nullable: true })
   filedAt!: Date | null;
+
+  /** How the original is coming: the driver brings it, or a courier (name and docket above). */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  method!: PodMethod | null;
+
+  /** The day it is expected at the Loadsmart office. */
+  @Column({ name: 'expected_on', type: 'date', nullable: true })
+  expectedOn!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  note!: string | null;
+
+  /** The business date the original reached the office (back dating allowed); `receivedAt`
+   *  stays the server time it was recorded. */
+  @Column({ name: 'received_on', type: 'date', nullable: true })
+  receivedOn!: string | null;
+
+  /** Lost on the way: by the courier or the driver, the day it was found lost, and a note. */
+  @Column({ name: 'lost_by', type: 'varchar', length: 10, nullable: true })
+  lostBy!: PodLostBy | null;
+
+  @Column({ name: 'lost_on', type: 'date', nullable: true })
+  lostOn!: string | null;
+
+  @Column({ name: 'lost_note', type: 'text', nullable: true })
+  lostNote!: string | null;
 
   @Column({ type: 'jsonb', default: () => "'[]'" })
   calls!: OriginalPodCall[];

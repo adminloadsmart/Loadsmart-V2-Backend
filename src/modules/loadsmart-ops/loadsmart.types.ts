@@ -90,6 +90,10 @@ export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 export const INVOICE_SETTLED_STATUSES: readonly InvoiceStatus[] = ['paid', 'short_paid', 'excess'];
 
 /** R03 "paid through". */
+/** What waits for Super Admin in the approvals inbox. */
+export const APPROVAL_TYPES = ['advance', 'balance', 'cancellation', 'charge'] as const;
+export type ApprovalType = (typeof APPROVAL_TYPES)[number];
+
 export const RECEIPT_CHANNELS = ['company_account', 'individual', 'pdc'] as const;
 export type ReceiptChannel = (typeof RECEIPT_CHANNELS)[number];
 
@@ -124,6 +128,40 @@ export const ORIGINAL_POD_STATUSES = [
   'not_traceable',
 ] as const;
 export type OriginalPodStatus = (typeof ORIGINAL_POD_STATUSES)[number];
+
+/** How the carrier's original POD reaches Loadsmart (handover §8.3): the driver brings it, or a
+ *  courier carries it. */
+export const POD_METHODS = ['driver', 'courier'] as const;
+export type PodMethod = (typeof POD_METHODS)[number];
+
+/** Who lost the original POD on the way. */
+export const POD_LOST_BY = ['courier', 'driver'] as const;
+export type PodLostBy = (typeof POD_LOST_BY)[number];
+
+/** A carrier balance request: Payables raises it, Super Admin approves or rejects it, Payables
+ *  withdraws it before a decision. Paid is `paidAt` — the transfers recorded equal its net. */
+export const BALANCE_REQUEST_STATUSES = ['pending', 'approved', 'rejected', 'withdrawn'] as const;
+export type BalanceRequestStatus = (typeof BALANCE_REQUEST_STATUSES)[number];
+
+/** A deduction off the carrier balance: typed by Payables, or the one Customer Support agreed
+ *  with the shipper. */
+export const DEDUCTION_SOURCES = ['ap', 'customer_support'] as const;
+export type DeductionSource = (typeof DEDUCTION_SOURCES)[number];
+
+/** Payables' saved status for a load, worked out in payables-rules.ts and kept in a column so
+ *  the queue filters on it. */
+export const AP_STATUSES = [
+  'new',
+  'delivered_with_issues',
+  'delivered_without_issues',
+  'original_pod_in_transit',
+  'original_pod_received',
+  'pod_lost',
+  'payment_requested',
+  'carrier_partially_paid',
+  'carrier_fully_paid',
+] as const;
+export type ApStatus = (typeof AP_STATUSES)[number];
 
 export const RATING_SUBJECTS = ['shipper', 'partner'] as const;
 export type RatingSubject = (typeof RATING_SUBJECTS)[number];

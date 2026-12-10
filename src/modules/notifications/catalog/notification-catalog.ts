@@ -641,6 +641,8 @@ export interface WaitingOriginalPodContext extends LoadSummary {
 
 /** LS_N_0092 — Payables sent the original POD on to the shipper who needs the hard copy. */
 export interface OriginalPodSentContext extends LoadSummary {
+  /** Show the card only: send nothing outside the app. */
+  inAppOnly?: boolean;
   courierName: string | null;
   docketNumber: string | null;
   /** When it was sent (ISO). */
@@ -665,6 +667,8 @@ export interface AcceptResolutionContext extends LoadSummary {
 
 /** LS_N_0090 — Receivables issued the shipper's invoice (Loadsmart loads). */
 export interface InvoiceReadyContext extends LoadSummary {
+  /** Show the card only: send nothing outside the app. */
+  inAppOnly?: boolean;
   invoiceId: string;
   /** "LSI-10042". */
   invoiceNumber: string;
@@ -690,6 +694,8 @@ export interface LoadClosedContext extends LoadSummary {
 
 /** LS_N_0093 — Receivables matched a payment to the shipper's advance or invoice. */
 export interface PaymentMatchedContext extends LoadSummary {
+  /** Show the card only: send nothing outside the app. */
+  inAppOnly?: boolean;
   /** The receipt (invoice) or load payment (advance) that was matched: one card per payment. */
   paymentId: string;
   /** "₹1,25,000". */

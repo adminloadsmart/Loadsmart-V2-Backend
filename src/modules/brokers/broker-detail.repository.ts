@@ -103,10 +103,7 @@ export class BrokerDetailRepository {
         `COALESCE(SUM(pay.grossAmount) FILTER (WHERE pay.paymentType = 'advance' AND pay.status = 'paid'), 0)`,
         'advancePaid',
       )
-      .addSelect(
-        `COALESCE(BOOL_OR(pay.paymentType = 'balance' AND pay.status = 'paid'), false)`,
-        'balancePaid',
-      )
+      .addSelect(`COALESCE(BOOL_OR(s.apStatus = 'carrier_fully_paid'), false)`, 'balancePaid')
       .groupBy('s.id')
       .addGroupBy('l.id')
       .getRawMany<PlacedLoadRow>();
@@ -158,11 +155,6 @@ export class BrokerDetailRepository {
         'adv',
         "adv.sourcingId = s.id AND adv.paymentType = 'advance' AND adv.status <> 'rejected'",
       )
-      .leftJoin(
-        LsPartnerPaymentEntity,
-        'bal',
-        "bal.sourcingId = s.id AND bal.paymentType = 'balance' AND bal.status <> 'rejected'",
-      )
       .select([
         'l.id AS "loadId"',
         'l.code AS "code"',
@@ -176,7 +168,7 @@ export class BrokerDetailRepository {
         'pod.deliveredOn AS "podDeliveredOn"',
         'pod.receivedAt AS "podReceivedAt"',
         'adv.status AS "advanceStatus"',
-        'bal.status AS "balanceStatus"',
+        `CASE s.apStatus WHEN 'payment_requested' THEN 'raised' WHEN 'carrier_partially_paid' THEN 'approved' WHEN 'carrier_fully_paid' THEN 'paid' END AS "balanceStatus"`,
       ])
       .orderBy('COALESCE(l.truckAssignedAt, s.createdAt)', 'DESC')
       .limit(limit)

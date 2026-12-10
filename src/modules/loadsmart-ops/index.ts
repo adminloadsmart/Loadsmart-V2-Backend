@@ -35,6 +35,9 @@ import { LsPlacementQueueService } from './ls-placement-queue.service';
 import { LsPlacementBoardService } from './ls-placement-board.service';
 import { LsReceivablesService } from './ls-receivables.service';
 import { LsPayablesService } from './ls-payables.service';
+import { LsArService } from './ls-ar.service';
+import { LsArPaymentsService } from './ls-ar-payments.service';
+import { LsArInvoicingService } from './ls-ar-invoicing.service';
 import { LsConsoleService } from './ls-console.service';
 import { ConsoleRepository } from './console.repository';
 import { LoadsmartOpsController, LoadsmartShipperController } from './loadsmart.controller';
@@ -113,6 +116,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadDocumentService,
     deps.elrService,
     staffNotifier,
+    codeSequenceRepository,
   );
   tracking.setNotificationTriggers(deps.notificationTriggers);
   // Issuing the e-LR can be the last paper in — the load then moves to Loaded.
@@ -173,6 +177,38 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.settings,
     deps.storageService,
     deps.loadDocumentService,
+    staffNotifier,
+    codeSequenceRepository,
+  );
+  // Receivables tickets (handover §9): queue, payments, invoicing. Payables is told when the
+  // shipper's balance is settled, which lifts the Delivered-with-issues hold.
+  const arService = new LsArService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    receivables,
+    deps.loadRepository,
+    deps.storageService,
+    codeSequenceRepository,
+    staffNotifier,
+  );
+  const arPayments = new LsArPaymentsService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    receivables,
+    deps.loadRepository,
+    deps.storageService,
+  );
+  arPayments.setShipperSettledHook((sourcingId) => payables.refreshApStatus(sourcingId));
+  const arInvoicing = new LsArInvoicingService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    receivables,
+    deps.loadRepository,
+    deps.storageService,
+    codeSequenceRepository,
   );
   receivables.setNotificationTriggers(deps.notificationTriggers);
   cs.setNotificationTriggers(deps.notificationTriggers);
@@ -351,6 +387,13 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     if (load.route === 'loadsmart' && (to === 'delivered_ok' || to === 'delivered_with_issues')) {
       await payables.openTracker(load);
     }
+    // Receivables tickets: advance once the truck is Loaded, balance once the POD is in.
+    if (
+      load.route === 'loadsmart' &&
+      (to === 'loaded' || to === 'delivered_ok' || to === 'delivered_with_issues')
+    ) {
+      await arService.ensureTicketsForLoad(load.id);
+    }
     if (to === 'truck_assigned' && load.route !== 'loadsmart') {
       await sourcing.markLostIfAssignedElsewhere(load);
     }
@@ -496,6 +539,9 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
         placementTimeline,
         trackingLocation,
         trackingEdit,
+        arService,
+        arPayments,
+        arInvoicing,
       ),
     ),
     shipperRouter: createLoadsmartShipperRoutes(

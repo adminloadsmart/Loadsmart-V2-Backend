@@ -87,6 +87,27 @@ export class LsCommercialTermsEntity {
   @Column({ name: 'physical_lr_note', type: 'text', nullable: true })
   physicalLrNote!: string | null;
 
+  /** Billed weekly on one combined invoice instead of one invoice per load. */
+  @Column({ name: 'weekly_combined_billing', type: 'boolean', default: false })
+  weeklyCombinedBilling!: boolean;
+
+  /** Where invoices are emailed. */
+  @Column({ name: 'accounts_contact_name', type: 'varchar', length: 150, nullable: true })
+  accountsContactName!: string | null;
+
+  @Column({ name: 'accounts_contact_phone', type: 'varchar', length: 20, nullable: true })
+  accountsContactPhone!: string | null;
+
+  @Column({ name: 'accounts_contact_email', type: 'varchar', length: 200, nullable: true })
+  accountsContactEmail!: string | null;
+
+  /** The addresses and GSTIN invoices are made out to. */
+  @Column({ name: 'bill_to', type: 'jsonb', nullable: true })
+  billTo!: { name: string; gstin: string | null; address: string | null } | null;
+
+  @Column({ name: 'ship_to', type: 'jsonb', nullable: true })
+  shipTo!: { name: string; gstin: string | null; address: string | null } | null;
+
   @Column({ name: 'updated_by', type: 'uuid', nullable: true })
   updatedBy!: string | null;
 

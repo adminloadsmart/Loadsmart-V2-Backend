@@ -105,6 +105,32 @@ export class LoadPaymentRepository {
     return result.affected ? this.payments.findOneBy({ tenantId, id }) : null;
   }
 
+  /** Receivables records the money itself on a row it had rejected — a load holds one payment
+   *  per type, so that row takes the new receipt, already verified. */
+  async recordOverRejected(
+    tenantId: string,
+    id: string,
+    fields: {
+      amount: string;
+      utrReference: string;
+      proofFileKey: string | null;
+      paymentDate: string;
+      recordedBy: string;
+      verifiedAt: Date;
+    },
+  ): Promise<boolean> {
+    const result = await this.payments.update(
+      { tenantId, id, verificationStatus: 'rejected' },
+      {
+        ...fields,
+        verificationStatus: 'verified',
+        verifiedBy: fields.recordedBy,
+        rejectionReason: null,
+      },
+    );
+    return !!result.affected;
+  }
+
   /** Loadsmart's Receivables matched the shipper's reported payment against the bank. */
   async markVerified(
     tenantId: string,
@@ -135,6 +161,60 @@ export class LoadPaymentRepository {
       .andWhere("(verification_status IS NULL OR verification_status = 'pending')")
       .execute();
     return !!result.affected;
+  }
+
+  /** The load's advance row as a Receivables advance ticket keeps it: verified, with the
+   *  ticket's running total. Takes over a reported or rejected row, since a load holds one. */
+  async saveFromTicket(
+    existingId: string | null,
+    data: {
+      tenantId: string;
+      loadId: string;
+      arTicketId: string;
+      amount: string;
+      utrReference: string | null;
+      proofFileKey: string | null;
+      paymentDate: string;
+      recordedBy: string | null;
+      verifiedAt: Date;
+    },
+  ): Promise<string> {
+    const verified = {
+      arTicketId: data.arTicketId,
+      amount: data.amount,
+      utrReference: data.utrReference,
+      paymentDate: data.paymentDate,
+      verificationStatus: 'verified' as const,
+      verifiedBy: data.recordedBy,
+      verifiedAt: data.verifiedAt,
+      rejectionReason: null,
+    };
+    if (existingId) {
+      await this.payments.update(
+        { tenantId: data.tenantId, id: existingId },
+        // The shipper's own proof stays unless Receivables attached one.
+        { ...verified, ...(data.proofFileKey ? { proofFileKey: data.proofFileKey } : {}) },
+      );
+      return existingId;
+    }
+    const saved = await this.payments.save(
+      this.payments.create({
+        ...verified,
+        tenantId: data.tenantId,
+        loadId: data.loadId,
+        transporterId: null,
+        paymentType: 'advance',
+        proofFileKey: data.proofFileKey,
+        recordedBy: data.recordedBy,
+        dueDate: null,
+      }),
+    );
+    return saved.id;
+  }
+
+  /** Marks an old advance row as now kept by its Receivables ticket. */
+  async linkToTicket(tenantId: string, id: string, arTicketId: string): Promise<void> {
+    await this.payments.update({ tenantId, id }, { arTicketId });
   }
 
   listByLoad(tenantId: string, loadId: string): Promise<LoadPaymentEntity[]> {
