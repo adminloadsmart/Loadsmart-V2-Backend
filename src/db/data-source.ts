@@ -86,6 +86,19 @@ import { LsCreditNoteEntity } from '../modules/loadsmart-ops/entities/ls-credit-
 import { LsReceiptEntity } from '../modules/loadsmart-ops/entities/ls-receipt.entity';
 import { LsUnclaimedPaymentEntity } from '../modules/loadsmart-ops/entities/ls-unclaimed-payment.entity';
 import { LsOriginalPodEntity } from '../modules/loadsmart-ops/entities/ls-original-pod.entity';
+import { LsArTicketEntity } from '../modules/loadsmart-ops/entities/ls-ar-ticket.entity';
+import { LsArInvoiceEntity } from '../modules/loadsmart-ops/entities/ls-ar-invoice.entity';
+import { LsArPaymentEntity } from '../modules/loadsmart-ops/entities/ls-ar-payment.entity';
+import {
+  LsArFollowUpEntity,
+  LsArPodDispatchEntity,
+  LsArReminderEntity,
+  LsCombinedInvoiceEntity,
+  LsConsigneeContactEntity,
+} from '../modules/loadsmart-ops/entities/ls-ar-notes.entities';
+import { LsDeductionEntity } from '../modules/loadsmart-ops/entities/ls-deduction.entity';
+import { LsBalanceRequestEntity } from '../modules/loadsmart-ops/entities/ls-balance-request.entity';
+import { LsBalancePaymentEntity } from '../modules/loadsmart-ops/entities/ls-balance-payment.entity';
 import { LsPartnerTruckTypeEntity } from '../modules/loadsmart-ops/entities/ls-partner-truck-type.entity';
 import { LoadElrRevisionEntity } from '../modules/loads/elr/load-elr-revision.entity';
 import { ElrSeriesEntity } from '../modules/loads/elr/elr-series.entity';
@@ -219,6 +232,17 @@ export const AppDataSource = new DataSource({
     LsReceiptEntity,
     LsUnclaimedPaymentEntity,
     LsOriginalPodEntity,
+    LsDeductionEntity,
+    LsArTicketEntity,
+    LsArInvoiceEntity,
+    LsArPaymentEntity,
+    LsArFollowUpEntity,
+    LsArReminderEntity,
+    LsConsigneeContactEntity,
+    LsArPodDispatchEntity,
+    LsCombinedInvoiceEntity,
+    LsBalanceRequestEntity,
+    LsBalancePaymentEntity,
     LsPartnerTruckTypeEntity,
     LoadElrRevisionEntity,
     ElrSeriesEntity,

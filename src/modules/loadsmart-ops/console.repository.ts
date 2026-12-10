@@ -21,7 +21,8 @@ import { LsOriginalPodEntity } from './entities/ls-original-pod.entity';
 import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { tripAmount } from './loadsmart-rules';
-import { InvoiceStatus, PartnerPaymentStatus, SourcingStatus } from './loadsmart.types';
+import { balanceStatusOf } from './payables-rules';
+import { ApStatus, InvoiceStatus, PartnerPaymentStatus, SourcingStatus } from './loadsmart.types';
 
 /** A trip amount: per-ton rates times the planned tonnes, flat rates as they are. `rate` is a
  *  QueryBuilder property path (l.freightValue, s.partnerRate) on the `l` (load) alias. */
@@ -64,7 +65,8 @@ export interface AllLoadsRow {
   claimStatus: string | null;
   invoiceStatus: InvoiceStatus | null;
   advanceStatus: PartnerPaymentStatus | null;
-  balanceStatus: PartnerPaymentStatus | null;
+  /** The carrier balance as one status — worked out from the AP status (payables-rules.ts). */
+  balanceStatus: 'raised' | 'approved' | 'paid' | null;
   lastStageAt: Date | null;
   /** Who moved the load to Cancelled (stage history actor), when it is cancelled. */
   cancelledByActor: StageActorType | null;
@@ -82,8 +84,9 @@ export interface AllLoadsRow {
 /** allLoads' row as read, before the cities, drop label and trip amounts are worked out. */
 type AllLoadsRawRow = Omit<
   AllLoadsRow,
-  'fromCity' | 'toCity' | 'dropLabel' | 'shipperTrip' | 'carrierTrip'
+  'fromCity' | 'toCity' | 'dropLabel' | 'shipperTrip' | 'carrierTrip' | 'balanceStatus'
 > & {
+  apStatus: ApStatus | null;
   partnerRate: string | null;
   freightValue: string | null;
   freightType: FreightType | null;
@@ -198,12 +201,6 @@ export class ConsoleRepository {
         'adv.sourcingId = s.id AND adv.paymentType = :advanceType',
         { advanceType: 'advance' },
       )
-      .leftJoin(
-        LsPartnerPaymentEntity,
-        'bal',
-        'bal.sourcingId = s.id AND bal.paymentType = :balanceType',
-        { balanceType: 'balance' },
-      )
       .select('s.id', 'sourcingId')
       .addSelect('s.status', 'sourcingStatus')
       .addSelect('s.tenantId', 'tenantId')
@@ -234,7 +231,7 @@ export class ConsoleRepository {
       .addSelect('c.status', 'claimStatus')
       .addSelect('i.status', 'invoiceStatus')
       .addSelect('adv.status', 'advanceStatus')
-      .addSelect('bal.status', 'balanceStatus')
+      .addSelect('s.apStatus', 'apStatus')
       .addSelect(
         (sub) =>
           sub.select('MAX(h.enteredAt)').from(LoadStageHistoryEntity, 'h').where('h.loadId = l.id'),
@@ -274,6 +271,7 @@ export class ConsoleRepository {
         plannedCapacityTonnes,
         pickupAddress,
         dropAddress,
+        apStatus,
         ...row
       }) => {
         const tonnes = Number(plannedCapacityTonnes);
@@ -281,6 +279,7 @@ export class ConsoleRepository {
           rate === null ? null : tripAmount(Number(rate), freightType, tonnes);
         return {
           ...row,
+          balanceStatus: balanceStatusOf(apStatus),
           fromCity: pickupAddress?.city ?? null,
           toCity: dropAddress?.city ?? null,
           dropLabel: dropAddress?.label || dropAddress?.city || null,

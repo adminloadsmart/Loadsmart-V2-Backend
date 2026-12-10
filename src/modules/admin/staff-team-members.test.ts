@@ -750,7 +750,11 @@ describe('ops console access by team', () => {
           settlement as never,
           // placement, approval, tracking, cs, receivables, payables, console, staff inbox, call log,
           // placement board, shipper directory, placement queue, placement bidding, placement offer,
-          // placement memo, placement timeline, tracking location, tracking edit — unused here
+          // placement memo, placement timeline, tracking location, tracking edit, AR tickets, AR payments,
+          // AR invoicing — unused here
+          {} as never,
+          {} as never,
+          {} as never,
           {} as never,
           {} as never,
           {} as never,

@@ -1,5 +1,7 @@
 import { BrokerEntity } from '../brokers/broker.entity';
+import { OrganizationEntity } from '../organization/entities/organization.entity';
 import {
+  Brackets,
   DataSource,
   EntityManager,
   In,
@@ -21,6 +23,19 @@ import { LsCreditNoteEntity } from './entities/ls-credit-note.entity';
 import { LsReceiptEntity } from './entities/ls-receipt.entity';
 import { LsUnclaimedPaymentEntity } from './entities/ls-unclaimed-payment.entity';
 import { LsOriginalPodEntity } from './entities/ls-original-pod.entity';
+import { LsArTicketEntity } from './entities/ls-ar-ticket.entity';
+import { LsArInvoiceEntity } from './entities/ls-ar-invoice.entity';
+import { LsArPaymentEntity } from './entities/ls-ar-payment.entity';
+import {
+  LsArFollowUpEntity,
+  LsArPodDispatchEntity,
+  LsArReminderEntity,
+  LsCombinedInvoiceEntity,
+  LsConsigneeContactEntity,
+} from './entities/ls-ar-notes.entities';
+import { LsDeductionEntity } from './entities/ls-deduction.entity';
+import { LsBalanceRequestEntity } from './entities/ls-balance-request.entity';
+import { LsBalancePaymentEntity } from './entities/ls-balance-payment.entity';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.entity';
 import { LoadStatus } from '../loads/utils/loads.types';
@@ -41,10 +56,19 @@ import { UserPermissionEntity } from '../roles/entities/user-permission.entity';
 import { PLATFORM_ADMIN_ROLE } from '../../shared/constants/roles';
 import { LsPartnerEntity } from './entities/ls-partner.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
-import { PartnerPaymentType, SourcingStatus } from './loadsmart.types';
+import { ApStatus, PartnerPaymentType, SourcingStatus } from './loadsmart.types';
 
 /** Every table of the Loadsmart ops module. Sourcings are looked up across tenants — the ops
  *  console is platform-wide — and carry the shipper's tenant for everything downstream. */
+export interface PayablesQueueFilter {
+  view: 'new' | 'mine' | 'all';
+  ownerId?: string;
+  status?: ApStatus[];
+  search?: string;
+  page: number;
+  limit: number;
+}
+
 export class LoadsmartRepository {
   readonly partners: Repository<LsPartnerEntity>;
   readonly terms: Repository<LsCommercialTermsEntity>;
@@ -61,6 +85,17 @@ export class LoadsmartRepository {
   readonly receipts: Repository<LsReceiptEntity>;
   readonly unclaimed: Repository<LsUnclaimedPaymentEntity>;
   readonly originalPods: Repository<LsOriginalPodEntity>;
+  readonly deductions: Repository<LsDeductionEntity>;
+  readonly arTickets: Repository<LsArTicketEntity>;
+  readonly arInvoices: Repository<LsArInvoiceEntity>;
+  readonly arPayments: Repository<LsArPaymentEntity>;
+  readonly arFollowUps: Repository<LsArFollowUpEntity>;
+  readonly arReminders: Repository<LsArReminderEntity>;
+  readonly consigneeContacts: Repository<LsConsigneeContactEntity>;
+  readonly arPodDispatches: Repository<LsArPodDispatchEntity>;
+  readonly combinedInvoices: Repository<LsCombinedInvoiceEntity>;
+  readonly balanceRequests: Repository<LsBalanceRequestEntity>;
+  readonly balancePayments: Repository<LsBalancePaymentEntity>;
   readonly staffNotifications: Repository<LsStaffNotificationEntity>;
   readonly callLogs: Repository<LsCallLogEntity>;
   readonly partnerBidResponses: Repository<LsPartnerBidResponseEntity>;
@@ -88,6 +123,17 @@ export class LoadsmartRepository {
     this.receipts = dataSource.getRepository(LsReceiptEntity);
     this.unclaimed = dataSource.getRepository(LsUnclaimedPaymentEntity);
     this.originalPods = dataSource.getRepository(LsOriginalPodEntity);
+    this.deductions = dataSource.getRepository(LsDeductionEntity);
+    this.arTickets = dataSource.getRepository(LsArTicketEntity);
+    this.arInvoices = dataSource.getRepository(LsArInvoiceEntity);
+    this.arPayments = dataSource.getRepository(LsArPaymentEntity);
+    this.arFollowUps = dataSource.getRepository(LsArFollowUpEntity);
+    this.arReminders = dataSource.getRepository(LsArReminderEntity);
+    this.consigneeContacts = dataSource.getRepository(LsConsigneeContactEntity);
+    this.arPodDispatches = dataSource.getRepository(LsArPodDispatchEntity);
+    this.combinedInvoices = dataSource.getRepository(LsCombinedInvoiceEntity);
+    this.balanceRequests = dataSource.getRepository(LsBalanceRequestEntity);
+    this.balancePayments = dataSource.getRepository(LsBalancePaymentEntity);
     this.staffNotifications = dataSource.getRepository(LsStaffNotificationEntity);
     this.callLogs = dataSource.getRepository(LsCallLogEntity);
     this.partnerBidResponses = dataSource.getRepository(LsPartnerBidResponseEntity);
@@ -344,6 +390,21 @@ export class LoadsmartRepository {
     return !!result.affected;
   }
 
+  /** Moves Payables' ownership of a sourcing from `fromOwnerId` to `toOwnerId` (null: back to
+   *  New loads). Only while `fromOwnerId` still holds it — false when someone moved it first. */
+  async movePayablesOwner(
+    sourcingId: string,
+    fromOwnerId: string,
+    toOwnerId: string | null,
+    at: Date,
+  ): Promise<boolean> {
+    const result = await this.sourcings.update(
+      { id: sourcingId, payablesOwnerId: fromOwnerId },
+      { payablesOwnerId: toOwnerId, payablesClaimedAt: toOwnerId ? at : null },
+    );
+    return !!result.affected;
+  }
+
   /** The truck on the broker's won bid, after Tracking changed it on the load. */
   async setPartnerBidTruck(
     partnerBidId: string,
@@ -454,6 +515,114 @@ export class LoadsmartRepository {
   /** The partner with its broker's PAN facts — what the TDS rate is worked out from. */
   findPartnerWithBroker(partnerId: string): Promise<LsPartnerEntity | null> {
     return this.partners.findOne({ where: { id: partnerId }, relations: { broker: true } });
+  }
+
+  /** Payables' queue (handover §8.1): loads on the original POD tracker. `new` is the ones nobody
+   *  has claimed, `mine` the member's own, `all` every load (Super Admin). Newest delivery last, so
+   *  the oldest wait first. */
+  async payablesQueue(filter: PayablesQueueFilter) {
+    const query = this.sourcings
+      .createQueryBuilder('s')
+      .innerJoinAndSelect('s.load', 'l')
+      .leftJoinAndSelect('s.partner', 'pa')
+      .innerJoinAndMapOne('s.tracker', LsOriginalPodEntity, 'pod', 'pod.loadId = l.id')
+      .leftJoin(OrganizationEntity, 'o', 'o.id = s.tenantId')
+      .addSelect('o.name', 'shipper_name');
+    if (filter.view === 'new') query.andWhere('s.payablesOwnerId IS NULL');
+    if (filter.view === 'mine')
+      query.andWhere('s.payablesOwnerId = :ownerId', { ownerId: filter.ownerId });
+    if (filter.status?.length)
+      query.andWhere('s.apStatus IN (:...status)', { status: filter.status });
+    if (filter.search) {
+      query.andWhere(
+        new Brackets((where) =>
+          where
+            .where('l.code ILIKE :q')
+            .orWhere('l.elrNumber ILIKE :q')
+            .orWhere('o.name ILIKE :q')
+            .orWhere('pa.name ILIKE :q'),
+        ),
+        { q: `%${filter.search}%` },
+      );
+    }
+    const total = await query.getCount();
+    const { entities, raw } = await query
+      .orderBy('pod.deliveredOn', 'ASC')
+      .skip((filter.page - 1) * filter.limit)
+      .take(filter.limit)
+      .getRawAndEntities();
+    return {
+      total,
+      rows: entities.map((sourcing, index) => ({
+        sourcing: sourcing as LsSourcingEntity & { tracker: LsOriginalPodEntity },
+        shipperName: (raw[index]?.shipper_name as string | null) ?? null,
+      })),
+    };
+  }
+
+  /** How many loads sit in each AP status, for the filter chips (the member's own, or all). */
+  async payablesStatusCounts(ownerId?: string): Promise<Record<string, number>> {
+    const query = this.sourcings
+      .createQueryBuilder('s')
+      .innerJoin(LsOriginalPodEntity, 'pod', 'pod.loadId = s.loadId')
+      .select('s.apStatus', 'status')
+      .addSelect('COUNT(*)', 'count')
+      .where('s.apStatus IS NOT NULL')
+      .groupBy('s.apStatus');
+    if (ownerId) query.andWhere('s.payablesOwnerId = :ownerId', { ownerId });
+    const rows = await query.getRawMany<{ status: string; count: string }>();
+    return Object.fromEntries(rows.map((row) => [row.status, Number(row.count)]));
+  }
+
+  /** Shipper organisation names by id. */
+  organizationNames(ids: string[]): Promise<Pick<OrganizationEntity, 'id' | 'name'>[]> {
+    if (!ids.length) return Promise.resolve([]);
+    return this.dataSource
+      .getRepository(OrganizationEntity)
+      .find({ where: { id: In(ids) }, select: { id: true, name: true } });
+  }
+
+  /** Sourcings with their load (and posting, requisition and partner), for a batch of tickets. */
+  findSourcingsByIds(ids: string[]): Promise<LsSourcingEntity[]> {
+    if (!ids.length) return Promise.resolve([]);
+    return this.sourcings.find({
+      where: { id: In(ids) },
+      relations: { load: { posting: true, requisition: true }, partner: true },
+    });
+  }
+
+  /** Won loads that have been loaded or delivered but lack a ticket they should have. */
+  async sourcingsMissingArTickets(limit: number): Promise<LsSourcingEntity[]> {
+    const rows = await this.sourcings
+      .createQueryBuilder('s')
+      .innerJoin('s.load', 'l')
+      .leftJoin(LsArTicketEntity, 't', 't.loadId = s.loadId')
+      .where("s.status = 'won'")
+      .andWhere('(l.loadingConfirmedAt IS NOT NULL OR l.podFileKey IS NOT NULL)')
+      .select('s.id', 'id')
+      .groupBy('s.id')
+      .addGroupBy('l.podFileKey')
+      .having('COUNT(t.id) < (CASE WHEN l.podFileKey IS NOT NULL THEN 2 ELSE 1 END)')
+      .limit(limit)
+      .getRawMany<{ id: string }>();
+    return this.findSourcingsByIds(rows.map((row) => row.id));
+  }
+
+  /** Every balance request on a load, oldest first. */
+  listBalanceRequests(sourcingId: string): Promise<LsBalanceRequestEntity[]> {
+    return this.balanceRequests.find({ where: { sourcingId }, order: { createdAt: 'ASC' } });
+  }
+
+  listBalancePayments(requestIds: string[]): Promise<LsBalancePaymentEntity[]> {
+    if (!requestIds.length) return Promise.resolve([]);
+    return this.balancePayments.find({
+      where: { requestId: In(requestIds) },
+      order: { paidOn: 'ASC', recordedAt: 'ASC' },
+    });
+  }
+
+  listDeductions(sourcingId: string): Promise<LsDeductionEntity[]> {
+    return this.deductions.find({ where: { sourcingId }, order: { createdAt: 'ASC' } });
   }
 
   findPartnerPayment(sourcingId: string, paymentType: PartnerPaymentType) {

@@ -44,6 +44,9 @@ import { LoadChargeEntity } from '../loads/money/load-charge.entity';
 import { dropPlace, loadingContacts, pickupPlace, unloadingContacts } from './ls-load-panel';
 import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
 import type { ChargeStatus } from '../loads/money/charge.types';
+import type { LsPartnerEntity } from './entities/ls-partner.entity';
+import type { ApprovalType } from './loadsmart.types';
+import { balanceStatusOf } from './payables-rules';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const marginPercent = (shipper: number, carrier: number) =>
@@ -513,7 +516,7 @@ export class LsConsoleService {
       ? tripAmount(Number(sourcing.partnerRate), load.freightType, tonnes)
       : null;
     const advance = partnerPayments.find((payment) => payment.paymentType === 'advance');
-    const balance = partnerPayments.find((payment) => payment.paymentType === 'balance');
+    const balanceStatus = balanceStatusOf(sourcing.apStatus);
     const posting = load.posting;
     const shipper = await this.consoleRepository.shipperDetails(sourcing.tenantId);
     const shipperName = shipper?.name ?? null;
@@ -632,7 +635,7 @@ export class LsConsoleService {
         loadRoute: load.route,
         claimOpen: claim?.status === 'open',
         invoiceStatus: invoice?.status ?? null,
-        carrierBalancePaid: balance?.status === 'paid',
+        carrierBalancePaid: load.partnerBalancePaidAt !== null,
       }),
       milestones: milestones.map((row) => ({
         stage: row.stage,
@@ -654,7 +657,7 @@ export class LsConsoleService {
               : 'none'
           : undefined,
         carrierAdvance: see.carrier ? (advance?.status ?? 'not_raised') : undefined,
-        carrierBalance: see.carrier ? (balance?.status ?? 'not_raised') : undefined,
+        carrierBalance: see.carrier ? (balanceStatus ?? 'not_raised') : undefined,
         invoice:
           see.shipper && invoice
             ? { number: invoice.invoiceNumber, status: invoice.status, open: invoice.openAmount }
@@ -808,56 +811,85 @@ export class LsConsoleService {
 
   // --- Super Admin approvals (S01) -----------------------------------------------------------
 
-  async approvals() {
-    const payments = await this.repository.partnerPayments.find({
-      where: { status: In(['raised', 'on_hold']) },
-      order: { raisedAt: 'ASC' },
-      take: 200,
-    });
+  async approvals(query: { type?: ApprovalType[] } = {}) {
+    const wants = (type: ApprovalType) => !query.type || query.type.includes(type);
+    const payments = !wants('advance')
+      ? []
+      : await this.repository.partnerPayments.find({
+          where: { status: In(['raised', 'on_hold']), paymentType: 'advance' },
+          order: { raisedAt: 'ASC' },
+          take: 200,
+        });
+    const requests = !wants('balance')
+      ? []
+      : await this.repository.balanceRequests.find({
+          where: { status: 'pending' },
+          order: { raisedAt: 'ASC' },
+          take: 200,
+        });
     const now = this.now();
-    const items = [];
+    const waiting = (raisedAt: Date | null) =>
+      raisedAt ? Math.floor((now.getTime() - raisedAt.getTime()) / 3_600_000) : null;
+    const payTo = (partner: LsPartnerEntity | null) =>
+      partner
+        ? {
+            name: partner.name,
+            bankAccountNumber: partner.bankAccountNumber,
+            bankIfsc: partner.bankIfsc,
+            upiId: partner.upiId,
+            // No penny-drop check on carriers in this build.
+            pennyDrop: null,
+          }
+        : null;
+    const advances = [];
     for (const payment of payments) {
       const sourcing = await this.repository.findSourcingByLoad(payment.loadId);
       if (!sourcing) continue;
-      const partner = sourcing.partner;
-      items.push({
+      advances.push({
         payment,
         lines: payment.lines ?? [],
-        why:
-          payment.paymentType === 'advance'
-            ? 'Carrier advance raised by Tracking once the loading papers were approved'
-            : 'Carrier balance raised by Payables on the original POD',
-        payTo: partner
-          ? {
-              name: partner.name,
-              bankAccountNumber: partner.bankAccountNumber,
-              bankIfsc: partner.bankIfsc,
-              upiId: partner.upiId,
-              // No penny-drop check on carriers in this build.
-              pennyDrop: null,
-            }
-          : null,
+        why: 'Carrier advance raised by Tracking once the loading papers were approved',
+        payTo: payTo(sourcing.partner),
         load: {
           id: sourcing.loadId,
           code: sourcing.load.code,
           tenantId: sourcing.tenantId,
           status: sourcing.load.status,
         },
-        waitingHours: payment.raisedAt
-          ? Math.floor((now.getTime() - payment.raisedAt.getTime()) / 3_600_000)
-          : null,
+        waitingHours: waiting(payment.raisedAt),
+      });
+    }
+    // Carrier balance requests raised by Payables, decided on POST /balance-requests/{id}/decision.
+    const balances = [];
+    for (const request of requests) {
+      const sourcing = await this.repository.findSourcingByLoad(request.loadId);
+      if (!sourcing) continue;
+      balances.push({
+        request,
+        lines: request.lines ?? [],
+        why: 'Carrier balance requested by Payables on the original POD',
+        payTo: payTo(sourcing.partner),
+        load: {
+          id: sourcing.loadId,
+          code: sourcing.load.code,
+          tenantId: sourcing.tenantId,
+          status: sourcing.load.status,
+        },
+        waitingHours: waiting(request.raisedAt),
       });
     }
     // Charges the shipper approved (or Tracking for them, or pre-approved) wait for Super Admin.
-    const charges = await this.repository.charges.find({
-      where: { raisedByParty: 'loadsmart', status: 'pending_admin' },
-      order: { createdAt: 'ASC' },
-      take: 200,
-    });
+    const charges = !wants('charge')
+      ? []
+      : await this.repository.charges.find({
+          where: { raisedByParty: 'loadsmart', status: 'pending_admin' },
+          order: { createdAt: 'ASC' },
+          take: 200,
+        });
     return {
-      advances: items.filter((item) => item.payment.paymentType === 'advance'),
-      balances: items.filter((item) => item.payment.paymentType === 'balance'),
-      cancellations: await this.cancellationRequests(),
+      advances,
+      balances,
+      cancellations: wants('cancellation') ? await this.cancellationRequests() : [],
       pendingCharges: charges,
     };
   }

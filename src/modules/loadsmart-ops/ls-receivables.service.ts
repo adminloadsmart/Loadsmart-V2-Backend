@@ -125,7 +125,7 @@ export interface ReceivablesBoardQuery {
 type AdvanceSource = 'terms' | 'load' | 'settings';
 
 /** Everything the board and the load page compute from — gathered once per load. */
-interface ReceivableFacts {
+export interface ReceivableFacts {
   sourcing: LsSourcingEntity;
   load: LoadEntity;
   shipperName: string | null;
@@ -1388,7 +1388,8 @@ export class LsReceivablesService extends LsServiceBase {
   }
 
   /** Gathers what the board and the load page need for these loads, a few queries for all. */
-  private async factsFor(sourcings: LsSourcingEntity[]): Promise<ReceivableFacts[]> {
+  /** The load's money facts (freight, approved charges, advance expected and received, terms). */
+  async factsFor(sourcings: LsSourcingEntity[]): Promise<ReceivableFacts[]> {
     if (!sourcings.length) return [];
     const loadIds = sourcings.map((sourcing) => sourcing.loadId);
     const tenantIds = [...new Set(sourcings.map((sourcing) => sourcing.tenantId))];

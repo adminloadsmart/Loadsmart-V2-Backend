@@ -10,6 +10,10 @@ import {
   PARTNER_PAYMENT_STATUSES,
   PAYMENT_MODES_IN,
   POD_TYPES,
+  AP_STATUSES,
+  APPROVAL_TYPES,
+  POD_LOST_BY,
+  POD_METHODS,
   RECEIPT_CHANNELS,
   SHORTFALL_REASONS,
   UNCLAIMED_STATUSES,
@@ -82,6 +86,15 @@ import {
   postLoadBody,
 } from '../loads/load-posting/load-posting.validators';
 
+import {
+  AR_ATTENTION_VIEWS,
+  AR_CANCEL_REASONS,
+  AR_CONTACT_MODES,
+  AR_FLAGS,
+  AR_PAYERS,
+  AR_PAYMENT_MODES,
+  AR_STAGES,
+} from './ar-rules';
 const uuid = z.string().uuid();
 const loadParams = z.object({ loadId: uuid });
 const sourcingParams = z.object({ sourcingId: uuid });
@@ -99,6 +112,57 @@ const mobile = z
   .regex(/^\d{10}$/, 'Must be a 10-digit mobile number');
 const percent = z.number().min(0).max(100);
 const money = z.number().nonnegative();
+
+// --- Receivables helpers ---
+const ticketParams = z.object({ ticketId: uuid });
+const fileKey = z.string().trim().min(1).max(500);
+const istDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const arDeductions = z.array(
+  z.object({ amount: z.number().positive(), reason: z.string().trim().min(1).max(300) }).strict(),
+);
+const billingParty = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    gstin: z.string().trim().max(20).nullable(),
+    address: z.string().trim().max(500).nullable(),
+  })
+  .strict();
+const arPaymentCommon = z.object({
+  paidOn: istDate,
+  mode: z.enum(AR_PAYMENT_MODES),
+  modeNote: z.string().trim().max(200).optional(),
+  paidFrom: z.string().trim().max(200).optional(),
+  payer: z.enum(AR_PAYERS).optional(),
+  utrReference: z.string().trim().max(50).optional(),
+  proofFileKey: fileKey.optional(),
+  remark: z.string().trim().max(500).optional(),
+  cheque: z
+    .object({
+      number: z.string().trim(),
+      bank: z.string().trim().max(100),
+      branch: z.string().trim().max(100).optional(),
+      date: istDate,
+    })
+    .strict()
+    .optional(),
+  confirmDifferentUtr: z.boolean().optional(),
+});
+const arPaymentBody = arPaymentCommon
+  .extend({
+    amount: z.number().positive(),
+    tdsHeld: z.number().nonnegative().optional(),
+    deductions: arDeductions.optional(),
+    ifShort: z.enum(['keep_open', 'write_off']).optional(),
+    writeOffReason: z.string().trim().max(500).optional(),
+    excessRemark: z.string().trim().max(500).optional(),
+  })
+  .strict();
+const arInvoiceBody = z.object({
+  invoiceNumber: z.string().trim().min(1).max(30),
+  pdfFileKey: fileKey,
+  amount: z.number().positive().optional(),
+  sheetFileKey: fileKey.optional(),
+});
 /** Paying a carrier: the UTR, the payment advice, or both — at least one. */
 const partnerPay = z
   .object({
@@ -125,15 +189,6 @@ const advancePay = z
     path: ['utrReference'],
   });
 
-/** Super Admin's manual amount/deduction, raised in place of the computed balance. */
-const raiseBalanceBody = z
-  .object({
-    amount: money,
-    deduction: money,
-  })
-  .strict()
-  .optional();
-
 const partnerBody = z
   .object({
     name: z.string().trim().min(1).max(150),
@@ -152,7 +207,6 @@ const partnerBody = z
 export const loadsmartValidators = {
   empty: z.object({}),
   load: z.object({ params: loadParams }),
-  raiseBalance: z.object({ params: loadParams, body: raiseBalanceBody }),
   sourcing: z.object({ params: sourcingParams }),
 
   createPartner: z.object({ body: partnerBody }),
@@ -594,7 +648,6 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
-  partnerPayment: z.object({ params: loadParams, body: partnerPay }),
   partnerAdvancePayment: z.object({ params: loadParams, body: advancePay }),
 
   // --- Tracking: charges, e-LR, the carrier advance ---
@@ -681,6 +734,17 @@ export const loadsmartValidators = {
   cancelElr: z.object({
     params: loadParams,
     body: z.object({ note: z.string().trim().min(3).max(500) }).strict(),
+  }),
+  approvals: z.object({
+    // One inbox for every type; `type` narrows it (repeat it, or comma separate, for several).
+    query: z
+      .object({
+        type: z
+          .union([z.enum(APPROVAL_TYPES), z.array(z.enum(APPROVAL_TYPES))])
+          .transform((value) => (Array.isArray(value) ? value : [value]))
+          .optional(),
+      })
+      .strict(),
   }),
   chargeApprovals: z.object({
     query: z
@@ -799,18 +863,22 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  reassignPayables: z.object({
+    params: loadParams,
+    body: z.object({ ownerId: uuid }).strict(),
+  }),
   reassignTracking: z.object({
     params: loadParams,
     body: z.object({ ownerId: uuid }).strict(),
   }),
   moveOwner: z.object({
     params: sourcingParams,
-    // `team` says whose owner moves: Placement's (the default) or Tracking's. Placement's Move load
+    // `team` says whose owner moves: Placement's (the default), Tracking's or Payables'. Placement's Move load
     // needs a reason (Other with a note) and may send the load back to unclaimed (ownerId null).
     body: z
       .object({
         ownerId: uuid.nullable(),
-        team: z.enum(['placement', 'tracking']).default('placement'),
+        team: z.enum(['placement', 'tracking', 'payables']).default('placement'),
         reason: z.enum(MOVE_LOAD_REASONS).optional(),
         note: z.string().trim().max(500).optional(),
       })
@@ -1214,6 +1282,125 @@ export const loadsmartValidators = {
       })
       .strict(),
   }),
+  apQueue: z.object({
+    query: z
+      .object({
+        view: z.enum(['new', 'mine', 'all']).default('new'),
+        status: z
+          .union([z.enum(AP_STATUSES), z.array(z.enum(AP_STATUSES))])
+          .transform((value) => (Array.isArray(value) ? value : [value]))
+          .optional(),
+        search: z.string().trim().max(100).optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+      })
+      .strict(),
+  }),
+  // How the original POD is coming: the driver, or a courier (name and AWB).
+  setPodMethod: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        method: z.enum(POD_METHODS),
+        courierName: z.string().trim().min(1).max(100).optional(),
+        awb: z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9]{5,20}$/, 'AWB should be 5 to 20 letters or digits')
+          .optional(),
+        expectedOn: isoDateSchema,
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict()
+      .superRefine((body, ctx) => {
+        if (body.method !== 'courier') return;
+        if (!body.courierName) {
+          ctx.addIssue({ code: 'custom', path: ['courierName'], message: 'Add the courier name' });
+        }
+        if (!body.awb) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['awb'],
+            message: 'AWB should be 5 to 20 letters or digits',
+          });
+        }
+      }),
+  }),
+  markPodReceived: z.object({
+    params: loadParams,
+    body: z.object({ receivedOn: isoDateSchema }).strict(),
+  }),
+  markPodLost: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        lostBy: z.enum(POD_LOST_BY),
+        lostOn: isoDateSchema,
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  addDeduction: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        amount: z.number().int('Use whole rupees').positive('Use whole rupees, above zero'),
+        reason: z.string().trim().min(1, 'Add a reason').max(500),
+      })
+      .strict(),
+  }),
+  updateDeduction: z.object({
+    params: z.object({ loadId: uuid, deductionId: uuid }),
+    body: z
+      .object({
+        amount: z
+          .number()
+          .int('Use whole rupees')
+          .positive('Use whole rupees, above zero')
+          .optional(),
+        reason: z.string().trim().min(1, 'Add a reason').max(500).optional(),
+      })
+      .strict()
+      .refine((body) => body.amount !== undefined || body.reason !== undefined, {
+        message: 'Change the amount or the reason',
+      }),
+  }),
+  removeDeduction: z.object({ params: z.object({ loadId: uuid, deductionId: uuid }) }),
+  raiseBalanceRequest: z.object({
+    params: loadParams,
+    body: z
+      .object({
+        amount: z.number().positive().optional(),
+        note: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  balanceRequest: z.object({ params: z.object({ requestId: uuid }) }),
+  decideBalanceRequest: z.object({
+    params: z.object({ requestId: uuid }),
+    body: z
+      .object({
+        decision: z.enum(['approved', 'rejected']),
+        reason: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict()
+      .refine((body) => body.decision === 'approved' || !!body.reason, {
+        message: 'Give a reason to reject the request',
+        path: ['reason'],
+      }),
+  }),
+  recordBalancePayment: z.object({
+    params: z.object({ requestId: uuid }),
+    body: z
+      .object({
+        amount: z.number().positive().max(100_000_000),
+        utrReference: z.string().trim().min(6).max(100),
+        mode: z.enum(PAYMENT_MODES),
+        paidOn: isoDateSchema,
+        proofFileKey: z.string().trim().min(1).max(500),
+      })
+      .strict(),
+  }),
   originalPodCall: z.object({
     params: loadParams,
     body: z
@@ -1556,5 +1743,202 @@ export const loadsmartValidators = {
         debitNoteFileKey: z.string().trim().min(1).max(500).optional(),
       })
       .strict(),
+  }),
+
+  // --- Receivables (AR) tickets, payments, invoices ---
+  ticket: z.object({ params: z.object({ ticketId: uuid }) }),
+  combined: z.object({ params: z.object({ combinedId: uuid }) }),
+  arShipper: z.object({ params: z.object({ tenantId: uuid }) }),
+  arSearch: z.object({ query: z.object({ q: z.string().trim().min(2).max(100) }).strict() }),
+  arQueue: z.object({
+    query: z
+      .object({
+        scope: z.enum(['mine', 'unclaimed', 'everyone']).default('mine'),
+        stage: z
+          .union([z.enum(AR_STAGES), z.array(z.enum(AR_STAGES))])
+          .transform((value) => (Array.isArray(value) ? value : [value]))
+          .optional(),
+        attention: z.enum(AR_ATTENTION_VIEWS).optional(),
+        tenantId: uuid.optional(),
+        ownerId: uuid.optional(),
+        flag: z.enum(AR_FLAGS).optional(),
+        podTerms: z.enum(['original', 'image']).optional(),
+        search: z.string().trim().max(100).optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+      })
+      .strict(),
+  }),
+  arOwner: z.object({ params: ticketParams, body: z.object({ ownerId: uuid }).strict() }),
+  arMove: z.object({ params: ticketParams, body: z.object({ ownerId: uuid.nullable() }).strict() }),
+  arFollowUp: z.object({
+    params: ticketParams,
+    body: z
+      .object({
+        mode: z.enum(AR_CONTACT_MODES),
+        withWhom: z.string().trim().min(1).max(200),
+        note: z.string().trim().min(1).max(2000),
+        attachmentFileKey: fileKey.optional(),
+        happenedAt: z.coerce.date().optional(),
+      })
+      .strict(),
+  }),
+  arAdvanceRequest: z.object({
+    params: ticketParams,
+    body: z
+      .object({
+        withWhom: z.string().trim().min(1).max(200),
+        note: z.string().trim().max(2000).optional(),
+        attachmentFileKey: fileKey.optional(),
+      })
+      .strict(),
+  }),
+  arReminder: z.object({
+    params: ticketParams,
+    body: z
+      .object({
+        remindOn: istDate,
+        remindTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:mm'),
+        mode: z.enum(AR_CONTACT_MODES),
+        toWhom: z.string().trim().min(1).max(200),
+        note: z.string().trim().max(1000).optional(),
+      })
+      .strict(),
+  }),
+  arReminderPatch: z.object({
+    params: ticketParams.extend({ reminderId: uuid }),
+    body: z
+      .object({
+        remindOn: istDate.optional(),
+        remindTime: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:mm')
+          .optional(),
+        mode: z.enum(AR_CONTACT_MODES).optional(),
+        toWhom: z.string().trim().min(1).max(200).optional(),
+        note: z.string().trim().max(1000).optional(),
+        done: z.boolean().optional(),
+      })
+      .strict(),
+  }),
+  arConsignee: z.object({
+    params: ticketParams,
+    body: z
+      .object({
+        name: z.string().trim().min(1).max(150),
+        phone: z.string().trim().min(5).max(20),
+        email: z.string().trim().email().max(200).optional(),
+      })
+      .strict(),
+  }),
+  arPayment: z.object({ params: ticketParams, body: arPaymentBody }),
+  arCombinedPayment: z.object({
+    params: z.object({ combinedId: uuid }),
+    body: arPaymentCommon
+      .extend({
+        amount: z.number().positive(),
+        tdsHeld: z.number().nonnegative().optional(),
+        deduction: z.number().nonnegative().optional(),
+        deductionReason: z.string().trim().max(500).optional(),
+        settles: z
+          .array(
+            z
+              .object({
+                ticketId: uuid,
+                amount: z.number().positive(),
+                shortRemark: z.string().trim().max(500).optional(),
+              })
+              .strict(),
+          )
+          .min(2),
+      })
+      .strict(),
+  }),
+  arClose: z.object({
+    params: ticketParams,
+    body: z
+      .object({
+        how: z.enum(['paid', 'short', 'excess']),
+        remark: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  arReason: z.object({
+    params: ticketParams,
+    body: z.object({ reason: z.string().trim().min(1).max(500) }).strict(),
+  }),
+  arPaymentEdit: z.object({
+    params: z.object({ paymentId: uuid }),
+    body: z
+      .object({
+        reason: z.string().trim().min(1).max(500),
+        paidOn: istDate.optional(),
+        mode: z.enum(AR_PAYMENT_MODES).optional(),
+        modeNote: z.string().trim().max(200).optional(),
+        paidFrom: z.string().trim().max(200).optional(),
+        utrReference: z.string().trim().max(50).optional(),
+        proofFileKey: fileKey.optional(),
+        remark: z.string().trim().max(500).optional(),
+        amount: z.number().positive().optional(),
+        tdsHeld: z.number().nonnegative().optional(),
+        deductions: arDeductions.optional(),
+        confirmDifferentUtr: z.boolean().optional(),
+      })
+      .strict(),
+  }),
+  arChequeCleared: z.object({
+    params: z.object({ paymentId: uuid }),
+    body: z.object({ clearedOn: istDate }).strict(),
+  }),
+  arChequeBounced: z.object({
+    params: z.object({ paymentId: uuid }),
+    body: z.object({ bouncedOn: istDate, reason: z.string().trim().min(1).max(300) }).strict(),
+  }),
+  arInvoice: z.object({ params: ticketParams, body: arInvoiceBody }),
+  arReissue: z.object({
+    params: ticketParams,
+    body: arInvoiceBody
+      .extend({
+        reason: z.enum(AR_CANCEL_REASONS),
+        remark: z.string().trim().max(500).optional(),
+      })
+      .strict(),
+  }),
+  arAddresses: z.object({
+    params: ticketParams,
+    body: z.object({ billTo: billingParty.optional(), shipTo: billingParty.optional() }).strict(),
+  }),
+  arCombined: z.object({
+    body: z
+      .object({
+        invoices: z.array(arInvoiceBody.extend({ ticketId: uuid }).strict()).min(2),
+      })
+      .strict(),
+  }),
+  arPodSend: z.object({
+    body: z
+      .object({
+        ticketIds: z.array(uuid).min(1),
+        sentVia: z.enum(['courier', 'hand']),
+        courierName: z.string().trim().min(1).max(100).optional(),
+        awb: z.string().trim().max(20).optional(),
+        sentOn: istDate,
+        expectedOn: istDate.optional(),
+      })
+      .strict(),
+  }),
+  arPodDispatch: z.object({
+    params: ticketParams,
+    body: z
+      .object({
+        courierName: z.string().trim().max(100).optional(),
+        awb: z.string().trim().max(20).optional(),
+        expectedOn: istDate.optional(),
+      })
+      .strict(),
+  }),
+  arPodReceived: z.object({
+    params: ticketParams,
+    body: z.object({ receivedOn: istDate }).strict(),
   }),
 };

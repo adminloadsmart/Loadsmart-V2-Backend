@@ -462,4 +462,13 @@ export const TRACKING_SOURCES = ['gps', 'driver_app', 'sim', 'fastag'] as const;
 export type TrackingSource = (typeof TRACKING_SOURCES)[number];
 
 export type CodeSequenceEntityKind =
-  'requisition' | 'load' | 'customer' | 'transporter' | 'lr' | 'ls_invoice' | 'ls_credit_note';
+  | 'requisition'
+  | 'load'
+  | 'customer'
+  | 'transporter'
+  | 'lr'
+  | 'ls_invoice'
+  | 'ls_credit_note'
+  | 'ls_balance_request'
+  | 'ls_ar_ticket'
+  | 'ls_combined_invoice';

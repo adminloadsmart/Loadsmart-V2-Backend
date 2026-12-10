@@ -163,6 +163,11 @@ export function seesEveryTrackingLoad(actor: PermissionHolder): boolean {
   return hasPermission(actor, LS_SETTINGS_MANAGE) || hasPermission(actor, LS_MONEY_APPROVE);
 }
 
+/** Super Admin sees every Payables load; a Payables member sees New loads and their own. */
+export function seesEveryPayablesLoad(actor: PermissionHolder): boolean {
+  return hasPermission(actor, LS_SETTINGS_MANAGE) || hasPermission(actor, LS_MONEY_APPROVE);
+}
+
 export const TRACKING_TAGS = [
   'gps_active',
   'sim_active',

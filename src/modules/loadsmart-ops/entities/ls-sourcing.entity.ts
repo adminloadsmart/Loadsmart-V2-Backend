@@ -10,7 +10,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { LoadEntity } from '../../loads/entities/load.entity';
-import { SOURCING_STATUSES, SourcingStatus } from '../loadsmart.types';
+import { ApStatus, SOURCING_STATUSES, SourcingStatus } from '../loadsmart.types';
 import { PLACEMENT_STATUSES, PlacementStatus } from '../placement-status';
 import { LsPartnerEntity } from './ls-partner.entity';
 
@@ -151,6 +151,19 @@ export class LsSourcingEntity {
 
   @Column({ name: 'tracking_claimed_at', type: 'timestamptz', nullable: true })
   trackingClaimedAt!: Date | null;
+
+  /** The Payables member who runs the load's carrier payment — claimed by themselves, or moved
+   *  by Super Admin. A separate owner from Placement's and Tracking's. */
+  @Column({ name: 'payables_owner_id', type: 'uuid', nullable: true })
+  payablesOwnerId!: string | null;
+
+  @Column({ name: 'payables_claimed_at', type: 'timestamptz', nullable: true })
+  payablesClaimedAt!: Date | null;
+
+  /** Payables' status for the load (payables-rules.ts), saved so the queue can filter on it. Null
+   *  until the load has been delivered. */
+  @Column({ name: 'ap_status', type: 'varchar', length: 30, nullable: true })
+  apStatus!: ApStatus | null;
 
   /** Marked lost by Placement: a reason code from Settings, a note, and both rates. */
   @Column({ name: 'lost_reason_code', type: 'varchar', length: 50, nullable: true })
