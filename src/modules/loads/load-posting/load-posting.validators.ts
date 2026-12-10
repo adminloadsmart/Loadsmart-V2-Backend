@@ -192,6 +192,21 @@ export const postLoadBody = z
     if (body.truck && body.acceptedTrucks?.some((t) => t.body !== body.truck!.body)) {
       fail('acceptedTrucks', 'Also-accept sizes must have the same body type as the main truck');
     }
+    // Every truck type offered must carry its share of the goods weight.
+    if (body.weightTonnes) {
+      const perTruck = body.weightTonnes / body.truckCount;
+      const tooSmall = (t: { capacityTons: number }) => t.capacityTons < perTruck;
+      const share = `${Number(perTruck.toFixed(2))} T`;
+      if (body.truck && tooSmall(body.truck)) {
+        fail(
+          'truck',
+          `A ${body.truck.capacityTons} T truck can't carry ${share}. Pick a bigger truck or add trucks.`,
+        );
+      }
+      if (body.acceptedTrucks?.some(tooSmall)) {
+        fail('acceptedTrucks', `Every also-accept size must carry at least ${share} per truck`);
+      }
+    }
     if (body.advancePercentage === undefined) fail('advancePercentage', 'Advance is required');
     if (body.vehicleId) fail('vehicleId', 'A truck of your own is only for Own fleet');
     if (body.driverId) fail('driverId', 'A driver is only picked for Own fleet');
