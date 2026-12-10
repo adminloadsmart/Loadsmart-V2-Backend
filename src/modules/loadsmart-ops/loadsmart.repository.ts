@@ -46,6 +46,7 @@ import { LsCommercialTermsEntity } from './entities/ls-commercial-terms.entity';
 import { LsInvoiceEntity } from './entities/ls-invoice.entity';
 import { LsPartnerBidEntity } from './entities/ls-partner-bid.entity';
 import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
+import { LoadPaymentEntity } from '../loads/entities/load-payment.entity';
 import { LoadDocumentEntity } from '../loads/documents/load-document.entity';
 import { LsPartnerBidResponseEntity } from './entities/ls-partner-bid-response.entity';
 import { LsSourcingBrokerEntity } from './entities/ls-sourcing-broker.entity';
@@ -676,6 +677,29 @@ export class LoadsmartRepository {
       .limit(limit)
       .getRawMany<{ id: string }>();
     return this.findSourcingsByIds(rows.map((row) => row.id));
+  }
+
+  /** Loads whose invoice or verified advance was recorded outside their tickets. */
+  async sourcingsToAdopt(limit: number): Promise<LsSourcingEntity[]> {
+    const invoiced = await this.sourcings
+      .createQueryBuilder('s')
+      .innerJoin(LsArTicketEntity, 't', "t.loadId = s.loadId AND t.kind = 'balance'")
+      .innerJoin(LsInvoiceEntity, 'i', 'i.loadId = s.loadId')
+      .leftJoin(LsArInvoiceEntity, 'a', 'a.ticketId = t.id')
+      .where('a.id IS NULL')
+      .select('s.id', 'id')
+      .limit(limit)
+      .getRawMany<{ id: string }>();
+    const advanced = await this.sourcings
+      .createQueryBuilder('s')
+      .innerJoin(LsArTicketEntity, 't', "t.loadId = s.loadId AND t.kind = 'advance'")
+      .innerJoin(LoadPaymentEntity, 'p', "p.loadId = s.loadId AND p.paymentType = 'advance'")
+      .where('p.arTicketId IS NULL')
+      .andWhere("(p.verificationStatus IS NULL OR p.verificationStatus = 'verified')")
+      .select('s.id', 'id')
+      .limit(limit)
+      .getRawMany<{ id: string }>();
+    return this.findSourcingsByIds([...new Set([...invoiced, ...advanced].map((row) => row.id))]);
   }
 
   /** Every balance request on a load, oldest first. */

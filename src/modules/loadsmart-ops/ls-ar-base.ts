@@ -185,17 +185,16 @@ export abstract class LsArBase extends LsServiceBase {
       const termsRow = terms.find((row) => row.tenantId === ticket.tenantId) ?? null;
       const ticketPayments = payments.filter((payment) => payment.ticketId === ticket.id);
       const advanceTicket = advanceTickets.find((row) => row.loadId === ticket.loadId);
-      const advanceCash = round2(
+      const advanceCash = settled(
         payments
           .filter((payment) => advanceTicket && payment.ticketId === advanceTicket.id)
-          .filter(counts)
-          .reduce((sum, payment) => sum + Number(payment.amount), 0),
+          .map(countable),
       );
       const invoice =
         invoices.find((row) => row.ticketId === ticket.id && row.status !== 'cancelled') ?? null;
       const needsOriginalPod = termsRow?.podType === 'original';
       const dispatch = dispatches.find((row) => row.loadId === ticket.loadId) ?? null;
-      const creditDays = termsRow?.creditDays ?? 0;
+      const creditDays = fact.creditDays;
       const money = this.moneyOf(ticket.kind, fact, invoice, ticketPayments, advanceCash);
       const dueOn =
         ticket.kind === 'balance'
@@ -243,9 +242,10 @@ export abstract class LsArBase extends LsServiceBase {
     advanceCash: number,
   ): TicketMoney {
     const settledSum = settled(payments.map(countable));
+    // An advance verified outside the tickets; what the tickets wrote is already in their payments.
+    const outside = round2(fact.advanceReceived - fact.advanceFromTickets);
     if (kind === 'advance') {
-      // What the shipper reported in the app and Receivables verified counts as received too.
-      const received = round2(fact.advanceReceived + settledSum);
+      const received = round2(outside + settledSum);
       return {
         toCollect: fact.advanceExpected,
         chargeable: fact.advanceExpected,
@@ -256,7 +256,7 @@ export abstract class LsArBase extends LsServiceBase {
     const toInvoice = balanceToInvoice(
       fact.freight,
       fact.approvedCharges,
-      round2(fact.advanceReceived + advanceCash),
+      round2(outside + advanceCash),
     );
     const chargeable = invoice ? Number(invoice.amount) : toInvoice;
     return {
@@ -303,6 +303,52 @@ export abstract class LsArBase extends LsServiceBase {
       podDispatched: !!context.dispatch,
       podReceivedByShipper: !!context.dispatch?.receivedByShipperOn,
     });
+  }
+
+  /** Brings over what was recorded on the load itself, then works its tickets out again. */
+  protected async adoptEarlier(sourcing: LsSourcingEntity): Promise<void> {
+    if (!(await this.receivables.adoptEarlierRecords(sourcing))) return;
+    for (const ticket of await this.repository.arTickets.findBy({ loadId: sourcing.loadId })) {
+      await this.refreshTicket(ticket.id);
+    }
+  }
+
+  /** Keeps the load's invoice, receipts, advance, original POD and stage in step with its
+   *  tickets, so the shipper sees what Receivables did. Safe to run after any ticket change. */
+  protected async syncShipper(actorId: string, loadId: string): Promise<void> {
+    const contexts = await this.contexts(await this.repository.arTickets.findBy({ loadId }));
+    const advance = contexts.find((context) => context.ticket.kind === 'advance');
+    if (advance) {
+      await this.receivables.mirrorTicketAdvance(
+        actorId,
+        advance.sourcing,
+        advance.ticket.id,
+        advance.payments.filter(counts),
+      );
+    }
+    const balance = contexts.find((context) => context.ticket.kind === 'balance');
+    if (!balance) return;
+    if (balance.invoice?.status === 'sent') {
+      await this.receivables.mirrorTicketInvoice(actorId, balance.sourcing, balance.invoice, {
+        freight: balance.fact.freight,
+        approvedCharges: balance.fact.approvedCharges,
+        advanceReceived: round2(
+          balance.fact.advanceReceived - balance.fact.advanceFromTickets + balance.advanceCash,
+        ),
+        creditDays: balance.creditDays,
+        needsOriginalPod: balance.needsOriginalPod,
+        podReceivedOn: balance.dispatch?.receivedByShipperOn ?? null,
+      });
+    }
+    await this.receivables.mirrorTicketReceipts(
+      actorId,
+      balance.sourcing,
+      balance.payments.filter(counts),
+      balance.ticket.closedHow,
+    );
+    if (balance.dispatch) {
+      await this.receivables.mirrorTicketPod(balance.sourcing, balance.dispatch);
+    }
   }
 
   protected requireOpen(ticket: LsArTicketEntity): void {

@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.repository';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { LoadRepository } from '../loads/core/load.repository';
+import { istDateOf } from '../loads/verification/verification-rules';
 import { StorageService } from '../storage/storage.service';
 import { LOADSMART_SEQUENCE_SCOPE } from './loadsmart.types';
 import { LsArInvoiceEntity } from './entities/ls-ar-invoice.entity';
@@ -86,6 +87,19 @@ export class LsArInvoicingService extends LsArBase {
     }
   }
 
+  /** One sheet for several loads — a combined invoice that is still being put together. */
+  async invoiceSheets(actor: ArActor, ticketIds: string[]) {
+    try {
+      const contexts: TicketContext[] = [];
+      for (const ticketId of ticketIds) {
+        contexts.push(await this.balanceContext(actor, ticketId));
+      }
+      return { fileName: 'invoice-sheet-combined.xlsx', buffer: await this.sheetFor(contexts) };
+    } catch (error) {
+      rethrow(error, 'Failed to build the invoice sheet');
+    }
+  }
+
   private async sheetFor(contexts: TicketContext[]): Promise<Buffer> {
     const workbook = new Workbook();
     const sheet = workbook.addWorksheet('Invoice');
@@ -150,14 +164,8 @@ export class LsArInvoicingService extends LsArBase {
     }
   }
 
-  private async saveDraft(
-    actor: ArActor,
-    context: TicketContext,
-    input: InvoiceUploadInput,
-    combinedInvoiceId: string | null,
-    reissuedFromId: string | null = null,
-  ): Promise<LsArInvoiceEntity> {
-    const { ticket } = context;
+  /** The number and amount a draft would take — checked before anything is changed. */
+  private async checkDraft(context: TicketContext, input: InvoiceUploadInput) {
     const number = input.invoiceNumber.trim();
     if (!INVOICE_NUMBER_PATTERN.test(number)) throw new ValidationError(INVOICE_NUMBER_MESSAGE);
     const clash = await this.repository.arInvoices.findOne({
@@ -166,12 +174,27 @@ export class LsArInvoicingService extends LsArBase {
     if (clash && clash.status !== 'cancelled' && clash.id !== context.invoice?.id) {
       throw new ConflictError(`Invoice number ${number} is already used`);
     }
+    const amount = round2(
+      input.amount ??
+        context.money.toCollect + (await this.receivables.chargedGst(context.sourcing)),
+    );
+    if (!(amount > 0)) throw new ValidationError('The invoice amount must be more than zero');
+    return { number, amount };
+  }
+
+  private async saveDraft(
+    actor: ArActor,
+    context: TicketContext,
+    input: InvoiceUploadInput,
+    combinedInvoiceId: string | null,
+    reissuedFromId: string | null = null,
+  ): Promise<LsArInvoiceEntity> {
+    const { ticket } = context;
+    const { number, amount } = await this.checkDraft(context, input);
     await this.adoptFile(actor.id, input.pdfFileKey, 'loads/invoice', ticket.tenantId);
     if (input.sheetFileKey) {
       await this.adoptFile(actor.id, input.sheetFileKey, 'loads/invoice', ticket.tenantId);
     }
-    const amount = round2(input.amount ?? context.money.toCollect);
-    if (!(amount > 0)) throw new ValidationError('The invoice amount must be more than zero');
     const advance = await this.repository.arTickets.findOneBy({
       loadId: ticket.loadId,
       kind: 'advance',
@@ -238,6 +261,7 @@ export class LsArInvoicingService extends LsArBase {
       if (invoice.combinedInvoiceId) {
         throw new ConflictError('Send the combined invoice, not this one on its own');
       }
+      await this.receivables.assertTicketCanBill(context.sourcing, invoice.invoiceNumber);
       const sentTo = this.accountsEmail(context);
       await this.markSent(invoice, sentTo);
       await this.ticketStep(context.ticket, actor.id, 'ar_invoice_sent', 'LS_AR_INVOICE_SAVED', {
@@ -246,20 +270,19 @@ export class LsArInvoicingService extends LsArBase {
         sentTo,
       });
       await this.refreshTicket(ticketId);
+      await this.syncShipper(actor.id, context.ticket.loadId);
       return invoice;
     } catch (error) {
       rethrow(error, 'Failed to send the invoice');
     }
   }
 
-  private accountsEmail(context: TicketContext): string {
-    const email = context.terms?.accountsContactEmail?.trim();
-    if (!email)
-      throw new ValidationError("Add the shipper's accounts email in its commercial terms");
-    return email;
+  /** The shipper's accounts email on file, if any. Nothing is emailed yet. */
+  private accountsEmail(context: TicketContext): string | null {
+    return context.terms?.accountsContactEmail?.trim() || null;
   }
 
-  private async markSent(invoice: LsArInvoiceEntity, sentTo: string) {
+  private async markSent(invoice: LsArInvoiceEntity, sentTo: string | null) {
     const now = this.now();
     invoice.status = 'sent';
     invoice.sentTo = sentTo;
@@ -294,6 +317,9 @@ export class LsArInvoicingService extends LsArBase {
       ) {
         throw new ConflictError('Payments are recorded against this invoice — edit those first');
       }
+      // The replacement is checked first, so a bad one never leaves the load without an invoice.
+      await this.checkDraft({ ...context, invoice: null }, input);
+      await this.adoptFile(actor.id, input.pdfFileKey, 'loads/invoice', context.ticket.tenantId);
       old.status = 'cancelled';
       old.cancelReason = input.reason;
       old.cancelRemark = input.remark?.trim() || null;
@@ -335,12 +361,17 @@ export class LsArInvoicingService extends LsArBase {
       for (const item of input.invoices)
         contexts.push(await this.balanceContext(actor, item.ticketId));
       const tenantId = contexts[0]!.ticket.tenantId;
-      const ownerId = contexts[0]!.ticket.ownerId!;
-      for (const context of contexts) {
+      // Super Admin can bundle unclaimed tickets; they become the sender's.
+      const ownerId = contexts.find((c) => c.ticket.ownerId)?.ticket.ownerId ?? actor.id;
+      const numbers = new Set(input.invoices.map((item) => item.invoiceNumber.trim()));
+      if (numbers.size !== input.invoices.length) {
+        throw new ValidationError('Each load needs its own invoice number');
+      }
+      for (const [index, context] of contexts.entries()) {
         if (context.ticket.tenantId !== tenantId) {
           throw new ValidationError('Every load must be the same shipper');
         }
-        if (context.ticket.ownerId !== ownerId) {
+        if (context.ticket.ownerId && context.ticket.ownerId !== ownerId) {
           throw new ValidationError('Every ticket must belong to the same member');
         }
         if (!context.terms?.weeklyCombinedBilling) {
@@ -352,6 +383,15 @@ export class LsArInvoicingService extends LsArBase {
         if (context.invoice?.combinedInvoiceId) {
           throw new ConflictError(
             `${context.ticket.ticketNumber} is already in a combined invoice`,
+          );
+        }
+        await this.checkDraft(context, input.invoices[index]!);
+      }
+      for (const context of contexts) {
+        if (!context.ticket.ownerId) {
+          await this.repository.arTickets.update(
+            { id: context.ticket.id },
+            { ownerId, claimedAt: this.now() },
           );
         }
       }
@@ -397,6 +437,10 @@ export class LsArInvoicingService extends LsArBase {
       const { combined, contexts, invoices } = await this.combinedContexts(actor, combinedId);
       if (combined.status !== 'draft')
         throw new ConflictError('The combined invoice is already sent');
+      for (const invoice of invoices) {
+        const context = contexts.find((c) => c.ticket.id === invoice.ticketId)!;
+        await this.receivables.assertTicketCanBill(context.sourcing, invoice.invoiceNumber);
+      }
       const sentTo = this.accountsEmail(contexts[0]!);
       for (const invoice of invoices) await this.markSent(invoice, sentTo);
       combined.status = 'sent';
@@ -410,6 +454,7 @@ export class LsArInvoicingService extends LsArBase {
           sentTo,
         });
         await this.refreshTicket(context.ticket.id);
+        await this.syncShipper(actor.id, context.ticket.loadId);
       }
       return combined;
     } catch (error) {
@@ -418,8 +463,7 @@ export class LsArInvoicingService extends LsArBase {
   }
 
   private async combinedContexts(actor: ArActor, combinedId: string) {
-    const combined = await this.repository.combinedInvoices.findOneBy({ id: combinedId });
-    if (!combined) throw new NotFoundError(`Combined invoice ${combinedId} not found`);
+    const combined = await this.assertCombined(combinedId);
     if (!seesEveryTicket(actor) && combined.ownerId !== actor.id) {
       throw new ValidationError('This combined invoice belongs to another member');
     }
@@ -431,6 +475,114 @@ export class LsArInvoicingService extends LsArBase {
       id: In(invoices.map((invoice) => invoice.ticketId)),
     });
     return { combined, invoices, contexts: await this.contexts(tickets) };
+  }
+
+  /** A combined invoice with its loads' invoices and tickets. */
+  async combinedDetail(actor: ArActor, combinedId: string) {
+    const combined = await this.assertCombined(combinedId);
+    const invoices = await this.repository.arInvoices.find({
+      where: { combinedInvoiceId: combinedId, status: In(['draft', 'sent']) },
+      order: { createdAt: 'ASC' },
+    });
+    const contexts = await this.contexts(
+      await this.repository.arTickets.findBy({ id: In(invoices.map((i) => i.ticketId)) }),
+    );
+    return {
+      combined,
+      canAct: seesEveryTicket(actor) || combined.ownerId === actor.id,
+      items: invoices.map((invoice) => {
+        const context = contexts.find((c) => c.ticket.id === invoice.ticketId)!;
+        return {
+          invoice,
+          ticketId: context.ticket.id,
+          ticketNumber: context.ticket.ticketNumber,
+          loadCode: context.load.code,
+          lrNumber: context.load.elrNumber,
+          route: context.fact.route,
+          closedHow: context.ticket.closedHow,
+          stage: context.ticket.stage,
+          money: context.money,
+          dueOn: context.dueOn,
+          payments: context.payments,
+        };
+      }),
+    };
+  }
+
+  /** Takes one load out of a draft; with fewer than two left there is nothing to combine. */
+  async removeFromCombined(actor: ArActor, combinedId: string, ticketId: string) {
+    try {
+      const { combined, invoices } = await this.combinedContexts(actor, combinedId);
+      this.requireDraft(combined.status);
+      const invoice = invoices.find((row) => row.ticketId === ticketId);
+      if (!invoice) throw new NotFoundError('That load is not in this combined invoice');
+      if (invoices.length <= 2) {
+        throw new ConflictError('A combined invoice needs two loads — cancel it instead');
+      }
+      await this.repository.arInvoices.delete({ id: invoice.id });
+      await this.refreshTicket(ticketId);
+      return { removed: true };
+    } catch (error) {
+      rethrow(error, 'Failed to remove the load from the combined invoice');
+    }
+  }
+
+  /** Drops a draft; its loads go back to be invoiced. */
+  async cancelCombined(actor: ArActor, combinedId: string) {
+    try {
+      const { combined, invoices } = await this.combinedContexts(actor, combinedId);
+      this.requireDraft(combined.status);
+      for (const invoice of invoices) {
+        await this.repository.arInvoices.delete({ id: invoice.id });
+        await this.refreshTicket(invoice.ticketId);
+      }
+      await this.repository.combinedInvoices.delete({ id: combinedId });
+      return { cancelled: true };
+    } catch (error) {
+      rethrow(error, 'Failed to cancel the combined invoice');
+    }
+  }
+
+  async attachCombinedSummary(actor: ArActor, combinedId: string, fileKey: string) {
+    try {
+      const { combined } = await this.combinedContexts(actor, combinedId);
+      this.requireDraft(combined.status);
+      await this.adoptFile(actor.id, fileKey, 'loads/invoice', combined.tenantId);
+      combined.summaryFileKey = fileKey;
+      return await this.repository.combinedInvoices.save(combined);
+    } catch (error) {
+      rethrow(error, 'Failed to attach the summary sheet');
+    }
+  }
+
+  private requireDraft(status: string): void {
+    if (status !== 'draft') throw new ConflictError('The combined invoice is already sent');
+  }
+
+  private async assertCombined(combinedId: string) {
+    const combined = await this.repository.combinedInvoices.findOneBy({ id: combinedId });
+    if (!combined) throw new NotFoundError(`Combined invoice ${combinedId} not found`);
+    return combined;
+  }
+
+  /** The day the shipper actually got the invoice, when it differs from the day it was sent —
+   *  it starts the credit days. */
+  async recordInvoiceReceipt(actor: ArActor, ticketId: string, receiptDate: string) {
+    try {
+      const context = await this.balanceContext(actor, ticketId);
+      const invoice = context.invoice;
+      if (invoice?.status !== 'sent') throw new ConflictError('Send the invoice first');
+      const sentOn = invoice.sentAt ? istDateOf(invoice.sentAt) : null;
+      const problem = backDatedProblem(receiptDate, this.today(), sentOn, 'the day it was sent');
+      if (problem) throw new ValidationError(problem);
+      invoice.receiptDate = receiptDate;
+      const saved = await this.repository.arInvoices.save(invoice);
+      await this.refreshTicket(ticketId);
+      await this.syncShipper(actor.id, context.ticket.loadId);
+      return saved;
+    } catch (error) {
+      rethrow(error, 'Failed to record when the invoice was received');
+    }
   }
 
   // --- Original POD to the shipper --------------------------------------------------------------
@@ -448,7 +600,7 @@ export class LsArInvoicingService extends LsArBase {
       }
       if (input.sentOn > this.today())
         throw new ValidationError('The date cannot be in the future');
-      const sent: LsArPodDispatchEntity[] = [];
+      const contexts: TicketContext[] = [];
       for (const ticketId of input.ticketIds) {
         const context = await this.balanceContext(actor, ticketId);
         if (!context.needsOriginalPod) {
@@ -466,6 +618,10 @@ export class LsArInvoicingService extends LsArBase {
             `${context.ticket.ticketNumber}: the original POD is already sent`,
           );
         }
+        contexts.push(context);
+      }
+      const sent: LsArPodDispatchEntity[] = [];
+      for (const context of contexts) {
         const dispatch = await this.repository.arPodDispatches.save(
           this.repository.arPodDispatches.create({
             loadId: context.ticket.loadId,
@@ -484,7 +640,8 @@ export class LsArInvoicingService extends LsArBase {
           awb: dispatch.awb,
           sentOn: input.sentOn,
         });
-        await this.refreshTicket(ticketId);
+        await this.refreshTicket(context.ticket.id);
+        await this.syncShipper(actor.id, context.ticket.loadId);
       }
       return sent;
     } catch (error) {
@@ -509,7 +666,9 @@ export class LsArInvoicingService extends LsArBase {
       if (input.courierName !== undefined) dispatch.courierName = input.courierName.trim() || null;
       if (input.awb !== undefined) dispatch.awb = input.awb;
       if (input.expectedOn !== undefined) dispatch.expectedOn = input.expectedOn;
-      return await this.repository.arPodDispatches.save(dispatch);
+      const saved = await this.repository.arPodDispatches.save(dispatch);
+      await this.syncShipper(actor.id, context.ticket.loadId);
+      return saved;
     } catch (error) {
       rethrow(error, 'Failed to update the original POD dispatch');
     }
@@ -544,6 +703,7 @@ export class LsArInvoicingService extends LsArBase {
         },
       );
       await this.refreshTicket(ticketId);
+      await this.syncShipper(actor.id, context.ticket.loadId);
       return dispatch;
     } catch (error) {
       rethrow(error, 'Failed to record the shipper receiving the original POD');

@@ -163,6 +163,60 @@ export class LoadPaymentRepository {
     return !!result.affected;
   }
 
+  /** The load's advance row as a Receivables advance ticket keeps it: verified, with the
+   *  ticket's running total. Takes over a reported or rejected row, since a load holds one. */
+  async saveFromTicket(
+    existingId: string | null,
+    data: {
+      tenantId: string;
+      loadId: string;
+      arTicketId: string;
+      amount: string;
+      utrReference: string | null;
+      proofFileKey: string | null;
+      paymentDate: string;
+      recordedBy: string | null;
+      verifiedAt: Date;
+    },
+  ): Promise<string> {
+    const verified = {
+      arTicketId: data.arTicketId,
+      amount: data.amount,
+      utrReference: data.utrReference,
+      paymentDate: data.paymentDate,
+      verificationStatus: 'verified' as const,
+      verifiedBy: data.recordedBy,
+      verifiedAt: data.verifiedAt,
+      rejectionReason: null,
+    };
+    if (existingId) {
+      await this.payments.update(
+        { tenantId: data.tenantId, id: existingId },
+        // The shipper's own proof stays unless Receivables attached one.
+        { ...verified, ...(data.proofFileKey ? { proofFileKey: data.proofFileKey } : {}) },
+      );
+      return existingId;
+    }
+    const saved = await this.payments.save(
+      this.payments.create({
+        ...verified,
+        tenantId: data.tenantId,
+        loadId: data.loadId,
+        transporterId: null,
+        paymentType: 'advance',
+        proofFileKey: data.proofFileKey,
+        recordedBy: data.recordedBy,
+        dueDate: null,
+      }),
+    );
+    return saved.id;
+  }
+
+  /** Marks an old advance row as now kept by its Receivables ticket. */
+  async linkToTicket(tenantId: string, id: string, arTicketId: string): Promise<void> {
+    await this.payments.update({ tenantId, id }, { arTicketId });
+  }
+
   listByLoad(tenantId: string, loadId: string): Promise<LoadPaymentEntity[]> {
     return this.payments.find({ where: { tenantId, loadId }, order: { createdAt: 'ASC' } });
   }

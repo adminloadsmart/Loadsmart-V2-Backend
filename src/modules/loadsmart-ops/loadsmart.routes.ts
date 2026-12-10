@@ -1405,6 +1405,54 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.arShipper),
     asyncHandler(c.arShipper),
   );
+  router.patch(
+    '/ar/shippers/:tenantId',
+    team(LS_RECEIVABLES),
+    validate(v.arShipperBilling),
+    asyncHandler(c.arShipperBilling),
+  );
+  router.delete(
+    '/ar/tickets/:ticketId/reminders/:reminderId',
+    team(LS_RECEIVABLES),
+    validate(v.arReminderDelete),
+    asyncHandler(c.arDeleteReminder),
+  );
+  router.get(
+    '/ar/combined-invoices/:combinedId',
+    team(LS_RECEIVABLES),
+    validate(v.combined),
+    asyncHandler(c.arCombinedDetail),
+  );
+  router.delete(
+    '/ar/combined-invoices/:combinedId',
+    team(LS_RECEIVABLES),
+    validate(v.combined),
+    asyncHandler(c.arCombinedCancel),
+  );
+  router.delete(
+    '/ar/combined-invoices/:combinedId/tickets/:ticketId',
+    team(LS_RECEIVABLES),
+    validate(v.arCombinedRemove),
+    asyncHandler(c.arCombinedRemove),
+  );
+  router.put(
+    '/ar/combined-invoices/:combinedId/summary',
+    team(LS_RECEIVABLES),
+    validate(v.arCombinedSummary),
+    asyncHandler(c.arCombinedSummary),
+  );
+  router.post(
+    '/ar/invoice-sheets',
+    team(LS_RECEIVABLES),
+    validate(v.arSheets),
+    asyncHandler(c.arInvoiceSheets),
+  );
+  router.patch(
+    '/ar/tickets/:ticketId/invoice/receipt',
+    team(LS_RECEIVABLES),
+    validate(v.arInvoiceReceipt),
+    asyncHandler(c.arInvoiceReceipt),
+  );
   router.get('/ar/invoice-tracker', team(LS_RECEIVABLES), asyncHandler(c.arInvoiceTracker));
   router.get('/ar/original-pod-tracker', team(LS_RECEIVABLES), asyncHandler(c.arPodTracker));
   router.get('/ar/search', team(LS_RECEIVABLES), validate(v.arSearch), asyncHandler(c.arSearch));

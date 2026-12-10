@@ -118,6 +118,9 @@ export class LsArPaymentsService extends LsArBase {
 
   async recordPayment(actor: ArActor, ticketId: string, input: ArPaymentInput) {
     try {
+      // An advance taken on the load itself since the ticket was made counts first.
+      const before = await this.context(ticketId);
+      await this.adoptEarlier(before.sourcing);
       const context = await this.context(ticketId);
       const { ticket } = context;
       this.assertCanAct(actor, ticket);
@@ -127,7 +130,23 @@ export class LsArPaymentsService extends LsArBase {
         reason: this.requireText(deduction.reason, 'Give a reason for each deduction'),
       }));
       const tdsHeld = round2(input.tdsHeld ?? 0);
+      if (ticket.kind === 'balance' && context.invoice?.status !== 'sent') {
+        throw new ConflictError('Send the invoice before recording its payment');
+      }
       await this.validateCommon(actor, context, input);
+      // Everything the outcome needs is checked before anything is saved.
+      if (input.mode !== 'cheque') {
+        const covers = sum([input.amount, tdsHeld, ...deductions.map((item) => item.amount)]);
+        const outcome = outcomeOf(round2(context.money.outstanding - covers));
+        if (outcome === 'excess') {
+          this.requireText(
+            input.excessRemark ?? input.remark,
+            'Add a remark — this is more than was outstanding',
+          );
+        } else if (outcome === 'short' && input.ifShort === 'write_off') {
+          this.requireText(input.writeOffReason, 'Give a reason to write the rest off');
+        }
+      }
       const cheque = this.chequeFields(input);
       const payment = await this.repository.arPayments.save(
         this.repository.arPayments.create({
@@ -158,6 +177,7 @@ export class LsArPaymentsService extends LsArBase {
         tdsHeld,
       });
       await this.afterPayment(actor, ticket.id, input, payment);
+      await this.syncShipper(actor.id, ticket.loadId);
       return payment;
     } catch (error) {
       rethrow(error, 'Failed to record the payment');
@@ -361,6 +381,7 @@ export class LsArPaymentsService extends LsArBase {
         input.how === 'paid' ? null : this.requireText(input.remark, 'Add a remark to close it');
       await this.closeTicket(context.ticket, input.how, remark, actor.id);
       await this.refreshTicket(ticketId);
+      await this.syncShipper(actor.id, context.ticket.loadId);
       if (context.ticket.kind === 'balance')
         await this.onShipperSettled?.(context.ticket.sourcingId);
       return this.assertTicket(ticketId);
@@ -379,6 +400,7 @@ export class LsArPaymentsService extends LsArBase {
       const reason = this.requireText(input.reason, 'Give a reason to write it off');
       await this.closeTicket(context.ticket, 'written_off', reason, actor.id);
       await this.refreshTicket(ticketId);
+      await this.syncShipper(actor.id, context.ticket.loadId);
       if (context.ticket.kind === 'balance')
         await this.onShipperSettled?.(context.ticket.sourcingId);
       return this.assertTicket(ticketId);
@@ -413,6 +435,7 @@ export class LsArPaymentsService extends LsArBase {
         wasClosedHow: ticket.closedHow,
       });
       await this.refreshTicket(ticketId);
+      await this.syncShipper(actor.id, ticket.loadId);
       return this.assertTicket(ticketId);
     } catch (error) {
       rethrow(error, 'Failed to reopen the ticket');
@@ -438,6 +461,7 @@ export class LsArPaymentsService extends LsArBase {
           { chequeStatus: 'cleared', chequeClearedOn: input.clearedOn },
         );
         await this.settleAfterCheque(actor, row.ticketId, row.id);
+        await this.syncShipper(actor.id, row.loadId);
       }
       return (await this.repository.arPayments.findOneBy({ id: paymentId }))!;
     } catch (error) {
@@ -473,6 +497,7 @@ export class LsArPaymentsService extends LsArBase {
           reason,
         });
         await this.refreshTicket(row.ticketId);
+        await this.syncShipper(actor.id, row.loadId);
       }
       return (await this.repository.arPayments.findOneBy({ id: paymentId }))!;
     } catch (error) {
@@ -601,12 +626,44 @@ export class LsArPaymentsService extends LsArBase {
           reason,
           changes,
         });
-        await this.refreshTicket(row.ticketId);
+        await this.reconsider(actor, row.ticketId, reason);
+        await this.syncShipper(actor.id, row.loadId);
       }
       return (await this.repository.arPayments.findOneBy({ id: paymentId }))!;
     } catch (error) {
       rethrow(error, 'Failed to edit the payment');
     }
+  }
+
+  /** A corrected amount can undo a closing, or make the money all in. A write-off stands. */
+  private async reconsider(actor: ArActor, ticketId: string, reason: string) {
+    const context = await this.context(ticketId);
+    const { ticket } = context;
+    const outcome = outcomeOf(context.money.outstanding);
+    const closed = ticket.closedHow;
+    const paidInFull = closed === 'paid' || closed === 'excess';
+    if (paidInFull && outcome === 'short') {
+      await this.repository.arTickets.update(
+        { id: ticketId },
+        {
+          closedHow: null,
+          closedRemark: null,
+          closedBy: null,
+          closedAt: null,
+          reopenHistory: [
+            ...ticket.reopenHistory,
+            { at: this.now().toISOString(), by: actor.id, reason, wasClosedHow: closed },
+          ],
+        },
+      );
+      await this.ticketStep(ticket, actor.id, 'ar_ticket_reopened', 'LS_AR_TICKET_CLOSED', {
+        reason,
+        wasClosedHow: closed,
+      });
+    } else if (!closed && outcome === 'exact' && context.payments.some(counts)) {
+      await this.closeTicket(ticket, 'paid', null, actor.id);
+    }
+    await this.refreshTicket(ticketId);
   }
 
   private async assertPayment(paymentId: string) {
@@ -727,6 +784,7 @@ export class LsArPaymentsService extends LsArBase {
           },
         );
         await this.afterPayment(actor, item.ticketId, {}, payment);
+        await this.syncShipper(actor.id, context.ticket.loadId);
       }
       return { combinedPaymentId, payments: saved };
     } catch (error) {

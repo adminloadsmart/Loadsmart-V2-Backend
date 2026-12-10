@@ -54,6 +54,10 @@ export class LsReceiptEntity {
   @Column({ name: 'load_payment_id', type: 'uuid', nullable: true })
   loadPaymentId!: string | null;
 
+  /** The Receivables ticket payment (loads.ls_ar_payments) this receipt mirrors. */
+  @Column({ name: 'ar_payment_id', type: 'uuid', nullable: true })
+  arPaymentId!: string | null;
+
   @Column({ name: 'unclaimed_payment_id', type: 'uuid', nullable: true })
   unclaimedPaymentId!: string | null;
 

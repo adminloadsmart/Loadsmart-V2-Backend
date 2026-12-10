@@ -1,5 +1,11 @@
 import { In, IsNull } from 'typeorm';
-import { ConflictError, NotFoundError, ValidationError, rethrow } from '../../shared/errors';
+import {
+  AuthorizationError,
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+  rethrow,
+} from '../../shared/errors';
 import { LS_RECEIVABLES } from '../../shared/constants/permissions';
 import { AuditService } from '../audit/audit.service';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
@@ -8,6 +14,7 @@ import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.rep
 import { StorageService } from '../storage/storage.service';
 import { LsArTicketEntity } from './entities/ls-ar-ticket.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
+import { LsCommercialTermsEntity } from './entities/ls-commercial-terms.entity';
 import {
   AR_ATTENTION_VIEWS,
   AR_STAGES,
@@ -15,6 +22,7 @@ import {
   ArContactMode,
   ArFlag,
   ArStage,
+  BillingParty,
   POD_LATE_FROM_BROKER_DAYS,
   counts,
   daysBetween,
@@ -141,6 +149,7 @@ export class LsArService extends LsArBase {
         loadId: load.id,
       });
     }
+    if (wants.length) await this.adoptEarlier(sourcing);
   }
 
   /** The hook the Tracking and POD steps call so a ticket exists at once. */
@@ -153,6 +162,9 @@ export class LsArService extends LsArBase {
   private async syncMissing(): Promise<void> {
     for (const sourcing of await this.repository.sourcingsMissingArTickets(100)) {
       await this.ensureTickets(sourcing);
+    }
+    for (const sourcing of await this.repository.sourcingsToAdopt(100)) {
+      await this.adoptEarlier(sourcing);
     }
   }
 
@@ -171,7 +183,12 @@ export class LsArService extends LsArBase {
       order: { createdAt: 'ASC' },
       take: QUEUE_CAP,
     });
-    const rows = await this.rowsFor(actor, tickets);
+    const [rows, mine, unclaimed, everyone] = await Promise.all([
+      this.rowsFor(actor, tickets),
+      this.repository.arTickets.countBy({ ownerId: actor.id }),
+      this.repository.arTickets.countBy({ ownerId: IsNull() }),
+      this.repository.arTickets.count(),
+    ]);
     const stageCounts = Object.fromEntries(AR_STAGES.map((stage) => [stage, 0]));
     for (const row of rows) stageCounts[row.stage] = (stageCounts[row.stage] ?? 0) + 1;
     const attention = Object.fromEntries(
@@ -202,7 +219,7 @@ export class LsArService extends LsArBase {
       total: filtered.length,
       page,
       limit,
-      counts: { stages: stageCounts, attention },
+      counts: { stages: stageCounts, attention, scopes: { mine, unclaimed, everyone } },
     };
   }
 
@@ -210,12 +227,18 @@ export class LsArService extends LsArBase {
   async rowsFor(actor: ArActor, tickets: LsArTicketEntity[]) {
     const contexts = await this.contexts(tickets);
     const ticketIds = tickets.map((ticket) => ticket.id);
-    const [orgs, reminders, followUps, consignees] = await Promise.all([
+    const [orgs, reminders, followUps, consignees, invoicedWithAdvance] = await Promise.all([
       this.repository.organizationNames([...new Set(tickets.map((ticket) => ticket.tenantId))]),
       this.repository.arReminders.findBy({ ticketId: In(ticketIds) }),
       this.repository.arFollowUps.findBy({ ticketId: In(ticketIds) }),
       this.repository.consigneeContacts.findBy({
         loadId: In(tickets.map((ticket) => ticket.loadId)),
+      }),
+      // The balance ticket may be outside this list, so its invoice is read by load.
+      this.repository.arInvoices.findBy({
+        loadId: In(tickets.map((ticket) => ticket.loadId)),
+        advanceIncluded: true,
+        status: In(['draft', 'sent']),
       }),
     ]);
     const today = this.today();
@@ -228,7 +251,11 @@ export class LsArService extends LsArBase {
       const myReminders = reminders.filter((reminder) => reminder.ticketId === ticket.id);
       const myFollowUps = followUps.filter((followUp) => followUp.ticketId === ticket.id);
       const cheques = context.payments.filter((payment) => payment.mode === 'cheque');
-      const collectingWithBalance = this.collectingWithBalance(context, tickets, contexts);
+      const collectingWithBalance =
+        ticket.kind === 'advance' &&
+        open &&
+        invoicedWithAdvance.some((row) => row.loadId === ticket.loadId);
+      const lastPaid = context.payments.filter(counts).at(-1);
       const days =
         ticket.kind === 'balance' && invoice?.status === 'sent'
           ? overdueDays(context.dueOn, today, open)
@@ -295,10 +322,28 @@ export class LsArService extends LsArBase {
         kind: ticket.kind,
         stage: ticket.stage,
         closedHow: ticket.closedHow,
+        closedAt: ticket.closedAt,
+        closedBy: ticket.closedBy,
+        closedRemark: ticket.closedRemark,
+        advanceRequestedAt: ticket.advanceRequestedAt,
         tenantId: ticket.tenantId,
         loadId: ticket.loadId,
         loadCode: load.code,
         lrNumber: load.elrNumber,
+        route: context.fact.route,
+        vehicleNumber: load.vehicleNumber,
+        freight: context.fact.freight,
+        approvedCharges: context.fact.approvedCharges,
+        advanceReceived: round2(
+          context.advanceCash + context.fact.advanceReceived - context.fact.advanceFromTickets,
+        ),
+        shipperInvoiceNumber: load.invoiceNumber,
+        invoiceSentAt: invoice?.sentAt ?? null,
+        loadedAt: load.loadingConfirmedAt,
+        deliveredAt: load.deliveredAt,
+        lastPayment: lastPaid
+          ? { paidOn: lastPaid.paidOn, utrReference: lastPaid.utrReference }
+          : null,
         ownerId: ticket.ownerId,
         claimedAt: ticket.claimedAt,
         canAct: everyTicket || ticket.ownerId === actor.id,
@@ -335,21 +380,6 @@ export class LsArService extends LsArBase {
 
   private istDate(value: Date): string {
     return new Date(value.getTime() + 330 * 60_000).toISOString().slice(0, 10);
-  }
-
-  /** "Invoice generated, collecting with balance": the advance is unpaid and the balance invoice
-   *  already includes it. Such an advance is never counted overdue. */
-  private collectingWithBalance(
-    context: TicketContext,
-    tickets: LsArTicketEntity[],
-    contexts: TicketContext[],
-  ): boolean {
-    if (context.ticket.kind !== 'advance' || context.ticket.closedHow) return false;
-    const balance = tickets.find(
-      (ticket) => ticket.loadId === context.ticket.loadId && ticket.kind === 'balance',
-    );
-    const balanceContext = balance && contexts.find((c) => c.ticket.id === balance.id);
-    return !!balanceContext?.invoice?.advanceIncluded;
   }
 
   // --- Ownership (§3.1) -----------------------------------------------------------------------
@@ -431,8 +461,12 @@ export class LsArService extends LsArBase {
   }
 
   /** Super Admin moves any ticket to any member (or back to New with a null owner). */
-  async move(actorId: string, ticketId: string, ownerId: string | null) {
+  async move(actor: ArActor, ticketId: string, ownerId: string | null) {
     try {
+      if (!seesEveryTicket(actor)) {
+        throw new AuthorizationError('Only Super Admin can move another member’s ticket');
+      }
+      const actorId = actor.id;
       const ticket = await this.assertTicket(ticketId);
       if (ownerId) await this.assertOnTeam(ownerId);
       await this.repository.arTickets.update(
@@ -464,14 +498,21 @@ export class LsArService extends LsArBase {
   // --- Ticket page ----------------------------------------------------------------------------
 
   async detail(actor: ArActor, ticketId: string) {
+    await this.adoptEarlier((await this.context(ticketId)).sourcing);
     const context = await this.context(ticketId);
     const { ticket, load, fact, invoice, money } = context;
-    const [invoices, followUps, reminders, consignee] = await Promise.all([
+    const [invoices, followUps, reminders, consignee, charges, documents, gst] = await Promise.all([
       this.repository.arInvoices.find({ where: { ticketId }, order: { createdAt: 'ASC' } }),
       this.repository.arFollowUps.find({ where: { ticketId }, order: { happenedAt: 'DESC' } }),
       this.repository.arReminders.find({ where: { ticketId }, order: { remindOn: 'ASC' } }),
       this.repository.consigneeContacts.findOneBy({ loadId: ticket.loadId }),
+      this.repository.listCharges(ticket.tenantId, ticket.loadId),
+      this.repository.currentLoadDocuments(ticket.tenantId, ticket.loadId),
+      ticket.kind === 'balance' ? this.receivables.chargedGst(context.sourcing) : 0,
     ]);
+    // What the shipper says they paid from the app, waiting for Receivables to record it.
+    const reported =
+      (await this.receivables.reportedPayment(context.sourcing, ticket.kind)) ?? null;
     const [row] = await this.rowsFor(actor, [ticket]);
     const { searchText: _searchText, ...queueRow } = row!;
     return {
@@ -483,6 +524,25 @@ export class LsArService extends LsArBase {
         vehicleNumber: load.vehicleNumber,
         route: fact.route,
         consignee: fact.consignee,
+        driver: { name: load.driverName, phone: load.driverNumber },
+        loadedAt: load.loadingConfirmedAt,
+        deliveredAt: load.deliveredAt,
+        shipperInvoiceNumber: load.invoiceNumber,
+      },
+      charges: charges
+        .filter((charge) => charge.status === 'approved')
+        .map((charge) => ({ head: charge.chargeType, amount: Number(charge.amount) })),
+      documents: documents.map((document) => ({
+        docType: document.docType,
+        fileKey: document.fileKey,
+      })),
+      reportedPayment: reported,
+      invoiceDefault: { amount: round2(money.toCollect + gst), gst },
+      terms: {
+        creditDays: context.creditDays,
+        advancePercent: fact.advancePercent,
+        billingInstructions: context.terms?.billingInstructions ?? [],
+        billingNote: context.terms?.billingNote ?? null,
       },
       // The advance ticket shows the shipper salesperson and contacts; every ticket whether the
       // balance is paid by the shipper or the consignee.
@@ -503,7 +563,9 @@ export class LsArService extends LsArBase {
         ...money,
         freight: fact.freight,
         approvedCharges: fact.approvedCharges,
-        advanceReceived: context.advanceCash + fact.advanceReceived,
+        advanceReceived: round2(
+          context.advanceCash + fact.advanceReceived - fact.advanceFromTickets,
+        ),
         advancePercent: fact.advancePercent,
       },
       nextStep: nextStep(context),
@@ -639,6 +701,44 @@ export class LsArService extends LsArBase {
       return (await this.repository.arReminders.findOneBy({ id: reminderId }))!;
     } catch (error) {
       rethrow(error, 'Failed to update the reminder');
+    }
+  }
+
+  async deleteReminder(actor: ArActor, ticketId: string, reminderId: string) {
+    try {
+      const ticket = await this.assertTicket(ticketId);
+      this.assertCanAct(actor, ticket);
+      const result = await this.repository.arReminders.delete({ id: reminderId, ticketId });
+      if (!result.affected) throw new NotFoundError(`Reminder ${reminderId} not found`);
+      return { deleted: true };
+    } catch (error) {
+      rethrow(error, 'Failed to delete the reminder');
+    }
+  }
+
+  async updateShipperBilling(
+    actorId: string,
+    tenantId: string,
+    input: {
+      creditDays?: number;
+      shipperAdvancePercent?: number;
+      billingInstructions?: { head: string; notBilledUnder: number }[];
+      billingNote?: string | null;
+      billTo?: BillingParty | null;
+      shipTo?: BillingParty | null;
+      weeklyCombinedBilling?: boolean;
+    },
+  ) {
+    try {
+      const { shipperAdvancePercent, ...rest } = input;
+      return await this.receivables.saveBillingTerms(actorId, tenantId, {
+        ...(rest as Partial<LsCommercialTermsEntity>),
+        ...(shipperAdvancePercent === undefined
+          ? {}
+          : { shipperAdvancePercent: String(shipperAdvancePercent) }),
+      });
+    } catch (error) {
+      rethrow(error, 'Failed to update the shipper billing details');
     }
   }
 

@@ -1958,4 +1958,35 @@ export const loadsmartValidators = {
     params: ticketParams,
     body: z.object({ receivedOn: istDate }).strict(),
   }),
+  arReminderDelete: z.object({ params: ticketParams.extend({ reminderId: uuid }) }),
+  arShipperBilling: z.object({
+    params: z.object({ tenantId: uuid }),
+    body: z
+      .object({
+        creditDays: z.number().int().min(0).max(180).optional(),
+        shipperAdvancePercent: z.number().min(0).max(100).optional(),
+        billingInstructions: z
+          .array(
+            z
+              .object({ head: z.string().trim().min(1).max(50), notBilledUnder: z.number().min(0) })
+              .strict(),
+          )
+          .optional(),
+        billingNote: z.string().trim().max(2000).nullable().optional(),
+        billTo: billingParty.nullable().optional(),
+        shipTo: billingParty.nullable().optional(),
+        weeklyCombinedBilling: z.boolean().optional(),
+      })
+      .strict(),
+  }),
+  arSheets: z.object({ body: z.object({ ticketIds: z.array(uuid).min(1).max(50) }).strict() }),
+  arCombinedRemove: z.object({ params: z.object({ combinedId: uuid, ticketId: uuid }) }),
+  arCombinedSummary: z.object({
+    params: z.object({ combinedId: uuid }),
+    body: z.object({ fileKey }).strict(),
+  }),
+  arInvoiceReceipt: z.object({
+    params: ticketParams,
+    body: z.object({ receiptDate: istDate }).strict(),
+  }),
 };

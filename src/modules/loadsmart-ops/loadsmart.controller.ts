@@ -1272,7 +1272,7 @@ export class LoadsmartOpsController {
   arReassign = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.ar.reassign(req.user!, req.params.ticketId, req.body.ownerId));
   arMove = async (req: Request<LoadsmartRouteParams>, res: Response) =>
-    this.out(req, res, await this.ar.move(req.user!.id, req.params.ticketId, req.body.ownerId));
+    this.out(req, res, await this.ar.move(req.user!, req.params.ticketId, req.body.ownerId));
   arAddFollowUp = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.ar.addFollowUp(req.user!, req.params.ticketId, req.body), 201);
   arAdvanceRequest = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -1289,6 +1289,52 @@ export class LoadsmartOpsController {
       req,
       res,
       await this.ar.updateReminder(req.user!, req.params.ticketId, req.params.reminderId, req.body),
+    );
+  arDeleteReminder = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.ar.deleteReminder(req.user!, req.params.ticketId, req.params.reminderId),
+    );
+  arShipperBilling = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.ar.updateShipperBilling(req.user!.id, req.params.tenantId, req.body),
+    );
+  arCombinedDetail = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.combinedDetail(req.user!, req.params.combinedId));
+  arCombinedRemove = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.removeFromCombined(
+        req.user!,
+        req.params.combinedId,
+        req.params.ticketId,
+      ),
+    );
+  arCombinedCancel = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.cancelCombined(req.user!, req.params.combinedId));
+  arCombinedSummary = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.attachCombinedSummary(
+        req.user!,
+        req.params.combinedId,
+        req.body.fileKey,
+      ),
+    );
+  arInvoiceReceipt = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.recordInvoiceReceipt(
+        req.user!,
+        req.params.ticketId,
+        req.body.receiptDate,
+      ),
     );
   arConsignee = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.ar.setConsigneeContact(req.user!, req.params.ticketId, req.body));
@@ -1396,6 +1442,18 @@ export class LoadsmartOpsController {
     const { fileName, buffer } = await this.arInvoicing.combinedSummarySheet(
       req.user!,
       req.params.combinedId,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  };
+  arInvoiceSheets = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { fileName, buffer } = await this.arInvoicing.invoiceSheets(
+      req.user!,
+      req.body.ticketIds,
     );
     res.setHeader(
       'Content-Type',
