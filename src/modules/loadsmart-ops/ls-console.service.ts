@@ -85,6 +85,8 @@ export function etaPastExpiry(expiresAt: Date | null, etaAt: Date | null): boole
 
 /** GET /tracking/inbox. */
 export interface TrackingInboxQuery extends Omit<AllLoadsFilter, 'status'> {
+  /** Super Admin's member filter on `mine` and its stage counts; ignored for a member. */
+  ownerId?: string;
   view?: TrackingDeskView;
   stage?: TrackingDeskStage;
   /** Older name for view=mine. */
@@ -183,10 +185,10 @@ export class LsConsoleService {
   /** New loads (nobody has claimed them), My loads
    *  with its eight stage filters, and Alerts (my loads with an open tracking alert). A Tracking
    *  member sees New loads and their own; Super Admin sees every Tracking load, so their "mine"
-   *  is every claimed load and their Alerts every load with an open alert, claimed or not. `mine` / `unclaimed` are the older names for view=mine / view=new.
+   *  is every load, claimed or not, and their Alerts every load with an open alert, claimed or not. `mine` / `unclaimed` are the older names for view=mine / view=new.
    *  Tracking sees carrier money only (moneyVisibility). */
   async trackingInbox(actor: PermissionHolder & { id: string }, query: TrackingInboxQuery) {
-    const { mine, unclaimed, stage, ...filter } = query;
+    const { mine, unclaimed, stage, ownerId, ...filter } = query;
     const view: TrackingDeskView | undefined =
       query.view ?? (mine ? 'mine' : unclaimed ? 'new' : undefined);
     const now = this.now();
@@ -202,7 +204,7 @@ export class LsConsoleService {
     );
     const signals = await this.consoleRepository.trackingSignals(rows, now);
     const isMine = (row: AllLoadsRow) =>
-      everyLoad ? !!row.trackingOwnerId : row.trackingOwnerId === actor.id;
+      everyLoad ? !ownerId || row.trackingOwnerId === ownerId : row.trackingOwnerId === actor.id;
     const hasAlert = (row: AllLoadsRow) => (signals.get(row.loadId)?.openAlerts ?? 0) > 0;
     const inAlerts = (row: AllLoadsRow) => hasAlert(row) && (everyLoad || isMine(row));
 
@@ -549,6 +551,8 @@ export class LsConsoleService {
         // What each side pays it with — one rule for every screen (charge-paid-with.ts).
         paidWith: shipperPaidWith(charge, load),
         carrierPaidWith: carrierPaidWith(charge, advance),
+        // How Tracking asked for the carrier to be paid, before it is approved too.
+        requestedPaidWith: charge.paidWith,
         note: charge.note,
         createdAt: charge.createdAt,
         proof: charge.proofFileKey
@@ -841,43 +845,6 @@ export class LsConsoleService {
             pennyDrop: null,
           }
         : null;
-    const advances = [];
-    for (const payment of payments) {
-      const sourcing = await this.repository.findSourcingByLoad(payment.loadId);
-      if (!sourcing) continue;
-      advances.push({
-        payment,
-        lines: payment.lines ?? [],
-        why: 'Carrier advance raised by Tracking once the loading papers were approved',
-        payTo: payTo(sourcing.partner),
-        load: {
-          id: sourcing.loadId,
-          code: sourcing.load.code,
-          tenantId: sourcing.tenantId,
-          status: sourcing.load.status,
-        },
-        waitingHours: waiting(payment.raisedAt),
-      });
-    }
-    // Carrier balance requests raised by Payables, decided on POST /balance-requests/{id}/decision.
-    const balances = [];
-    for (const request of requests) {
-      const sourcing = await this.repository.findSourcingByLoad(request.loadId);
-      if (!sourcing) continue;
-      balances.push({
-        request,
-        lines: request.lines ?? [],
-        why: 'Carrier balance requested by Payables on the original POD',
-        payTo: payTo(sourcing.partner),
-        load: {
-          id: sourcing.loadId,
-          code: sourcing.load.code,
-          tenantId: sourcing.tenantId,
-          status: sourcing.load.status,
-        },
-        waitingHours: waiting(request.raisedAt),
-      });
-    }
     // Charges the shipper approved (or Tracking for them, or pre-approved) wait for Super Admin.
     const charges = !wants('charge')
       ? []
@@ -886,11 +853,103 @@ export class LsConsoleService {
           order: { createdAt: 'ASC' },
           take: 200,
         });
+    const trackingRows = await this.approvalContext(
+      [...payments.map((p) => p.loadId), ...charges.map((c) => c.loadId)],
+      [...payments.map((p) => p.raisedBy), ...charges.map((c) => c.raisedBy)],
+    );
+    const advances = [];
+    for (const payment of payments) {
+      const context = trackingRows.of(payment.loadId, payment.raisedBy);
+      if (!context) continue;
+      advances.push({
+        ...context.row,
+        payment,
+        lines: payment.lines ?? [],
+        why: 'Carrier advance raised by Tracking once the loading papers were approved',
+        payTo: payTo(context.sourcing.partner),
+        waitingHours: waiting(payment.raisedAt),
+      });
+    }
+    const pendingCharges = [];
+    for (const charge of charges) {
+      const context = trackingRows.of(charge.loadId, charge.raisedBy);
+      if (!context) continue;
+      pendingCharges.push({
+        ...charge,
+        ...context.row,
+        label: chargeHeadLabel(charge.chargeType),
+      });
+    }
+    // Carrier balance requests raised by Payables, decided on POST /balance-requests/{id}/decision.
+    const balances = [];
+    const raisers = await this.repository.staffNames(
+      requests.flatMap((request) => request.raisedBy ?? []),
+    );
+    for (const request of requests) {
+      const sourcing = await this.repository.findSourcingByLoad(request.loadId);
+      if (!sourcing) continue;
+      const [shipper] = await this.repository.organizationNames([sourcing.tenantId]);
+      balances.push({
+        request,
+        shipperName: shipper?.name ?? null,
+        carrierName: sourcing.partner?.name ?? null,
+        raisedByName: request.raisedBy ? (raisers.get(request.raisedBy) ?? null) : null,
+        lines: request.lines ?? [],
+        why: 'Carrier balance requested by Payables on the original POD',
+        payTo: payTo(sourcing.partner),
+        load: {
+          id: sourcing.loadId,
+          code: sourcing.load.code,
+          lrNumber: sourcing.load.elrNumber,
+          tenantId: sourcing.tenantId,
+          status: sourcing.load.status,
+        },
+        waitingHours: waiting(request.raisedAt),
+      });
+    }
     return {
       advances,
       balances,
       cancellations: wants('cancellation') ? await this.cancellationRequests() : [],
-      pendingCharges: charges,
+      pendingCharges,
+    };
+  }
+
+  /** What an approval row shows about its load: LR, shipper, carrier and who raised it. */
+  private async approvalContext(loadIds: string[], raiserIds: (string | null)[]) {
+    const ids = [...new Set(loadIds)];
+    const sourcings = ids.length
+      ? await this.repository.sourcings.find({
+          where: { loadId: In(ids) },
+          relations: { load: true, partner: true },
+        })
+      : [];
+    const [shippers, raisers] = await Promise.all([
+      this.repository.organizationNames([...new Set(sourcings.map((s) => s.tenantId))]),
+      this.repository.staffNames(raiserIds.filter((id): id is string => !!id)),
+    ]);
+    return {
+      of: (loadId: string, raisedBy: string | null) => {
+        const sourcing = sourcings.find((s) => s.loadId === loadId);
+        if (!sourcing) return null;
+        return {
+          sourcing,
+          row: {
+            load: {
+              id: sourcing.loadId,
+              code: sourcing.load.code,
+              lrNumber: sourcing.load.elrNumber,
+              tenantId: sourcing.tenantId,
+              status: sourcing.load.status,
+            },
+            shipperName: shippers.find((o) => o.id === sourcing.tenantId)?.name ?? null,
+            carrier: sourcing.partner
+              ? { name: sourcing.partner.name, type: sourcing.partner.partnerType }
+              : null,
+            raisedByName: raisedBy ? (raisers.get(raisedBy) ?? null) : null,
+          },
+        };
+      },
     };
   }
 

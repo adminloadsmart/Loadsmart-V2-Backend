@@ -1164,6 +1164,25 @@ export class LoadsmartOpsController {
     );
   logOriginalPodCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.payables.logCall(req.user!, req.params.loadId, req.body), 201);
+  apLoad = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.loadDetail(req.user!, req.params.loadId));
+  updateBalancePayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.updateBalancePayment(
+        req.user!,
+        req.params.requestId,
+        req.params.paymentId,
+        req.body,
+      ),
+    );
+  updateOriginalPodCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.updateCall(req.user!, req.params.loadId, req.params.callId, req.body),
+    );
   apQueue = async (req: Request, res: Response) =>
     this.out(
       req,

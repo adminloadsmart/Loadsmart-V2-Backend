@@ -27,6 +27,10 @@ export class LsPartnerPaymentEntity {
   @Column({ name: 'payment_type', type: 'enum', enum: [...PARTNER_PAYMENT_TYPES] })
   paymentType!: PartnerPaymentType;
 
+  /** `ADV-…`, quoted by Super Admin, Tracking and accounts. */
+  @Column({ name: 'payment_number', type: 'varchar', length: 20, nullable: true })
+  paymentNumber!: string | null;
+
   @Column({ name: 'gross_amount', type: 'numeric', precision: 12, scale: 2 })
   grossAmount!: string;
 

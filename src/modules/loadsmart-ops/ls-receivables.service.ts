@@ -1210,6 +1210,20 @@ export class LsReceivablesService extends LsServiceBase {
       if (fact.advanceReceived + 0.005 >= fact.advanceExpected) {
         throw new ConflictError('The advance is already received in full');
       }
+      // A load holds one advance row (unique per load and type).
+      const existing = input.loadPaymentId
+        ? null
+        : await this.loadPaymentRepository.findByLoadAndType(sourcing.tenantId, loadId, 'advance');
+      if (existing && existing.verificationStatus !== 'rejected') {
+        const recorded = `₹${Number(existing.amount)}${
+          existing.utrReference ? ` (UTR ${existing.utrReference})` : ''
+        }`;
+        throw new ConflictError(
+          existing.verificationStatus === 'pending'
+            ? `The shipper has already reported an advance of ${recorded} — confirm or reject that one first`
+            : `An advance of ${recorded} is already recorded on this load. Only one advance receipt can be recorded; the rest is collected with the invoice`,
+        );
+      }
       if (input.proofFileKey) {
         await this.fileProof(actor.id, sourcing.tenantId, loadId, input.proofFileKey);
       }
@@ -1232,26 +1246,45 @@ export class LsReceivablesService extends LsServiceBase {
           now,
         );
         if (!verified) throw new ConflictError('That reported advance is already checked');
+        // The advice Receivables attached while verifying shows in the receipt history.
+        if (input.proofFileKey) {
+          await this.loadPaymentRepository.update(sourcing.tenantId, reported.id, {
+            proofFileKey: input.proofFileKey,
+          });
+        }
         paymentId = reported.id;
       } else {
         if (!input.utrReference?.trim()) {
           throw new ValidationError('Add the UTR / transaction ID');
         }
-        const payment = await this.loadPaymentRepository.create({
-          tenantId: sourcing.tenantId,
-          loadId,
-          transporterId: null,
-          paymentType: 'advance',
+        const receipt = {
           amount: input.amount.toFixed(2),
           utrReference: input.utrReference.trim(),
           proofFileKey: input.proofFileKey ?? null,
           paymentDate: input.receivedOn,
-          verificationStatus: 'verified',
-          verifiedBy: actor.id,
-          verifiedAt: now,
           recordedBy: actor.id,
-        });
-        paymentId = payment.id;
+          verifiedAt: now,
+        };
+        if (existing) {
+          const saved = await this.loadPaymentRepository.recordOverRejected(
+            sourcing.tenantId,
+            existing.id,
+            receipt,
+          );
+          if (!saved) throw new ConflictError('This advance changed — reload and try again');
+          paymentId = existing.id;
+        } else {
+          const payment = await this.loadPaymentRepository.create({
+            ...receipt,
+            tenantId: sourcing.tenantId,
+            loadId,
+            transporterId: null,
+            paymentType: 'advance',
+            verificationStatus: 'verified',
+            verifiedBy: actor.id,
+          });
+          paymentId = payment.id;
+        }
       }
       if (!load.advancePaidAt) {
         await this.loadRepository.update(sourcing.tenantId, loadId, {

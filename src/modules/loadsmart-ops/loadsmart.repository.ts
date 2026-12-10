@@ -58,6 +58,11 @@ import { LsPartnerEntity } from './entities/ls-partner.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { ApStatus, PartnerPaymentType, SourcingStatus } from './loadsmart.types';
 
+/** The same test as the load page's `hasIssues`: delivered with issues, a note of one, or a
+ *  claim. `l` is the load, `claim` its claim (joined by the caller). */
+const HAS_DELIVERY_ISSUE =
+  "(l.status = 'delivered_with_issues' OR l.deliveryIssueDetails IS NOT NULL OR claim.id IS NOT NULL)";
+
 /** Every table of the Loadsmart ops module. Sourcings are looked up across tenants — the ops
  *  console is platform-wide — and carry the shipper's tenant for everything downstream. */
 export interface PayablesQueueFilter {
@@ -67,6 +72,8 @@ export interface PayablesQueueFilter {
   search?: string;
   page: number;
   limit: number;
+  /** Super Admin's member filter on view=all. */
+  memberId?: string;
 }
 
 export class LoadsmartRepository {
@@ -527,12 +534,26 @@ export class LoadsmartRepository {
       .leftJoinAndSelect('s.partner', 'pa')
       .innerJoinAndMapOne('s.tracker', LsOriginalPodEntity, 'pod', 'pod.loadId = l.id')
       .leftJoin(OrganizationEntity, 'o', 'o.id = s.tenantId')
+      .leftJoin(LoadClaimEntity, 'claim', 'claim.loadId = s.loadId')
       .addSelect('o.name', 'shipper_name');
     if (filter.view === 'new') query.andWhere('s.payablesOwnerId IS NULL');
     if (filter.view === 'mine')
       query.andWhere('s.payablesOwnerId = :ownerId', { ownerId: filter.ownerId });
-    if (filter.status?.length)
-      query.andWhere('s.apStatus IN (:...status)', { status: filter.status });
+    if (filter.view === 'all' && filter.memberId)
+      query.andWhere('s.payablesOwnerId = :memberId', { memberId: filter.memberId });
+    if (filter.status?.length) {
+      // An unclaimed load's status is `new`; it still counts as delivered with or without issues.
+      const unclaimed = filter.status.flatMap((status) =>
+        status === 'delivered_with_issues'
+          ? [`(s.apStatus = 'new' AND ${HAS_DELIVERY_ISSUE})`]
+          : status === 'delivered_without_issues'
+            ? [`(s.apStatus = 'new' AND NOT ${HAS_DELIVERY_ISSUE})`]
+            : [],
+      );
+      query.andWhere(`(${['s.apStatus IN (:...status)', ...unclaimed].join(' OR ')})`, {
+        status: filter.status,
+      });
+    }
     if (filter.search) {
       query.andWhere(
         new Brackets((where) =>
@@ -540,7 +561,8 @@ export class LoadsmartRepository {
             .where('l.code ILIKE :q')
             .orWhere('l.elrNumber ILIKE :q')
             .orWhere('o.name ILIKE :q')
-            .orWhere('pa.name ILIKE :q'),
+            .orWhere('pa.name ILIKE :q')
+            .orWhere('pod.docketNumber ILIKE :q'),
         ),
         { q: `%${filter.search}%` },
       );
@@ -558,6 +580,54 @@ export class LoadsmartRepository {
         shipperName: (raw[index]?.shipper_name as string | null) ?? null,
       })),
     };
+  }
+
+  /** Loads on the original POD tracker: unclaimed, claimed by the member (or by anyone), and
+   *  all of them, for the queue's tabs. */
+  async payablesTabCounts(
+    ownerId?: string,
+  ): Promise<{ new: number; claimed: number; all: number }> {
+    const base = () =>
+      this.sourcings
+        .createQueryBuilder('s')
+        .innerJoin(LsOriginalPodEntity, 'pod', 'pod.loadId = s.loadId');
+    const claimed = base();
+    if (ownerId) claimed.where('s.payablesOwnerId = :ownerId', { ownerId });
+    else claimed.where('s.payablesOwnerId IS NOT NULL');
+    const [fresh, mine, all] = await Promise.all([
+      base().where('s.payablesOwnerId IS NULL').getCount(),
+      claimed.getCount(),
+      base().getCount(),
+    ]);
+    return { new: fresh, claimed: mine, all };
+  }
+
+  /** Unclaimed loads split by whether the delivery had an issue. */
+  async payablesUnclaimedByIssue(): Promise<{ withIssues: number; withoutIssues: number }> {
+    const base = () =>
+      this.sourcings
+        .createQueryBuilder('s')
+        .innerJoin('s.load', 'l')
+        .innerJoin(LsOriginalPodEntity, 'pod', 'pod.loadId = s.loadId')
+        .leftJoin(LoadClaimEntity, 'claim', 'claim.loadId = s.loadId')
+        .where('s.payablesOwnerId IS NULL');
+    const [withIssues, all] = await Promise.all([
+      base().andWhere(HAS_DELIVERY_ISSUE).getCount(),
+      base().getCount(),
+    ]);
+    return { withIssues, withoutIssues: all - withIssues };
+  }
+
+  countPendingBalanceRequests(): Promise<number> {
+    return this.balanceRequests.countBy({ status: 'pending' });
+  }
+
+  /** The load's current papers with who put them there, oldest first. */
+  loadDocumentRows(tenantId: string, loadId: string): Promise<LoadDocumentEntity[]> {
+    return this.loadDocuments.find({
+      where: { tenantId, loadId, supersededAt: IsNull() },
+      order: { createdAt: 'ASC' },
+    });
   }
 
   /** How many loads sit in each AP status, for the filter chips (the member's own, or all). */

@@ -8,7 +8,18 @@ import {
 } from 'typeorm';
 import { ORIGINAL_POD_STATUSES, OriginalPodStatus, PodLostBy, PodMethod } from '../loadsmart.types';
 
+export const POD_CALL_CONTACTS = ['driver', 'carrier', 'courier', 'shipper', 'other'] as const;
+export type PodCallContact = (typeof POD_CALL_CONTACTS)[number];
+
 export interface OriginalPodCall {
+  /** Set on every call since calls became editable; older ones are keyed by `at`. */
+  id?: string;
+  /** Who was spoken to: driver, carrier, courier, shipper or other. */
+  contact?: PodCallContact;
+  name?: string | null;
+  phone?: string | null;
+  /** The day to follow up (IST `YYYY-MM-DD`). */
+  followUpOn?: string | null;
   at: string;
   by: string;
   outcome: string;

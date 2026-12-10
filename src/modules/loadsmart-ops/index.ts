@@ -116,6 +116,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadDocumentService,
     deps.elrService,
     staffNotifier,
+    codeSequenceRepository,
   );
   tracking.setNotificationTriggers(deps.notificationTriggers);
   // Issuing the e-LR can be the last paper in — the load then moves to Loaded.

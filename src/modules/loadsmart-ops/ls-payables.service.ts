@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { In, IsNull } from 'typeorm';
 import {
   AuthorizationError,
@@ -17,7 +18,7 @@ import { LoadEntity } from '../loads/entities/load.entity';
 import { istDateOf } from '../loads/verification/verification-rules';
 import { SettingsReader } from '../settings/settings.types';
 import { LsBalanceRequestEntity } from './entities/ls-balance-request.entity';
-import { LsOriginalPodEntity } from './entities/ls-original-pod.entity';
+import { LsOriginalPodEntity, PodCallContact } from './entities/ls-original-pod.entity';
 import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
@@ -67,6 +68,8 @@ export interface PayablesQueueQuery {
   view: 'new' | 'mine' | 'all';
   status?: ApStatus[];
   search?: string;
+  /** Super Admin's member filter on view=all. */
+  ownerId?: string;
   page?: number;
   limit?: number;
 }
@@ -108,6 +111,35 @@ export interface BalancePaymentInput {
   paidOn: string;
   proofFileKey: string;
 }
+
+export interface PodCallInput {
+  outcome: string;
+  note?: string;
+  contact?: PodCallContact;
+  name?: string;
+  phone?: string;
+  followUpOn?: string;
+}
+
+/** The papers Payables works from — never the shipper's invoices, debit notes or payments. */
+const AP_DOCUMENT_TYPES: readonly string[] = [
+  'signed_lr',
+  'elr',
+  'load_memo',
+  'loading_slip',
+  'loading_photo',
+  'weighing_slip',
+  'pod_front',
+  'pod_back',
+  'damage_photo',
+  'claim_evidence',
+  'rc_copy',
+  'driver_licence_front',
+  'driver_licence_back',
+];
+
+/** The timeline steps Payables sees on a load: its own, not the shipper-side money. */
+const AP_STEP_PATTERN = /^(payables_|original_pod|partner_|deduction_)/;
 
 export interface OriginalPodFilter {
   status?: OriginalPodStatus[];
@@ -219,26 +251,59 @@ export class LsPayablesService extends LsServiceBase {
     }
   }
 
-  async logCall(actor: ApActor, loadId: string, input: { outcome: string; note?: string }) {
-    const actorId = actor.id;
-    await this.assertCanAct(actor, loadId);
-    const row = await this.assertTracker(loadId);
-    await this.repository.originalPods.update(
-      { id: row.id },
-      {
-        calls: [
-          ...row.calls,
-          {
-            at: this.now().toISOString(),
-            by: actorId,
-            outcome: input.outcome,
-            note: input.note ?? null,
-          },
-        ],
-        updatedBy: actorId,
-      },
-    );
-    return (await this.repository.originalPods.findOneBy({ id: row.id }))!;
+  async logCall(actor: ApActor, loadId: string, input: PodCallInput) {
+    try {
+      await this.assertCanAct(actor, loadId);
+      const row = await this.assertTracker(loadId);
+      await this.repository.originalPods.update(
+        { id: row.id },
+        {
+          calls: [
+            ...row.calls,
+            {
+              id: randomUUID(),
+              at: this.now().toISOString(),
+              by: actor.id,
+              ...this.callFields(input),
+            },
+          ],
+          updatedBy: actor.id,
+        },
+      );
+      return (await this.repository.originalPods.findOneBy({ id: row.id }))!;
+    } catch (error) {
+      rethrow(error, 'Failed to log the call');
+    }
+  }
+
+  /** Corrects a logged call; when it was made and by whom stay as they were. */
+  async updateCall(actor: ApActor, loadId: string, callId: string, input: PodCallInput) {
+    try {
+      await this.assertCanAct(actor, loadId);
+      const row = await this.assertTracker(loadId);
+      if (!row.calls.some((call) => (call.id ?? call.at) === callId)) {
+        throw new NotFoundError(`Call ${callId} not found`);
+      }
+      row.calls = row.calls.map((call) =>
+        (call.id ?? call.at) === callId ? { ...call, ...this.callFields(input) } : call,
+      );
+      row.updatedBy = actor.id;
+      await this.repository.originalPods.save(row);
+      return row;
+    } catch (error) {
+      rethrow(error, 'Failed to update the call');
+    }
+  }
+
+  private callFields(input: PodCallInput) {
+    return {
+      outcome: input.outcome,
+      note: input.note?.trim() || null,
+      contact: input.contact ?? 'other',
+      name: input.name?.trim() || null,
+      phone: input.phone?.trim() || null,
+      followUpOn: input.followUpOn ?? null,
+    };
   }
 
   // --- Ownership -----------------------------------------------------------------------------
@@ -366,7 +431,7 @@ export class LsPayablesService extends LsServiceBase {
   // --- Queue (handover §8.1) ------------------------------------------------------------------
 
   /** New loads (nobody claimed), My loads (the member's own, filtered by AP status) or All loads
-   *  (Super Admin). A member never lists another member's loads. */
+   *  (Super Admin, unclaimed ones included). A member never lists another member's loads. */
   async queue(actor: ApActor, query: PayablesQueueQuery) {
     const everyLoad = seesEveryPayablesLoad(actor);
     if (query.view === 'all' && !everyLoad) {
@@ -377,54 +442,219 @@ export class LsPayablesService extends LsServiceBase {
     const { rows, total } = await this.repository.payablesQueue({
       view: query.view,
       ownerId: actor.id,
+      memberId: query.ownerId,
       status: query.status,
       search: query.search?.trim() || undefined,
       page,
       limit,
     });
-    const today = istDateOf(this.now());
+    // Routes come from the posting and requisition, which the queue query does not join.
+    const routed = await this.repository.findSourcingsByIds(rows.map((row) => row.sourcing.id));
+    const names = await this.repository.staffNames(
+      rows.flatMap((row) => row.sourcing.payablesOwnerId ?? []),
+    );
     const items = [];
     for (const { sourcing, shipperName } of rows) {
-      const tracker = sourcing.tracker;
       const facts = await this.balanceFacts(sourcing);
-      const endsOn = tracker.receivedOn ?? tracker.lostOn ?? today;
-      items.push({
-        sourcingId: sourcing.id,
-        load: {
-          id: sourcing.loadId,
-          code: sourcing.load.code,
-          lrNumber: sourcing.load.elrNumber,
-          tenantId: sourcing.tenantId,
-          vehicleNumber: sourcing.load.vehicleNumber,
-        },
-        shipperName,
-        carrier: sourcing.partner ? { id: sourcing.partner.id, name: sourcing.partner.name } : null,
-        apStatus: sourcing.apStatus,
-        deliveredWithIssues: facts.hasIssues,
-        owner: sourcing.payablesOwnerId,
-        claimedAt: sourcing.payablesClaimedAt,
-        originalPod: {
-          method: tracker.method,
-          courierName: tracker.courierName,
-          awb: tracker.docketNumber,
-          expectedOn: tracker.expectedOn,
-          receivedOn: tracker.receivedOn,
-          lostBy: tracker.lostBy,
-          lostOn: tracker.lostOn,
-        },
-        daysInBucket: daysBetween(tracker.deliveredOn, endsOn),
-        podPenalty: facts.figures.penalty,
-        carrierBalance: facts.available,
-      });
+      items.push(
+        this.queueItem(
+          sourcing,
+          sourcing.tracker,
+          facts,
+          routed.find((row) => row.id === sourcing.id)?.load ?? sourcing.load,
+          shipperName,
+          names,
+        ),
+      );
     }
+    // Super Admin without a member filter sees every load, unclaimed ones included.
+    const wholeDesk = everyLoad && !query.ownerId;
+    const countsFor = query.view === 'mine' || !everyLoad ? actor.id : query.ownerId;
+    const counts = await this.repository.payablesStatusCounts(countsFor);
+    if (everyLoad && !countsFor) {
+      const unclaimed = await this.repository.payablesUnclaimedByIssue();
+      counts.delivered_with_issues = (counts.delivered_with_issues ?? 0) + unclaimed.withIssues;
+      counts.delivered_without_issues =
+        (counts.delivered_without_issues ?? 0) + unclaimed.withoutIssues;
+    }
+    const tabs = await this.repository.payablesTabCounts(everyLoad ? query.ownerId : actor.id);
     return {
       items,
       total,
       page,
       limit,
-      counts: await this.repository.payablesStatusCounts(
-        query.view === 'mine' ? actor.id : undefined,
-      ),
+      counts,
+      tabCounts: {
+        new: tabs.new,
+        mine: wholeDesk ? tabs.all : tabs.claimed,
+        approvals: everyLoad ? await this.repository.countPendingBalanceRequests() : 0,
+      },
+    };
+  }
+
+  private queueItem(
+    sourcing: LsSourcingEntity,
+    tracker: LsOriginalPodEntity,
+    facts: Awaited<ReturnType<LsPayablesService['balanceFacts']>>,
+    routeLoad: LoadEntity,
+    shipperName: string | null,
+    names: Map<string, string>,
+  ) {
+    const load = sourcing.load;
+    const endsOn = tracker.receivedOn ?? tracker.lostOn ?? istDateOf(this.now());
+    const owner = sourcing.payablesOwnerId;
+    return {
+      sourcingId: sourcing.id,
+      load: {
+        id: sourcing.loadId,
+        code: load.code,
+        lrNumber: load.elrNumber,
+        tenantId: sourcing.tenantId,
+        vehicleNumber: load.vehicleNumber,
+      },
+      route: {
+        from: routeLoad.posting?.pickupAddress?.city ?? null,
+        to:
+          routeLoad.posting?.dropAddress?.city ??
+          routeLoad.requisition?.customerDeliveryPoint?.city ??
+          null,
+      },
+      shipperName,
+      carrier: sourcing.partner
+        ? {
+            id: sourcing.partner.id,
+            name: sourcing.partner.name,
+            type: sourcing.partner.partnerType,
+          }
+        : null,
+      apStatus: sourcing.apStatus,
+      deliveredWithIssues: facts.hasIssues,
+      owner: owner ? { id: owner, name: names.get(owner) ?? null } : null,
+      claimedAt: sourcing.payablesClaimedAt,
+      podImageOn: tracker.deliveredOn,
+      originalPod: {
+        method: tracker.method,
+        courierName: tracker.courierName,
+        awb: tracker.docketNumber,
+        expectedOn: tracker.expectedOn,
+        receivedOn: tracker.receivedOn,
+        lostBy: tracker.lostBy,
+        lostOn: tracker.lostOn,
+      },
+      daysInBucket: daysBetween(tracker.deliveredOn, endsOn),
+      podPenalty: facts.figures.penalty,
+      beforeTds: facts.beforeTds,
+      carrierBalance: facts.available,
+      lastRequestRejected: facts.requests.at(-1)?.status === 'rejected',
+    };
+  }
+
+  // --- The load page ---------------------------------------------------------------------------
+
+  /** Everything the Payables load page shows. A member sees unclaimed loads and their own. */
+  async loadDetail(actor: ApActor, loadId: string) {
+    const won = await this.assertWonLoad(loadId);
+    const everyLoad = seesEveryPayablesLoad(actor);
+    if (!everyLoad && won.payablesOwnerId && won.payablesOwnerId !== actor.id) {
+      throw new AuthorizationError('Another Payables member runs this load');
+    }
+    const [sourcing] = await this.repository.findSourcingsByIds([won.id]);
+    if (!sourcing) throw new NotFoundError(`Loadsmart load ${loadId} not found`);
+    const tracker = await this.assertTracker(loadId);
+    const load = sourcing.load;
+    const [facts, balance, partner, organizations, terms, charges, documents, activity, invoice] =
+      await Promise.all([
+        this.balanceFacts(sourcing),
+        this.balancePreview(loadId),
+        sourcing.partnerId ? this.repository.findPartnerWithBroker(sourcing.partnerId) : null,
+        this.repository.organizationNames([sourcing.tenantId]),
+        this.repository.findTerms(sourcing.tenantId),
+        this.repository.listCharges(sourcing.tenantId, loadId),
+        this.repository.loadDocumentRows(sourcing.tenantId, loadId),
+        this.loadActivityService.listByLoad(sourcing.tenantId, loadId),
+        this.repository.findInvoice(sourcing.tenantId, loadId),
+      ]);
+    const arTicket = await this.repository.arTickets.findOneBy({ loadId, kind: 'balance' });
+    const names = await this.repository.staffNames(
+      [
+        sourcing.payablesOwnerId,
+        ...tracker.calls.map((call) => call.by),
+        ...balance.requests.flatMap((request) => [request.raisedBy, request.decidedBy]),
+        ...balance.requests.flatMap((request) => request.payments.map((p) => p.recordedBy)),
+        ...documents.map((document) => document.uploadedBy),
+      ].filter((id): id is string => !!id),
+    );
+    const nameOf = (id: string | null) => (id ? (names.get(id) ?? null) : null);
+    const shipperPaid =
+      (!!arTicket?.closedHow && ['paid', 'excess', 'short'].includes(arTicket.closedHow)) ||
+      (!!invoice && INVOICE_SETTLED_STATUSES.includes(invoice.status));
+    const broker = partner?.broker ?? null;
+    return {
+      ...this.queueItem(sourcing, tracker, facts, load, organizations[0]?.name ?? null, names),
+      podNote: tracker.note,
+      lostNote: tracker.lostNote,
+      driver: { name: load.driverName, phone: load.driverNumber },
+      carrierDetail: {
+        phone: partner?.phone ?? null,
+        bankName: partner?.bankName ?? null,
+        bankAccountName: partner?.bankAccountName ?? null,
+        panNumber: broker?.panNumber ?? null,
+        aadhaarLinked: broker?.aadhaarLinkedToPan ?? false,
+        tdsDeclarationOnFile: partner?.tdsDeclarationOnFile ?? false,
+      },
+      delivery: {
+        issue: load.shortageOrDamage,
+        details: load.deliveryIssueDetails,
+        remarks: load.podRemarks,
+      },
+      shipperNeedsOriginal: terms?.podType === 'original',
+      shipperPayment: {
+        paid: shipperPaid,
+        paidAt: shipperPaid ? (arTicket?.closedAt ?? null) : null,
+      },
+      // A charge that did not go with the advance is paid with the balance.
+      charges: charges
+        .filter((charge) => charge.status === 'approved')
+        .map((charge) => ({
+          id: charge.id,
+          type: charge.chargeType,
+          amount: Number(charge.amount),
+          withAdvance: charge.partnerPaymentId !== null,
+        })),
+      balance: {
+        ...balance,
+        requests: balance.requests.map((request) => ({
+          ...request,
+          raisedByName: nameOf(request.raisedBy),
+          decidedByName: nameOf(request.decidedBy),
+          payments: request.payments.map((payment) => ({
+            ...payment,
+            recordedByName: nameOf(payment.recordedBy),
+          })),
+        })),
+      },
+      documents: documents
+        .filter((document) => AP_DOCUMENT_TYPES.includes(document.docType))
+        .map((document) => ({
+          id: document.id,
+          docType: document.docType,
+          fileKey: document.fileKey,
+          uploadedByName: nameOf(document.uploadedBy),
+          createdAt: document.createdAt,
+        })),
+      calls: tracker.calls
+        .map((call) => ({ ...call, id: call.id ?? call.at, byName: nameOf(call.by) }))
+        .reverse(),
+      activity: activity
+        .filter((entry) => entry.toValue && AP_STEP_PATTERN.test(entry.toValue))
+        .map((entry) => ({
+          id: entry.id,
+          step: entry.toValue!,
+          byName: entry.actorName,
+          at: entry.createdAt,
+          metadata: entry.metadata,
+        }))
+        .reverse(),
     };
   }
 
@@ -909,23 +1139,108 @@ export class LsPayablesService extends LsServiceBase {
         paidOn: input.paidOn,
         requestPaid: requestPaidNow,
       });
-      const facts = await this.balanceFacts(sourcing);
-      const allPaid =
-        facts.live.length > 0 &&
-        facts.live.every((live) => live.paidAt !== null) &&
-        facts.available <= 0.005;
-      if (allPaid) {
-        const updated = await this.loadRepository.update(sourcing.tenantId, request.loadId, {
-          partnerBalancePaidAt: now,
-          updatedBy: actor.id,
-        });
-        if (updated) await this.stageService.closeIfReady(sourcing.tenantId, actor.id, updated);
-      }
+      await this.closeIfFullyPaid(actor.id, sourcing, now);
       await this.refreshApStatus(sourcing.id);
       return payment;
     } catch (error) {
       rethrow(error, 'Failed to record the balance payment');
     }
+  }
+
+  /** Corrects a recorded transfer, under the same checks as recording it. Once the carrier is
+   *  fully paid the amount is fixed (the load has moved on it); the rest can still be corrected. */
+  async updateBalancePayment(
+    actor: ApActor,
+    requestId: string,
+    paymentId: string,
+    input: BalancePaymentInput,
+  ) {
+    try {
+      const request = await this.assertRequest(requestId);
+      const sourcing = await this.assertCanAct(actor, request.loadId);
+      const all = await this.repository.listBalancePayments([request.id]);
+      const payment = all.find((row) => row.id === paymentId);
+      if (!payment) throw new NotFoundError(`Payment ${paymentId} not found`);
+      const others = all.filter((row) => row.id !== paymentId).map((row) => Number(row.amount));
+      const left = round2(Number(request.netAmount) - others.reduce((sum, a) => sum + a, 0));
+      if (input.amount <= 0 || input.amount > left + 0.005) {
+        throw new ValidationError(`Pay more than ₹0 and at most ₹${left}`);
+      }
+      const amountChanged = Math.abs(input.amount - Number(payment.amount)) > 0.005;
+      if (amountChanged && sourcing.load.partnerBalancePaidAt) {
+        throw new ConflictError('The carrier is fully paid, so the amount cannot change');
+      }
+      const now = this.now();
+      const problem = businessDateProblem(
+        input.paidOn,
+        istDateOf(now),
+        request.decidedAt ? istDateOf(request.decidedAt) : null,
+        'the approval',
+      );
+      if (problem) throw new ValidationError(problem);
+      if (input.proofFileKey !== payment.proofFileKey) {
+        await attachPaymentProof(
+          this.storageService,
+          this.documents,
+          actor.id,
+          sourcing.tenantId,
+          sourcing.load,
+          input.proofFileKey,
+        );
+      }
+      const before = {
+        amount: Number(payment.amount),
+        utrReference: payment.utrReference,
+        mode: payment.mode,
+        paidOn: payment.paidOn,
+      };
+      Object.assign(payment, {
+        amount: String(input.amount),
+        utrReference: input.utrReference.trim(),
+        mode: input.mode,
+        paidOn: input.paidOn,
+        proofFileKey: input.proofFileKey,
+      });
+      await this.repository.balancePayments.save(payment);
+      const paidNow = requestPaid(Number(request.netAmount), [...others, input.amount]);
+      if (paidNow !== (request.paidAt !== null)) {
+        await this.repository.balanceRequests.update(
+          { id: request.id },
+          { paidAt: paidNow ? now : null },
+        );
+      }
+      await this.step(sourcing, actor.id, 'partner_balance_payment_edited', 'LS_PARTNER_PAID', {
+        requestId,
+        requestNumber: request.requestNumber,
+        paymentId,
+        before,
+        amount: input.amount,
+        utrReference: input.utrReference,
+        mode: input.mode,
+        paidOn: input.paidOn,
+      });
+      await this.closeIfFullyPaid(actor.id, sourcing, now);
+      await this.refreshApStatus(sourcing.id);
+      return payment;
+    } catch (error) {
+      rethrow(error, 'Failed to edit the balance payment');
+    }
+  }
+
+  /** Every live request paid and nothing left to request: the carrier is paid up. */
+  private async closeIfFullyPaid(actorId: string, sourcing: LsSourcingEntity, now: Date) {
+    if (sourcing.load.partnerBalancePaidAt) return;
+    const facts = await this.balanceFacts(sourcing);
+    const allPaid =
+      facts.live.length > 0 &&
+      facts.live.every((live) => live.paidAt !== null) &&
+      facts.available <= 0.005;
+    if (!allPaid) return;
+    const updated = await this.loadRepository.update(sourcing.tenantId, sourcing.loadId, {
+      partnerBalancePaidAt: now,
+      updatedBy: actorId,
+    });
+    if (updated) await this.stageService.closeIfReady(sourcing.tenantId, actorId, updated);
   }
 
   /** Re-works the saved AP status after anything that can change it — also called by the other

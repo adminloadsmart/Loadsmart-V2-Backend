@@ -1077,6 +1077,24 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.apQueue),
     asyncHandler(c.apQueue),
   );
+  router.get(
+    '/payables/loads/:loadId',
+    team(LS_PAYABLES, LS_MONEY_APPROVE),
+    validate(v.load),
+    asyncHandler(c.apLoad),
+  );
+  router.patch(
+    '/balance-requests/:requestId/payments/:paymentId',
+    team(LS_PAYABLES),
+    validate(v.updateBalancePayment),
+    asyncHandler(c.updateBalancePayment),
+  );
+  router.patch(
+    '/loads/:loadId/original-pod/calls/:callId',
+    team(LS_PAYABLES),
+    validate(v.updateOriginalPodCall),
+    asyncHandler(c.updateOriginalPodCall),
+  );
   router.put(
     '/loads/:loadId/ap/pod',
     team(LS_PAYABLES),

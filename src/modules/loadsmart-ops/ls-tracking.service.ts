@@ -10,6 +10,7 @@ import { PermissionHolder } from '../../shared/middleware/require-permission.mid
 import { seesEveryTrackingLoad } from './console-rules';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
+import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.repository';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { LoadDocumentService } from '../loads/documents/load-document.service';
 import { ElrService } from '../loads/elr/elr.service';
@@ -23,7 +24,11 @@ import { ElrEditInput, ElrInput } from '../loads/utils/elr.interface';
 import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
 import { PreapprovedCharge } from './entities/ls-commercial-terms.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
-import { LOADING_SIDE_HEADS, PartnerPaymentStatus } from './loadsmart.types';
+import {
+  LOADING_SIDE_HEADS,
+  LOADSMART_SEQUENCE_SCOPE,
+  PartnerPaymentStatus,
+} from './loadsmart.types';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { MAX_ADVANCE_PERCENT, TRACKING_CHARGE_STAGES, paidWithOptions } from './ls-charge-rules';
 import { partnerAdvanceWithCharges } from './loadsmart-rules';
@@ -107,6 +112,8 @@ export function chargeNeedsAdmin(loadCode: string, charge: LoadChargeEntity, hea
   };
 }
 
+const ADVANCE_NUMBER_OFFSET = 1000;
+
 /**
  * Loadsmart's Tracking team on a load it won:
  * - charges (proof optional, paid now / with the advance / with the balance) — the shipper always
@@ -130,6 +137,7 @@ export class LsTrackingService extends LsServiceBase {
     private readonly documents: LoadDocumentService,
     private readonly elrService: ElrService,
     private readonly notifier: LsStaffNotifier,
+    private readonly codeSequenceRepository: CodeSequenceRepository,
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
@@ -421,7 +429,7 @@ export class LsTrackingService extends LsServiceBase {
       );
       const code = sourcing.load.code;
       const head = charge.chargeType.replace(/_/g, ' ');
-      await this.notifier.notifyUsers([charge.raisedBy], {
+      await this.notifier.notifyUsers([charge.raisedBy, sourcing.trackingOwnerId], {
         type: `charge.admin_${input.decision}`,
         title: `Charge ${input.decision} — ${code}`,
         body:
@@ -455,6 +463,7 @@ export class LsTrackingService extends LsServiceBase {
       const sourcing = await this.assertWonLoad(loadId);
       const charge = await this.repository.findCharge(sourcing.tenantId, loadId, chargeId);
       if (!charge) throw new NotFoundError(`Charge ${chargeId} not found`);
+      this.assertRecordsPayments(actorId, sourcing);
       if (charge.paidWith !== 'now') {
         throw new ConflictError('Only a charge paid now is paid on its own');
       }
@@ -579,6 +588,24 @@ export class LsTrackingService extends LsServiceBase {
         ? advance.lines[0].amount
         : undefined,
     });
+  }
+
+  private async nextAdvanceNumber(): Promise<string> {
+    const sequence = await this.repository.transaction((manager) =>
+      this.codeSequenceRepository.next('ls_partner_advance', LOADSMART_SEQUENCE_SCOPE, manager),
+    );
+    return `ADV-${ADVANCE_NUMBER_OFFSET + sequence}`;
+  }
+
+  /** Only the member running the load records what was paid to the carrier — Super Admin
+   *  approves, and records only on a load they claimed themselves. */
+  private assertRecordsPayments(actorId: string, sourcing: LsSourcingEntity): void {
+    if (sourcing.trackingOwnerId === actorId) return;
+    throw new AuthorizationError(
+      sourcing.trackingOwnerId
+        ? 'Only the Tracking member running this load records its payments'
+        : 'Claim this load first',
+    );
   }
 
   // --- Ownership -----------------------------------------------------------------------------
@@ -855,7 +882,10 @@ export class LsTrackingService extends LsServiceBase {
         tdsPercent,
         input.amount,
       );
+      // A re-raise keeps the number it had.
+      const paymentNumber = existing?.paymentNumber ?? (await this.nextAdvanceNumber());
       const data = {
+        paymentNumber,
         grossAmount: String(amounts.gross),
         tdsAmount: String(amounts.tds),
         deductionAmount: '0',
@@ -906,7 +936,7 @@ export class LsTrackingService extends LsServiceBase {
         [LS_PAYABLES, LS_MONEY_APPROVE],
         {
           type: 'partner_advance.raised',
-          title: `Carrier advance raised — ${load.code}`,
+          title: `Carrier advance ${paymentNumber} raised — ${load.code}`,
           body: `Tracking raised a carrier advance of ₹${amounts.net} (net of TDS) for ${load.code}. Super Admin decides, then accounts pay and Tracking records it.`,
           loadId,
           metadata: { paymentId: raised.id, gross: amounts.gross, net: amounts.net },
@@ -986,14 +1016,16 @@ export class LsTrackingService extends LsServiceBase {
       );
       const code = sourcing.load?.code ?? payment.loadId;
       const verb = input.decision.replace('_', ' ');
+      const named = payment.paymentNumber ?? payment.paymentType;
       const notice = {
         type: `partner_${payment.paymentType}.${input.decision}`,
         title: `Carrier ${payment.paymentType} ${verb} — ${code}`,
-        body: `Super Admin ${verb === 'approved' ? 'approved' : `put the ${payment.paymentType} ${verb}`} for ${code}${reason ? `: ${reason}` : ''}.`,
+        body: `Super Admin ${verb} ${named} for ${code}${reason ? `: ${reason}` : ''}.`,
         loadId: payment.loadId,
         metadata: { paymentId, decision: input.decision, reason },
       };
-      await this.notifier.notifyUsers([payment.raisedBy], notice);
+      // Whoever raised it, and whoever runs the load now (they record the payment).
+      await this.notifier.notifyUsers([payment.raisedBy, sourcing.trackingOwnerId], notice);
       if (input.decision === 'approved') {
         await this.notifier.notifyPermission(
           [LS_PAYABLES],
@@ -1016,6 +1048,7 @@ export class LsTrackingService extends LsServiceBase {
   ): Promise<LsPartnerPaymentEntity> {
     try {
       const sourcing = await this.assertWonLoad(loadId);
+      this.assertRecordsPayments(actorId, sourcing);
       const advance = await this.repository.findPartnerPayment(sourcing.id, 'advance');
       if (!advance) throw new ConflictError('Tracking has not raised the carrier advance');
       if (advance.status !== 'approved') {

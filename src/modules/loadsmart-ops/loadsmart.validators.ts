@@ -95,6 +95,7 @@ import {
   AR_PAYMENT_MODES,
   AR_STAGES,
 } from './ar-rules';
+import { POD_CALL_CONTACTS } from './entities/ls-original-pod.entity';
 const uuid = z.string().uuid();
 const loadParams = z.object({ loadId: uuid });
 const sourcingParams = z.object({ sourcingId: uuid });
@@ -204,6 +205,27 @@ const partnerBody = z
   .strict();
 
 /** Ops console (/v1/loadsmart-ops) and the shipper's Loadsmart routes on /v1/loads. */
+const balancePaymentBody = z
+  .object({
+    amount: z.number().positive().max(100_000_000),
+    utrReference: z.string().trim().min(6).max(100),
+    mode: z.enum(PAYMENT_MODES),
+    paidOn: isoDateSchema,
+    proofFileKey: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
+const podCallBody = z
+  .object({
+    outcome: z.string().trim().min(1).max(100),
+    note: z.string().trim().max(500).optional(),
+    contact: z.enum(POD_CALL_CONTACTS).optional(),
+    name: z.string().trim().max(150).optional(),
+    phone: z.string().trim().max(20).optional(),
+    followUpOn: isoDateSchema.optional(),
+  })
+  .strict();
+
 export const loadsmartValidators = {
   empty: z.object({}),
   load: z.object({ params: loadParams }),
@@ -1291,6 +1313,7 @@ export const loadsmartValidators = {
           .transform((value) => (Array.isArray(value) ? value : [value]))
           .optional(),
         search: z.string().trim().max(100).optional(),
+        ownerId: uuid.optional(),
         page: z.coerce.number().int().min(1).optional(),
         limit: z.coerce.number().int().min(1).max(100).optional(),
       })
@@ -1391,24 +1414,16 @@ export const loadsmartValidators = {
   }),
   recordBalancePayment: z.object({
     params: z.object({ requestId: uuid }),
-    body: z
-      .object({
-        amount: z.number().positive().max(100_000_000),
-        utrReference: z.string().trim().min(6).max(100),
-        mode: z.enum(PAYMENT_MODES),
-        paidOn: isoDateSchema,
-        proofFileKey: z.string().trim().min(1).max(500),
-      })
-      .strict(),
+    body: balancePaymentBody,
   }),
-  originalPodCall: z.object({
-    params: loadParams,
-    body: z
-      .object({
-        outcome: z.string().trim().min(1).max(100),
-        note: z.string().trim().max(500).optional(),
-      })
-      .strict(),
+  originalPodCall: z.object({ params: loadParams, body: podCallBody }),
+  updateOriginalPodCall: z.object({
+    params: z.object({ loadId: uuid, callId: z.string().min(1).max(60) }),
+    body: podCallBody,
+  }),
+  updateBalancePayment: z.object({
+    params: z.object({ requestId: uuid, paymentId: uuid }),
+    body: balancePaymentBody,
   }),
 
   // Super Admin cancels a Loadsmart load from the console: a reason code from Settings.
@@ -1667,6 +1682,8 @@ export const loadsmartValidators = {
           .optional(),
         view: z.enum(TRACKING_DESK_VIEWS).optional(),
         stage: z.enum(TRACKING_DESK_STAGES).optional(),
+        /** Super Admin: one member's loads in `mine` and its stage counts. */
+        ownerId: uuid.optional(),
         mine: booleanString.optional(),
         unclaimed: booleanString.optional(),
         q: z.string().trim().min(2).max(50).optional(),

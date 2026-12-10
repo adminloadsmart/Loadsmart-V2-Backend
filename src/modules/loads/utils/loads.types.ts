@@ -470,5 +470,6 @@ export type CodeSequenceEntityKind =
   | 'ls_invoice'
   | 'ls_credit_note'
   | 'ls_balance_request'
+  | 'ls_partner_advance'
   | 'ls_ar_ticket'
   | 'ls_combined_invoice';

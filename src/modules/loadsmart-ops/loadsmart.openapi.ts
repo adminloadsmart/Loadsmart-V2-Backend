@@ -1714,7 +1714,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.trackingInbox,
     description:
-      "Tracking's desk: Loadsmart-run loads from Truck assigned to the Delivered buckets. `view` = new (unclaimed) | mine | alerts (mine with an open tracking alert), `stage` = one of the eight My loads filters (`mine` / `unclaimed` are older names for the views). A Tracking member sees New loads and their own; Super Admin sees all, and their `mine` is every claimed load. Counts: new, mine, alerts, stages (per stage, my loads). Each row adds lrNumber / reference, paymentStatus (payment_requested | payment_approved | payment_done for the advance), location (destination, deliverByAt, appointment, timing on_time | delayed), trackingTag (gps_active | sim_active | consent_pending | fastag_only | no_tracking), openAlerts and nextAction. Carrier money only, no margin.",
+      "Tracking's desk: Loadsmart-run loads from Truck assigned to the Delivered buckets. `view` = new (unclaimed) | mine | alerts (mine with an open tracking alert), `stage` = one of the eight My loads filters (`mine` / `unclaimed` are older names for the views). A Tracking member sees New loads and their own; Super Admin sees all, and their `mine` is every load, claimed or not, or one member's with `ownerId`. Counts: new, mine, alerts, stages (per stage, my loads). Each row adds lrNumber / reference, paymentStatus (payment_requested | payment_approved | payment_done for the advance), location (destination, deliverByAt, appointment, timing on_time | delayed), trackingTag (gps_active | sim_active | consent_pending | fastag_only | no_tracking), openAlerts and nextAction. Carrier money only, no margin.",
   },
   {
     method: 'post',
@@ -2088,6 +2088,32 @@ const ROWS: Row[] = [
     permissions: [LS_RECEIVABLES],
     schema: v.combined,
     description: 'The combined invoice summary sheet (xlsx).',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/payables/loads/{loadId}`,
+    op: 'loadsmart.apLoad',
+    permissions: [LS_PAYABLES, LS_MONEY_APPROVE],
+    schema: v.load,
+    description:
+      'The Payables load page: queue fields, balance and requests, carrier, delivery, documents, calls and activity.',
+  },
+  {
+    method: 'patch',
+    path: `${OPS}/balance-requests/{requestId}/payments/{paymentId}`,
+    op: 'loadsmart.updateBalancePayment',
+    permissions: [LS_PAYABLES],
+    schema: v.updateBalancePayment,
+    description:
+      'Correct a recorded balance transfer; the amount is fixed once the carrier is fully paid.',
+  },
+  {
+    method: 'patch',
+    path: `${OPS}/loads/{loadId}/original-pod/calls/{callId}`,
+    op: 'loadsmart.updateOriginalPodCall',
+    permissions: [LS_PAYABLES],
+    schema: v.updateOriginalPodCall,
+    description: 'Correct a logged original POD call.',
   },
 ];
 

@@ -105,6 +105,32 @@ export class LoadPaymentRepository {
     return result.affected ? this.payments.findOneBy({ tenantId, id }) : null;
   }
 
+  /** Receivables records the money itself on a row it had rejected — a load holds one payment
+   *  per type, so that row takes the new receipt, already verified. */
+  async recordOverRejected(
+    tenantId: string,
+    id: string,
+    fields: {
+      amount: string;
+      utrReference: string;
+      proofFileKey: string | null;
+      paymentDate: string;
+      recordedBy: string;
+      verifiedAt: Date;
+    },
+  ): Promise<boolean> {
+    const result = await this.payments.update(
+      { tenantId, id, verificationStatus: 'rejected' },
+      {
+        ...fields,
+        verificationStatus: 'verified',
+        verifiedBy: fields.recordedBy,
+        rejectionReason: null,
+      },
+    );
+    return !!result.affected;
+  }
+
   /** Loadsmart's Receivables matched the shipper's reported payment against the bank. */
   async markVerified(
     tenantId: string,
