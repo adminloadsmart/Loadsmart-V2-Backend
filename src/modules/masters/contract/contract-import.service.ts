@@ -55,6 +55,9 @@ export function parseContractSheet(
       ['transporter', 'transporterCode', 'transporterGstin', 'transporterName'],
       ['sourceCity'],
       ['destinationCity'],
+      ['truckBody'],
+      ['truckCapacityTons'],
+      ['truckLengthFt'],
       ['agreedRate'],
       ['validFrom'],
       ['validTo'],
@@ -70,6 +73,11 @@ function toContractInput(row: ContractImportRow, transporterId: string): CreateC
     sourceState: row.sourceState,
     destinationCity: row.destinationCity,
     destinationState: row.destinationState,
+    truckType: {
+      bodyType: row.truckBody,
+      capacityTons: row.truckCapacityTons,
+      lengthFt: row.truckLengthFt,
+    },
     agreedRate: row.agreedRate,
     billingUnit: row.billingUnit,
     validFrom: row.validFrom,
@@ -107,7 +115,7 @@ export class ContractImportService {
         options.length
           ? 'Transporter: pick from the dropdown (your active transporters), or type a transporter code, GSTIN or exact name.'
           : 'You have no active transporters yet — add them first (Transporters tab), then type their code, GSTIN or name in the Transporter column.',
-        'A transporter can hold one contract per lane; priorities on a lane must be unique and shares add up to 100% at most. Rows breaking these are reported and skipped.',
+        'A transporter can hold one contract per lane and truck type; priorities must be unique and shares add up to 100% at most, per lane and truck type. Rows breaking these are reported and skipped.',
       ],
     });
   }

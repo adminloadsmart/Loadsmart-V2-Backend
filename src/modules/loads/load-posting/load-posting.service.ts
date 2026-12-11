@@ -25,6 +25,7 @@ import { formatLoadCode, LOAD_CODE_SEQUENCE_SCOPE } from '../utils/code.util';
 import { driverAssignmentMessage, FleetOwnerLookup } from '../utils/driver-assignment-message';
 import { LoadStageHook } from '../utils/load.interface';
 import { assertOwnFleetAllowed, OwnsFleetLookup } from '../utils/own-fleet-guard';
+import { contractsForTruck, sameTruckType } from '../../masters/contract/contract.types';
 import { CreatePostingData, LoadPostingRepository } from './load-posting.repository';
 import { LoadCargoItemEntity } from '../entities/load-cargo-item.entity';
 import { LoadStatus } from '../utils/loads.types';
@@ -734,14 +735,16 @@ export class LoadPostingService {
   }
 
   /** PL-21 — only a transporter with a Settings → Masters → Contracts contract valid today on this
-   *  lane corridor (pickup city + state → drop city + state) can be indented. Same match as the
-   *  picker (CustomerContractService.list). The returned `rate` is per truck: a per-ton contract's
+   *  lane corridor (pickup city + state → drop city + state) for the load's truck type can be
+   *  indented. Same match as the picker (CustomerContractService.list); an edit keeps the posting's
+   *  own contract (`keepId`) while it still fits. The returned `rate` is per truck: a per-ton contract's
    *  agreed rate times the cargo on each truck. */
   private async assertIndentContract(
     tenantId: string,
     pickup: ResolvedPlace,
     drop: ResolvedPlace,
-    input: Pick<PostLoadInput, 'transporterId' | 'weightTonnes' | 'truckCount'>,
+    input: Pick<PostLoadInput, 'transporterId' | 'weightTonnes' | 'truckCount' | 'truck'>,
+    keepId?: string | null,
   ): Promise<{ id: string; transporter: TransporterEntity; rate: string }> {
     const contracts = await this.repository.findMasterContractsOnLane(tenantId, {
       sourceCity: pickup.address.city ?? '',
@@ -750,14 +753,28 @@ export class LoadPostingService {
       destinationState: drop.address.state ?? '',
     });
     const today = toIstDateString(new Date());
-    const match = contracts.find(
+    // The validator requires a truck for an indent.
+    const truck = {
+      bodyType: input.truck!.body,
+      capacityTons: input.truck!.capacityTons,
+      lengthFt: input.truck!.bodyLengthFt,
+    };
+    const valid = contracts.filter(
       (contract) =>
         contract.transporterId === input.transporterId &&
         contract.validFrom <= today &&
         contract.validTo >= today,
     );
+    const match =
+      valid.find(
+        (contract) =>
+          contract.id === keepId &&
+          (!contract.truckType || sameTruckType(contract.truckType, truck)),
+      ) ?? contractsForTruck(valid, truck, today)[0];
     if (!match) {
-      throw new ValidationError('This transporter has no valid contract on this lane');
+      throw new ValidationError(
+        'This transporter has no valid contract on this lane for this truck type',
+      );
     }
     if (match.transporter.status !== 'active') {
       throw new ConflictError('This transporter is not active');
@@ -1281,10 +1298,16 @@ export class LoadPostingService {
       this.assertPlacesDiffer(pickup, drop);
       let contractRate: string | null = null;
       if (posting.mode === 'indent') {
-        const contract = await this.assertIndentContract(tenantId, pickup, drop, input);
+        const contract = await this.assertIndentContract(
+          tenantId,
+          pickup,
+          drop,
+          input,
+          posting.contractId,
+        );
         if (contract.id !== posting.contractId) {
           throw new ValidationError(
-            'This lane is on a different contract — cancel the indent and post it again',
+            'This lane and truck type are on a different contract — cancel the indent and post it again',
           );
         }
         contractRate = contract.rate;

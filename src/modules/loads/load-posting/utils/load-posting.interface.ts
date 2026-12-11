@@ -140,6 +140,9 @@ export interface ContractsQueryInput {
   pickupState: string;
   dropCity: string;
   dropState: string;
+  truckBody?: TransporterTruckBody;
+  truckCapacityTons?: number;
+  truckLengthFt?: string;
 }
 
 export interface CreateContractInput {

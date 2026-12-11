@@ -1,4 +1,5 @@
 import { ArchivedFilter } from '../../../shared/archive/archive-filter';
+import type { TransporterTruckType } from '../transporter/transporter-truck.constants';
 import { PaginationInput } from '../../../shared/utils/pagination';
 import { ContractBillingUnit, ContractDisplayStatus, ContractSortField } from './contract.types';
 
@@ -12,6 +13,7 @@ export interface ContractLane {
 
 export interface CreateContractInput extends ContractLane {
   transporterId: string;
+  truckType: TransporterTruckType;
   agreedRate: number;
   billingUnit: ContractBillingUnit;
   /** 'YYYY-MM-DD' */
@@ -35,4 +37,7 @@ export interface ListContractsInput extends PaginationInput {
 
 export interface LaneAllocationInput extends ContractLane {
   excludeContractId?: string;
+  truckBody?: TransporterTruckType['bodyType'];
+  truckCapacityTons?: number;
+  truckLengthFt?: string;
 }

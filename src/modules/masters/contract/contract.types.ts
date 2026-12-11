@@ -1,3 +1,41 @@
+import type { TransporterTruckType } from '../transporter/transporter-truck.constants';
+
+export function sameTruckType(a?: TransporterTruckType | null, b?: TransporterTruckType | null) {
+  if (!a || !b) return !a && !b;
+  return (
+    a.bodyType === b.bodyType &&
+    Number(a.capacityTons) === Number(b.capacityTons) &&
+    a.lengthFt === b.lengthFt
+  );
+}
+
+/** The lane's contracts an indent for `truck` can use: those for that truck type, plus a
+ *  transporter's contract with no truck type (made before U64) unless they have one for this truck
+ *  that is valid today. */
+export function contractsForTruck<
+  T extends {
+    transporterId: string;
+    truckType?: TransporterTruckType | null;
+    validFrom: string;
+    validTo: string;
+  },
+>(contracts: T[], truck: TransporterTruckType, today: string): T[] {
+  const typed = new Set(
+    contracts
+      .filter(
+        (c) =>
+          c.truckType &&
+          sameTruckType(c.truckType, truck) &&
+          c.validFrom <= today &&
+          c.validTo >= today,
+      )
+      .map((c) => c.transporterId),
+  );
+  return contracts.filter((c) =>
+    c.truckType ? sameTruckType(c.truckType, truck) : !typed.has(c.transporterId),
+  );
+}
+
 /** Add a contract → "Billing unit": the agreed rate is per ton or per truck. */
 export const CONTRACT_BILLING_UNITS = ['per_ton', 'per_truck'] as const;
 export type ContractBillingUnit = (typeof CONTRACT_BILLING_UNITS)[number];

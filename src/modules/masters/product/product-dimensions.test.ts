@@ -31,10 +31,9 @@ describe('a product size is all three sides or none (U39)', () => {
   });
 });
 
-describe('road freight only (U39)', () => {
-  it('no longer takes the air conversion model', () => {
-    expect(create({ conversionModel: 'express_air' }).success).toBe(false);
-    expect(create({ conversionModel: 'surface_road' }).success).toBe(true);
+describe('no conversion model (U59)', () => {
+  it('no longer takes a conversion model', () => {
+    expect(create({ conversionModel: 'surface_road' }).success).toBe(false);
   });
 
   it('has no Conversion Model column in the template', () => {

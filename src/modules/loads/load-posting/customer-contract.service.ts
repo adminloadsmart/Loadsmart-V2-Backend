@@ -1,6 +1,7 @@
 import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
 import { AuditService } from '../../audit/audit.service';
 import { toIstDateString } from '../../../shared/utils/ist-time';
+import { contractsForTruck } from '../../masters/contract/contract.types';
 import { LoadPostingRepository } from './load-posting.repository';
 import { ContractsQueryInput, CreateContractInput } from './utils/load-posting.interface';
 
@@ -57,7 +58,8 @@ export class CustomerContractService {
 
   /**
    * Indent picker (PL-21): the transporters with a Settings → Masters → Contracts contract on the
-   * load's lane corridor — source city + state to destination city + state. Each comes with
+   * load's lane corridor — source city + state to destination city + state — and, once the load's
+   * truck is picked, for that truck type (contractsForTruck). Each comes with
    * `selectable` (valid today and the transporter is active); the rest are returned disabled with a
    * `reason`, not hidden (PL-21 note 1). Loadsmart is never an option — it is not in the
    * Transporter master.
@@ -71,7 +73,16 @@ export class CustomerContractService {
         destinationState: input.dropState,
       });
       const today = toIstDateString(new Date());
-      return contracts.map((contract) => {
+      const { truckBody, truckCapacityTons, truckLengthFt } = input;
+      const usable =
+        truckBody && truckCapacityTons && truckLengthFt
+          ? contractsForTruck(
+              contracts,
+              { bodyType: truckBody, capacityTons: truckCapacityTons, lengthFt: truckLengthFt },
+              today,
+            )
+          : contracts;
+      return usable.map((contract) => {
         const valid = contract.validFrom <= today && contract.validTo >= today;
         const active = contract.transporter?.status === 'active';
         return {
@@ -84,6 +95,7 @@ export class CustomerContractService {
           pickupState: contract.sourceState,
           dropCity: contract.destinationCity,
           dropState: contract.destinationState,
+          truckType: contract.truckType,
           rate: contract.agreedRate,
           billingUnit: contract.billingUnit,
           priority: contract.priority,

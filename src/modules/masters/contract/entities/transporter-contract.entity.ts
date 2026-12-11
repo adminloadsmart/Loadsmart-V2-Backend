@@ -9,11 +9,12 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { TransporterEntity } from '../../transporter/entities/transporter.entity';
+import type { TransporterTruckType } from '../../transporter/transporter-truck.constants';
 import { CONTRACT_BILLING_UNITS, ContractBillingUnit } from '../contract.types';
 
 /**
  * Settings → Masters → Contracts: a transporter's agreed rate and allocation priority on one lane
- * (source city/state → destination city/state). Also the Post a load Indent source: a load can be
+ * (source city/state → destination city/state) for one truck type. Also the Post a load Indent source: a load can be
  * indented to a transporter with a contract valid today on its pickup → drop corridor. Lane matching
  * is case-insensitive on city + state.
  */
@@ -31,6 +32,9 @@ export class TransporterContractEntity {
   @Column({ name: 'source_state', type: 'varchar', length: 100 }) sourceState!: string;
   @Column({ name: 'destination_city', type: 'varchar', length: 100 }) destinationCity!: string;
   @Column({ name: 'destination_state', type: 'varchar', length: 100 }) destinationState!: string;
+  /** The truck the rate is for; null only on contracts made before truck types (U64). */
+  @Column({ name: 'truck_type', type: 'jsonb', nullable: true })
+  truckType!: TransporterTruckType | null;
   @Column({ name: 'agreed_rate', type: 'numeric', precision: 12, scale: 2 }) agreedRate!: string;
   @Column({ name: 'billing_unit', type: 'enum', enum: [...CONTRACT_BILLING_UNITS] })
   billingUnit!: ContractBillingUnit;

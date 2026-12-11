@@ -8,6 +8,11 @@ import {
   CONTRACT_SORT_FIELDS,
 } from './contract.types';
 import { archivedQuery } from '../../../shared/archive/archive-filter';
+import { truckTypePick } from '../transporter/transporter-truck.validators';
+import {
+  rowsForTruckPick,
+  TRANSPORTER_TRUCK_BODIES,
+} from '../transporter/transporter-truck.constants';
 
 const uuid = z.string().uuid();
 const place = z.string().trim().min(1).max(100);
@@ -23,6 +28,7 @@ const lane = {
 const fields = {
   transporterId: uuid,
   ...lane,
+  truckType: truckTypePick,
   agreedRate: z.number().positive().max(100_000_000),
   billingUnit: z.enum(CONTRACT_BILLING_UNITS),
   validFrom: isoDateSchema,
@@ -47,8 +53,8 @@ const listFilters = {
 
 /** One bulk-upload row — the transporter is named by the template's dropdown value
  *  ("TRP-0001 · ABC Logistics"), or by code, GSTIN or exact name. Held to the Add Contract form:
- *  transporter, both ends of the lane (city and state), rate and both dates are mandatory, and the
- *  expiry must be after the valid-from date. Billing unit and priority default as on the form
+ *  transporter, both ends of the lane (city and state), truck type (body, tonnes, feet), rate and
+ *  both dates are mandatory, and the expiry must be after the valid-from date. Billing unit and priority default as on the form
  *  (per ton, P1) when left blank. */
 export const contractImportRowSchema = z
   .object({
@@ -57,6 +63,9 @@ export const contractImportRowSchema = z
     transporterGstin: z.string().trim().min(1).optional(),
     transporterName: z.string().trim().min(1).optional(),
     ...lane,
+    truckBody: z.enum(TRANSPORTER_TRUCK_BODIES),
+    truckCapacityTons: z.number().positive().max(100),
+    truckLengthFt: z.coerce.string().trim().min(1).max(20),
     agreedRate: fields.agreedRate,
     billingUnit: fields.billingUnit.default('per_ton'),
     validFrom: isoDateSchema,
@@ -66,6 +75,15 @@ export const contractImportRowSchema = z
     notes: fields.notes,
   })
   .strict()
+  .refine(
+    (row) =>
+      rowsForTruckPick({
+        body: row.truckBody,
+        capacityTons: row.truckCapacityTons,
+        bodyLengthFt: row.truckLengthFt,
+      }).length > 0,
+    { message: 'Not a truck type we offer', path: ['truckLengthFt'] },
+  )
   .refine((row) => row.validTo > row.validFrom, {
     message: 'Expiry date must be after the valid-from date',
     path: ['validTo'],
@@ -92,6 +110,12 @@ export const contractValidators = {
   delete: z.object({ params }),
   restore: z.object({ params }),
   laneAllocation: z.object({
-    query: z.object({ ...lane, excludeContractId: uuid.optional() }),
+    query: z.object({
+      ...lane,
+      excludeContractId: uuid.optional(),
+      truckBody: z.enum(TRANSPORTER_TRUCK_BODIES).optional(),
+      truckCapacityTons: z.coerce.number().positive().optional(),
+      truckLengthFt: z.string().trim().min(1).max(20).optional(),
+    }),
   }),
 };
