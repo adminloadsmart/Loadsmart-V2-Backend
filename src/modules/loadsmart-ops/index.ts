@@ -1,4 +1,7 @@
 import { DataSource } from 'typeorm';
+import { APPROVAL_REMINDERS_QUEUE } from './approvals/approval-notice.constants';
+import { createApprovalReminderWorker } from './approvals/approval-reminder.worker';
+import { LsApprovalReminderService } from './approvals/approval-reminder.service';
 import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.repository';
 import { LoadMemoRepository } from '../loads/memo/load-memo.repository';
 import { LoadPaymentRepository } from '../loads/payments/load-payment.repository';
@@ -73,6 +76,13 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.storageService,
   );
   const staffNotifier = new LsStaffNotifier(repository);
+  // The one reminder for a request still waiting for Super Admin after 30 minutes.
+  const approvalReminders = new LsApprovalReminderService(
+    repository,
+    dataSource,
+    staffNotifier,
+    createJobQueue(APPROVAL_REMINDERS_QUEUE),
+  );
   const loadPaymentRepository = new LoadPaymentRepository(dataSource);
   const codeSequenceRepository = new CodeSequenceRepository(dataSource);
   const shipper = new LsShipperService(
@@ -492,7 +502,12 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     dataSource,
     deps.settings,
   );
+  shipper.setApprovalReminders(approvalReminders);
+  tracking.setApprovalReminders(approvalReminders);
+  payables.setApprovalReminders(approvalReminders);
+  placementOffer.setApprovalReminders(approvalReminders);
   const placementTimersQueue = createJobQueue(PLACEMENT_TIMERS_QUEUE);
+
   // Lane matching: board offers, Placement's matched list and the requirement go only to the
   // brokers on the load's lane (modules/lane-matching).
   if (deps.brokerMatcher) {
@@ -513,6 +528,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     placementOffer,
     /** Placement console v2 memo — composition-root feeds it the memo's load events and notices. */
     placementMemo,
+    approvalRemindersWorker: createApprovalReminderWorker((job) => approvalReminders.remind(job)),
     placementTimersWorker: createPlacementTimersWorker(async () => {
       await placementBidding.sweep();
       await placementMemo.sweep();

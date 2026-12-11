@@ -1083,6 +1083,7 @@ export function buildContainer(dataSource: DataSource): Container {
       messaging.outboundWorker,
       loadNotices.worker,
       loadsmart.placementTimersWorker,
+      loadsmart.approvalRemindersWorker,
       notificationTriggerWorker,
       notificationScheduleWorker,
       organization.documentVerificationWorker,
