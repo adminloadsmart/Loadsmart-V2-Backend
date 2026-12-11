@@ -10,7 +10,13 @@ import { LoadPostingEntity } from '../loads/load-posting/entities/load-posting.e
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
 import { LoadBidService } from '../loads/bids/load-bid.service';
 import { BIDDING_CLOSED_MESSAGE, bidWindowClosesAt } from '../loads/bids/bid-rules';
-import { applyRateChange, cutsLeft, PlacementBidSource, RateChange } from './placement-bidding';
+import {
+  applyRateChange,
+  cutsLeft,
+  PlacementBidSource,
+  RateChange,
+  minStep,
+} from './placement-bidding';
 import { LoadMemoService } from '../loads/memo/load-memo.service';
 import { LoadService } from '../loads/core/load.service';
 import { LoadStageService } from '../loads/core/load-stage.service';
@@ -69,6 +75,7 @@ import {
   BrokerCounterInput,
   ShipperCounterView,
   PlacementBidHook,
+  PartnerReductionLimit,
 } from './loadsmart.interface';
 import { ResolvedSettings, SettingsReader } from '../settings/settings.types';
 
@@ -617,6 +624,23 @@ export class LsSourcingService extends LsServiceBase {
     return this.savePartnerBid(actorId, sourcingId, { ...input, channel: 'phone' });
   }
 
+  /** BID-T6: the limit on a reduction of this broker's live bid; null when he has none. */
+  async reductionLimitFor(
+    sourcingId: string,
+    partnerId: string,
+  ): Promise<PartnerReductionLimit | null> {
+    const live = await this.findLivePartnerBid(sourcingId, partnerId);
+    if (!live) return null;
+    const sourcing = await this.assertSourcing(sourcingId);
+    const lastRate = tripAmount(
+      Number(live.rate),
+      sourcing.load.freightType,
+      Number(sourcing.load.plannedCapacityTonnes),
+    );
+    const loadMinCut = sourcing.minCutAmount === null ? null : Number(sourcing.minCutAmount);
+    return { maxAllowed: Math.floor(lastRate - minStep(loadMinCut)), locked: live.locked };
+  }
+
   /** "No, keep my bid" on BID-T5: no more position messages to him on this load. */
   async keepPartnerBid(sourcingId: string, partnerId: string): Promise<boolean> {
     const result = await this.repository.partnerBids.update(
@@ -864,7 +888,11 @@ export class LsSourcingService extends LsServiceBase {
       });
       // Re-rank, then BID-T5 / BID-T8 and the new-lowest alert. Never undoes the bid.
       await this.safeBidHook(
-        (hook) => hook.afterBid(sourcingId, partner.id, source, before),
+        (hook) =>
+          hook.afterBid(sourcingId, partner.id, source, before, {
+            // A truck added to a bid changes no rate, so it isn't confirmed again.
+            rateChanged: !live || Number(live.rate) !== rate,
+          }),
         undefined,
       );
       return {
@@ -1797,7 +1825,7 @@ export class LsSourcingService extends LsServiceBase {
         loadId,
         driver,
         true,
-        { holdMemo: true },
+        { holdMemo: true, tellFailedChecks: true },
       );
       await this.step(sourcing, null, 'driver_named', 'LS_DRIVER_NAMED', {
         driverName: result.driver?.name ?? driver.driverName,

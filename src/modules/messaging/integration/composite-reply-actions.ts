@@ -90,6 +90,18 @@ export class CompositeReplyActions implements ReplyActions {
     return this.receiverForm.applyReceiverForm(context, receiver);
   }
 
+  async applySetPriceAccept(
+    context: RecipientLoadContext,
+    truckNumber: string,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const actions = this.byKind[context.recipientKind];
+    if (!actions?.applySetPriceAccept) {
+      return { resolution: 'needs_review', note: 'set-price accept is not taken on WhatsApp' };
+    }
+    return actions.applySetPriceAccept(context, truckNumber, inbound);
+  }
+
   async applyTruckReplacement(
     context: RecipientLoadContext,
     truckNumber: string,

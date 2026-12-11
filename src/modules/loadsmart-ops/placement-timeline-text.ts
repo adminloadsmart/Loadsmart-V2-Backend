@@ -274,6 +274,8 @@ const MESSAGES: Record<string, (to: string) => string> = {
   LS_N_0119: (to) => `New load sent to ${to}`,
   LS_N_0120: (to) => `Load offered to ${to}`,
   LS_N_0120_V2: (to) => `Load offered to ${to}`,
+  BROKER_LOAD_REQUEST: (to) => `Load offered to ${to}`,
+  TRANSPORTER_LOAD_REQUEST: (to) => `Load offered to ${to}`,
   LS_N_0137: (to) => `Told ${to} the rate agreed on the call`,
   LS_N_0138: (to) => `Asked ${to}: no truck yet — does he still need it?`,
   MEMO_01: (to) => `Asked ${to} if the truck is still free`,

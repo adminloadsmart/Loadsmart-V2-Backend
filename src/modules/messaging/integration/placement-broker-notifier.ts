@@ -1,13 +1,21 @@
 import type {
   BoardPartner,
+  BrokerBidConfirmation,
   LoadBoardOffer,
   PlacementBrokerMessenger,
   RequirementSendResult,
 } from '../../loadsmart-ops/loadsmart.interface';
+import { BID_LOCKED_TEXT } from '../../loads/bids/reduction/bid-reduction.constants';
 import { MESSAGING_ACTORS } from '../messaging.constants';
 import { OutboundMessageService } from '../outbound/outbound-message.service';
 import { renderTemplateBody, TemplateKey } from '../templates/template-registry';
-import { formatFullAddress, formatReportingTime, formatTruckType } from './offer-formatting';
+import {
+  formatChangedFields,
+  formatFullAddress,
+  formatReportingTime,
+  formatTruckType,
+} from './offer-formatting';
+import type { LoadChange } from '../../loads/load-posting/utils/load-changes';
 
 const rupees = (amount: number) => Math.round(amount).toLocaleString('en-IN');
 
@@ -19,22 +27,64 @@ const rupees = (amount: number) => Math.round(amount).toLocaleString('en-IN');
  */
 export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
   constructor(
-    private readonly outbound: Pick<OutboundMessageService, 'sendOffer' | 'sendTemplate'>,
+    private readonly outbound: Pick<
+      OutboundMessageService,
+      'sendOffer' | 'sendTemplate' | 'sendSession'
+    >,
   ) {}
+
+  /** BID-T4: a text inside the 24-h window (his own reply just opened it), else the template —
+   *  as the shipper's transporters get it. */
+  async bidReceived(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: BrokerBidConfirmation,
+  ): Promise<void> {
+    const variables = {
+      origin: offer.pickupLabel,
+      destination: offer.dropLabel,
+      bid: rupees(values.bid),
+      reductions_left: values.cutsLeft === 0 ? `0. ${BID_LOCKED_TEXT}` : String(values.cutsLeft),
+    };
+    try {
+      await this.outbound.sendSession({
+        tenantId: offer.tenantId,
+        loadId: offer.loadId,
+        loadRef: offer.loadCode,
+        recipient: { kind: 'partner', refId: partner.id, name: partner.name, phone: partner.phone },
+        kind: 'info',
+        content: { type: 'text', text: renderTemplateBody('BID_T4', variables) },
+        fallbackTemplate: { templateKey: 'BID_T4', variables },
+        actor: MESSAGING_ACTORS.loadBoard,
+      });
+    } catch (error) {
+      console.error(`[messaging] BID-T4 ${offer.loadCode} to partner ${partner.id} failed`, error);
+    }
+  }
 
   positionUpdate(
     offer: LoadBoardOffer,
     partner: BoardPartner,
     values: { bid: number; position: string; minStep: number; cutsLeft: number },
   ): Promise<RequirementSendResult> {
-    return this.send(offer, partner, 'BID_T5', true, {
+    // The reduce form (BID-T6) takes at most his bid less the minimum step.
+    const maxAllowed = Math.floor(values.bid - values.minStep);
+    const variables = {
       origin: offer.pickupLabel,
       destination: offer.dropLabel,
       bid: rupees(values.bid),
       position: values.position,
       min_step: rupees(values.minStep),
       cuts_left_text: values.cutsLeft === 1 ? '1 more time' : `${values.cutsLeft} more times`,
-    });
+    };
+    return this.send(
+      offer,
+      partner,
+      'BID_T5',
+      true,
+      variables,
+      maxAllowed > 0 ? { max_allowed: String(maxAllowed) } : undefined,
+    );
   }
 
   callRateLogged(
@@ -102,6 +152,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
   async loadUpdated(
     offer: LoadBoardOffer,
     partners: BoardPartner[],
+    changes: LoadChange[],
   ): Promise<RequirementSendResult[]> {
     const variables = {
       from_address: formatFullAddress(offer.pickupAddress),
@@ -109,6 +160,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
       truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
       reporting_time: formatReportingTime(offer.pickupAt),
       close_time: formatReportingTime(offer.biddingClosesAt),
+      changed_fields: formatChangedFields(changes),
     };
     const results: RequirementSendResult[] = [];
     for (const partner of partners) {
@@ -123,6 +175,8 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
     templateKey: TemplateKey,
     hasButtons: boolean,
     variables: Record<string, string>,
+    /** Values handed to the template's form when it opens. */
+    flowData?: Record<string, string>,
   ): Promise<RequirementSendResult> {
     try {
       const request = {
@@ -138,6 +192,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
         templateKey,
         variables,
         actor: MESSAGING_ACTORS.loadBoard,
+        ...(flowData ? { flowData } : {}),
       };
       const sent = hasButtons
         ? await this.outbound.sendOffer({

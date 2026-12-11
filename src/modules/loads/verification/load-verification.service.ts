@@ -1,3 +1,4 @@
+import { VAHAN_FAILED_REASON } from './verification.constants';
 import { ConflictError, rethrow } from '../../../shared/errors';
 import { UlipError } from '../../../adapters/ulip.client';
 import { DlVerificationClient } from '../../../adapters/sarathi.client';
@@ -490,7 +491,7 @@ export function vahanFailedError(
   return new ConflictError(
     `Truck ${vehicleNumber} failed the VAHAN check (${check.failures.join('; ')}). Ask the ${askWho} for a different truck.`,
     {
-      reason: 'vahan_failed',
+      reason: VAHAN_FAILED_REASON,
       vehicleNumber,
       failures: check.failures,
       verificationId: check.id,

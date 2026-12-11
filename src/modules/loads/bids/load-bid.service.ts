@@ -48,6 +48,7 @@ import {
   MEMO_REJECTED_ROUTE_CHANGE_REASON,
   TRUCK_UNAVAILABLE_ROUTE_CHANGE_REASON,
   TRUCK_CLEARED,
+  NAME_DRIVER_REFUSALS,
 } from '../memo/load-memo.constants';
 import { BidReductionResult } from './reduction/bid-reduction.interface';
 import { DEFAULT_MIN_BID_STEP_RUPEES } from './reduction/bid-reduction.constants';
@@ -374,6 +375,7 @@ export class LoadBidService {
     if (clash) {
       throw new ConflictError(
         `Vehicle ${vehicleNumber} is already on an active load elsewhere (load ${clash.code})`,
+        { reason: NAME_DRIVER_REFUSALS.vehicleInUse, vehicleNumber },
       );
     }
   }

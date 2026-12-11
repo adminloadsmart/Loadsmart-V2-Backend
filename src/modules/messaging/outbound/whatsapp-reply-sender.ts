@@ -4,6 +4,7 @@ import {
   PROMPT_FALLBACK_TEMPLATES,
   WHATSAPP_INTERACTIVE_LIMITS,
   MESSAGING_ACTORS,
+  PRICE_FORM_FLOW,
 } from '../messaging.constants';
 import { ReplyPrompt } from '../messaging.types';
 import {
@@ -66,7 +67,9 @@ export class WhatsappReplySender implements ReplySender {
     replyToInboundId: string,
   ): Promise<void> {
     const fallbackTemplateKey = PROMPT_FALLBACK_TEMPLATES[prompt] as TemplateKey | null;
+    const isPriceForm = prompt === 'price_form';
     await this.outbound.sendSession({
+      ...(isPriceForm ? { formTemplateKey: 'TRANSPORTER_PRICE_FORM' as const } : {}),
       recipient: {
         kind: context.recipientKind,
         refId: context.recipientRefId,
@@ -76,7 +79,7 @@ export class WhatsappReplySender implements ReplySender {
       tenantId: context.tenantId,
       loadId: context.loadId,
       loadRef: context.loadRef,
-      kind: prompt,
+      kind: isPriceForm ? 'rate_request' : prompt,
       content: this.promptContent(context, prompt),
       ...(fallbackTemplateKey
         ? {
@@ -201,6 +204,16 @@ export class WhatsappReplySender implements ReplySender {
 
   /** The question as a text the user answers by swiping (quoting) it. */
   private promptContent(context: RecipientLoadContext, prompt: ReplyPrompt): SessionContent {
+    if (prompt === 'price_form') {
+      return {
+        type: 'flow',
+        message: {
+          ...PRICE_FORM_FLOW,
+          bodyText: REPLY_TEXTS.priceFormPrompt(context.loadRef),
+          fallbackText: REPLY_TEXTS.rateRequest(context.loadRef),
+        },
+      };
+    }
     const text =
       prompt === 'rate_request'
         ? REPLY_TEXTS.rateRequest(context.loadRef)

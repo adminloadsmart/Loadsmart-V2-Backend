@@ -5,6 +5,7 @@ import {
   ASKS_FOR_VARIABLE,
   FLOW_FORM_TEMPLATE_KEYS,
   FLOW_TOKEN_FIELD,
+  DISPATCH_FORM_TEMPLATE_KEYS,
   DRIVER_FORM_TEMPLATE_KEYS,
   PRICE_FORM_TEMPLATE_KEYS,
   REDUCE_BID_TEMPLATE_KEY,
@@ -14,8 +15,11 @@ import {
   MEMO_ID_VARIABLE,
   NO_TRUCK_TEMPLATE_KEY,
   RATE_FORM_TEMPLATE_KEYS,
+  SET_PRICE_REQUEST_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
+  BID_RETRY,
+  BID_RETRY_VARIABLE,
   PAPERS_FORM_TEMPLATE_KEY,
   PAYMENT_FORM_TEMPLATE_KEYS,
   RECEIVER_FORM_TEMPLATE_KEY,
@@ -43,6 +47,7 @@ import {
   parsePriceForm,
   parseRateForm,
   parseNewReportingForm,
+  parseDispatchForm,
   parseTruckForm,
   parseLoadingPapersForm,
   parsePaymentForm,
@@ -421,8 +426,12 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const isReduceBidForm = templateKey === REDUCE_BID_TEMPLATE_KEY;
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
+    const isSetPriceForm =
+      templateKey !== null && SET_PRICE_REQUEST_TEMPLATE_KEYS.includes(templateKey);
     const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
     const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
+    const isDispatchForm =
+      templateKey !== null && DISPATCH_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isReceiverForm = templateKey === RECEIVER_FORM_TEMPLATE_KEY;
     const isPaymentForm = templateKey !== null && PAYMENT_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isPapersForm = templateKey === PAPERS_FORM_TEMPLATE_KEY;
@@ -432,9 +441,11 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         !isPriceForm &&
         !isReduceBidForm &&
         !isTruckForm &&
+        !isSetPriceForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
         !isDriverForm &&
+        !isDispatchForm &&
         !isPaymentForm &&
         !isNewReportingForm &&
         !isPapersForm)
@@ -447,8 +458,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
-    if (isReduceBidForm && context && context.recipientKind === 'transporter') {
-      // (A broker's Reduce bid goes through the rate form below.)
+    if (isReduceBidForm && context) {
       // BID-T6 Send new bid: the rate reduces his own bid (not the shipper's counter).
       const outcome: ActionOutcome = this.actions.applyReduceBidForm
         ? await this.actions.applyReduceBidForm(
@@ -493,6 +503,33 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         routingMethod,
       );
     }
+    if (isDispatchForm && context) {
+      // LS_N_0121 / BID-T9 Send details: the DL number and date of birth go to Sarathi at once,
+      // the truck to VAHAN. The DL photos are kept on this reply (media ids) until they can be
+      // downloaded for manual verification.
+      const details = parseDispatchForm(inbound.flowResponse);
+      const ready = Boolean(details.isComplete && details.licenceNumber && details.dateOfBirth);
+      // "Thanks. We're checking the driver details." goes first: a failed check (LS_N_0108 /
+      // LS_N_0108B) is sent while the details are applied, so it must not land before it.
+      if (ready) {
+        await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.driverFormReceived, inbound.id, {
+          context,
+          asksFor: null,
+        });
+      }
+      const outcome = await this.actions.applyDispatch(context, details, inbound);
+      if (ready && outcome.resolution === 'details_received') {
+        // The verdict reaches him as the memo going out or LS_N_0108 / LS_N_0108B: no more replies.
+        return {
+          ...evidenceFor(context, routingMethod),
+          resolution: outcome.resolution,
+          resolutionNote: `${outcome.note ?? 'driver details'}${
+            details.hasDlPhotos ? '; DL photos kept on the reply (not downloaded yet)' : ''
+          }`,
+        };
+      }
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
     if (isReceiverForm && context) {
       // LS_N_0081 Add contact: the receiver is saved on the load.
       const outcome: ActionOutcome = this.actions.applyReceiverForm
@@ -527,12 +564,50 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     if (isNewTruckForm && context) {
       // LS_N_0108 Send new truck: the truck on the load is replaced and VAHAN runs again.
       const truckNumber = parseTruckForm(inbound.flowResponse);
+      const retry = answeredMessage?.variables?.[BID_RETRY_VARIABLE];
+      if (truckNumber && retry) {
+        // Refused before he held the load: the new truck repeats the bid / acceptance.
+        const outcome =
+          retry === BID_RETRY.setPrice && this.actions.applySetPriceAccept
+            ? await this.actions.applySetPriceAccept(context, truckNumber, inbound)
+            : retry === BID_RETRY.truck
+              ? await this.actions.applyTruck(context, truckNumber, inbound)
+              : await this.actions.applyRate(context, Number(retry), truckNumber, inbound);
+        return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+      }
+      if (truckNumber && this.actions.applyTruckReplacement) {
+        // "Thanks. We're checking the new truck." goes first: VAHAN's verdict (LS_N_0108 again
+        // on a fail) is sent while the replacement runs, so it must not land before this reply.
+        await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.newTruckChecking, inbound.id, {
+          context,
+          asksFor: null,
+        });
+        const replaced = await this.actions.applyTruckReplacement(context, truckNumber);
+        if (replaced.confirmationText === REPLY_TEXTS.newTruckChecking) {
+          // Already sent above: only the resolution is recorded.
+          return {
+            ...evidenceFor(context, routingMethod),
+            resolution: replaced.resolution,
+            resolutionNote: replaced.note ?? null,
+          };
+        }
+        return this.finish(replaced, context, senderIdentity, inbound.id, routingMethod);
+      }
+      const outcome: ActionOutcome = {
+        resolution: 'validation_failed',
+        note: 'new truck form without a truck number we can read',
+        confirmationText: REPLY_TEXTS.truckFormNotReadable,
+      };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isSetPriceForm && context) {
+      const truckNumber = parseTruckForm(inbound.flowResponse);
       const outcome: ActionOutcome =
-        truckNumber && this.actions.applyTruckReplacement
-          ? await this.actions.applyTruckReplacement(context, truckNumber)
+        truckNumber && this.actions.applySetPriceAccept
+          ? await this.actions.applySetPriceAccept(context, truckNumber, inbound)
           : {
               resolution: 'validation_failed',
-              note: 'new truck form without a truck number we can read',
+              note: 'set-price accept without a truck number we can read',
               confirmationText: REPLY_TEXTS.truckFormNotReadable,
             };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
@@ -585,7 +660,6 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     }
     const classified = classifyTypedReply(sourceText);
     if (classified.kind === null) {
-      await this.sender.sendInfo(senderIdentity, REPLY_TEXTS.notUnderstood, inbound.id);
       return this.needsReview('text not understood');
     }
     const value: ReplyValue =
@@ -934,7 +1008,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     // outcome with neither a reply nor a next question still gets a closing reply.
     const closingText =
       outcome.confirmationText ??
-      (outcome.nextPrompt
+      (outcome.nextPrompt || outcome.silent
         ? null
         : outcome.resolution === 'needs_review'
           ? REPLY_TEXTS.teamWillCheck(context.loadRef)

@@ -90,6 +90,12 @@ const TRUCK_NEEDED_BUTTONS = [
   { title: 'Accept', action: 'accept', flow: true },
   { title: 'Reject', action: 'reject' },
 ] as const satisfies readonly TemplateButton[];
+// Set-price load requests: a template takes one Flow button, so only Accept opens a form.
+const SET_PRICE_BUTTONS = [
+  { title: 'Accept', action: 'accept', flow: true },
+  { title: 'Negotiate', action: 'negotiate' },
+  { title: 'Reject', action: 'reject' },
+] as const satisfies readonly TemplateButton[];
 // LS_N_0105 (load-flow spec §13): Give rate opens ls_rate_form; Reject stays a quick reply.
 const RATE_REQUEST_BUTTONS = [
   { title: 'Give rate', action: 'give_rate', flow: true },
@@ -247,7 +253,7 @@ export const TEMPLATE_REGISTRY = {
   // position. At 0 reductions left `reductions_left` carries "Your bid is now locked." (MSG91
   // bid_t4_bid_received, named parameters).
   BID_T4: {
-    audience: TRANSPORTER,
+    audience: [...TRANSPORTER, ...BROKER],
     intent: 'update',
     category: 'UTILITY',
     kind: 'template',
@@ -271,6 +277,84 @@ export const TEMPLATE_REGISTRY = {
     catalogParameterNames: true,
     body: 'New load from Loadsmart: {{from_area}} to {{to_area}}, {{truck_type}}, {{weight}} t, reporting {{reporting_time}}. Rate ₹{{rate}}. Are you interested?',
     buttons: OFFER_REPLIES,
+  },
+  // A market load with a set price, to the shipper's own transporters (MSG91
+  // transporter_load_request_v2; replaces LS_N_0119). Accept opens ls_truck_form: the truck number
+  // is the bid at that price. Negotiate sends the price form (TRANSPORTER_PRICE_FORM).
+  TRANSPORTER_LOAD_REQUEST: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'load_label',
+      'shipper_name',
+      'origin',
+      'destination',
+      'truck_type',
+      'commodity',
+      'packaging',
+      'odc',
+      'reporting_time',
+      'agreed_freight',
+      'note',
+    ],
+    catalogParameterNames: true,
+    body:
+      '🚛 *Truck needed · {{load_label}}*\n\n' +
+      '🏢 {{shipper_name}} needs a truck at your agreed freight.\n\n' +
+      '📍 From: {{origin}}\n' +
+      '🟢 To: {{destination}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '📦 Goods: {{commodity}}, {{packaging}}\n' +
+      '📏 ODC: *{{odc}}*\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Agreed freight: *₹{{agreed_freight}}*\n' +
+      '📝 Note: {{note}}\n\n' +
+      'Accept and send your truck number, ask for a different rate, or reject.',
+    buttons: SET_PRICE_BUTTONS,
+  },
+  // The same for a Loadsmart load with a set price, to brokers (MSG91 broker_load_request): the
+  // rate is the partner rate (Loadsmart's margin taken out). Negotiate is a phone call.
+  BROKER_LOAD_REQUEST: {
+    audience: BROKER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'offer',
+    variables: [
+      'from_address',
+      'to_address',
+      'truck_type',
+      'commodity',
+      'packaging',
+      'odc',
+      'reporting_time',
+      'agreed_rate',
+      'note',
+    ],
+    catalogParameterNames: true,
+    body:
+      '🚛 *Truck needed at agreed rate*\n\n' +
+      '📍 From: {{from_address}}\n' +
+      '🟢 To: {{to_address}}\n' +
+      '🚛 Truck: {{truck_type}}\n' +
+      '📦 Goods: {{commodity}}, {{packaging}}\n' +
+      '📏 ODC: *{{odc}}*\n' +
+      '🗓️ Reporting: {{reporting_time}}\n' +
+      '💰 Agreed rate: *₹{{agreed_rate}}*\n' +
+      '📝 Note: {{note}}\n\n' +
+      'Accept and send your truck number, ask for a different rate, or reject.',
+    buttons: SET_PRICE_BUTTONS,
+  },
+  // Not an MSG91 template: the form message sent after Negotiate on TRANSPORTER_LOAD_REQUEST
+  // (ls_price_form). Logged under this key so the submit routes as the transporter's price.
+  TRANSPORTER_PRICE_FORM: {
+    audience: TRANSPORTER,
+    intent: 'action',
+    category: 'UTILITY',
+    kind: 'rate_request',
+    variables: [],
+    body: 'Send your price for this load.',
   },
   LS_N_0119: {
     audience: TRANSPORTER,
@@ -1018,8 +1102,9 @@ export const TEMPLATE_REGISTRY = {
   },
   // LS_N_0121 — the shipper accepted the transporter's rate, or the indent was accepted (MSG91
   // ls_n_0121_rate_accepted_transporter, named parameters). Send details opens
-  // ls_truck_driver_form; its submit goes to the team's review for now (no DL OCR yet). Details
-  // typed as a reply are still taken. Replaces the old ls_n_0121.
+  // ls_truck_driver_form; its submit (DISPATCH_FORM_FIELDS) goes to VAHAN and Sarathi at once.
+  // The DL photos are kept as media ids until they can be downloaded. Details typed as a reply
+  // are still taken. Replaces the old ls_n_0121.
   LS_N_0121: {
     audience: TRANSPORTER,
     intent: 'action',
@@ -1562,16 +1647,24 @@ export const TEMPLATE_REGISTRY = {
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['from_address', 'to_address', 'truck_type', 'reporting_time', 'close_time'],
+    variables: [
+      'from_address',
+      'to_address',
+      'truck_type',
+      'reporting_time',
+      'close_time',
+      'changed_fields',
+    ],
     catalogParameterNames: true,
     body:
-      '🔄 *Load updated*\n\n' +
+      '🔄 *Load details updated*\n\n' +
       '📍 From: {{from_address}}\n' +
       '🟢 To: {{to_address}}\n' +
       '🚛 Truck: {{truck_type}}\n' +
       '🗓️ Reporting: {{reporting_time}}\n' +
-      '⏳ Bidding closes: *{{close_time}}*\n\n' +
-      'You can give or update your rate.',
+      '⏳ Bidding closes: *{{close_time}}*\n' +
+      '✏️ Changed: {{changed_fields}}\n\n' +
+      'Your rate stays as it is. Tap below if you want to update it.',
     buttons: [{ title: 'Give or update rate', action: 'give_rate', flow: true }],
   },
   // PLC-05 — "Ask the broker": the shipper asked a lower price, so Placement offers the broker

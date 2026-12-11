@@ -1,3 +1,4 @@
+import type { LoadChange } from '../../loads/load-posting/utils/load-changes';
 import {
   DUE_DATE_FORMAT_OPTIONS,
   INDIAN_NUMBER_LOCALE,
@@ -98,4 +99,22 @@ export function formatShipperNote(note: string | null): string {
 export function formatPackaging(packaging: string | null): string {
   if (!packaging) return TEMPLATE_VALUE_NOT_GIVEN;
   return packaging.charAt(0).toUpperCase() + packaging.slice(1);
+}
+
+const CHANGE_LABELS = {
+  reporting_time: 'Reporting time',
+  pickup: 'Pickup address',
+  drop: 'Drop address',
+  truck_type: 'Truck type',
+} as const;
+
+/** PLC-04's {{changed_fields}}: "Reporting time (was …), Drop address". */
+export function formatChangedFields(changes: readonly LoadChange[]): string {
+  return changes
+    .map((change) =>
+      change.field === 'reporting_time'
+        ? `${CHANGE_LABELS[change.field]} (was ${formatReportingTime(change.previous)})`
+        : CHANGE_LABELS[change.field],
+    )
+    .join(', ');
 }

@@ -5,6 +5,7 @@ import {
 } from '../../../../adapters/msg91-whatsapp-report';
 import {
   ButtonsMessage,
+  FlowMessage,
   FetchedMedia,
   ListMessage,
   SendResult,
@@ -146,6 +147,31 @@ export class Msg91WhatsappProvider implements WhatsappProvider {
                 })),
               },
             ],
+          },
+        },
+      }),
+    );
+  }
+
+  /** Meta's interactive `flow` message through MSG91's session API. ⚠️ MSG91 doesn't document
+   *  this type: check it arrives on a real number (the caller falls back to a text). */
+  async sendFlow(toPhone: string, message: FlowMessage): Promise<SendResult> {
+    return this.guard(() =>
+      this.client.postWhatsappSession(toPhone, {
+        contentType: 'interactive',
+        interactive: {
+          type: 'flow',
+          body: { text: message.bodyText },
+          action: {
+            name: 'flow',
+            parameters: {
+              flow_message_version: '3',
+              flow_id: message.flowId,
+              flow_cta: message.buttonText,
+              ...(message.flowToken ? { flow_token: message.flowToken } : {}),
+              flow_action: 'navigate',
+              flow_action_payload: { screen: message.screen },
+            },
           },
         },
       }),

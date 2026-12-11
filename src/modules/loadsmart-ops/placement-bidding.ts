@@ -1,3 +1,4 @@
+import { DEFAULT_MIN_BID_STEP_RUPEES } from '../loads/bids/reduction/bid-reduction.constants';
 /**
  * Placement console v2 bidding rules (spec "Bidding rules", "Clocks and timers", "Log a call",
  * "Extend bidding"). Pure — unit-tested in placement-bidding.test.ts.
@@ -51,11 +52,11 @@ export function cutsLeftText(left: number): string {
   return left === 1 ? '1 more time' : `${left} more times`;
 }
 
-/** "Minimum cut: set by Placement per load. Default: ₹500 or 2% of the broker's previous rate,
- *  whichever is lower. Measured against his own last rate." */
-export function minStep(previousRate: number, loadMinCut: number | null): number {
+/** The smallest reduction, measured against his own last rate: Placement's per-load figure, else
+ *  ₹500 — the same default as the shipper's transporters (artifact BID-T5; user, 11 Dec). */
+export function minStep(loadMinCut: number | null): number {
   if (loadMinCut !== null && loadMinCut > 0) return loadMinCut;
-  return Math.min(500, Math.round(previousRate * 0.02));
+  return DEFAULT_MIN_BID_STEP_RUPEES;
 }
 
 // --- Position messages ---------------------------------------------------------------------------
@@ -68,22 +69,21 @@ export interface PositionedBid {
 }
 
 /**
- * Who gets BID-T5 after a bid, cut or call rate. Every broker with a live bid who is not lowest,
- * has not locked his bid and has not said "No, keep my bid" — but only when something changed for
- * him: the new bid made someone else the lowest, or it's the bidder's own new position. The
- * lowest is never told he is lowest.
+ * Who gets BID-T5 (artifact; user, 11 Dec): after every new or reduced bid, every broker with a
+ * live bid who is not lowest — even if his position is the same — unless his bid is locked or he
+ * said "No, keep my bid". A change with no new rate (a truck added) tells them only when it made
+ * someone else the lowest. The lowest is never told he is lowest.
  */
 export function positionRecipients(
   before: readonly PositionedBid[],
   after: readonly PositionedBid[],
-  bidderId: string,
+  rateChanged: boolean,
 ): string[] {
   const lowestBefore = new Set(before.filter((bid) => bid.rank === 1).map((bid) => bid.partnerId));
-  const lowestAfter = after.filter((bid) => bid.rank === 1).map((bid) => bid.partnerId);
-  const newLowest = lowestAfter.some((id) => !lowestBefore.has(id));
+  const newLowest = after.some((bid) => bid.rank === 1 && !lowestBefore.has(bid.partnerId));
+  if (!rateChanged && !newLowest) return [];
   return after
     .filter((bid) => bid.rank > 1 && !bid.locked && !bid.kept)
-    .filter((bid) => bid.partnerId === bidderId || newLowest)
     .map((bid) => bid.partnerId);
 }
 

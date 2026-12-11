@@ -83,6 +83,7 @@ import {
   TruckAvailabilityGateway,
   TruckReplacementGateway,
 } from './integration/load-notices.interface';
+import { RefusedEntryNotice } from './integration/refused-entry-notice';
 import { TruckReplacementActions } from './integration/truck-replacement-actions';
 import { TruckAvailabilityActions } from './integration/truck-availability-actions';
 import { TypeormLoadNoticeStore } from './integration/load-notice-store';
@@ -270,17 +271,23 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
         loadingArrivals,
         whatsappProvider ?? undefined,
       );
+      const refusals = new RefusedEntryNotice(new TypeormLoadNoticeStore(dataSource), outbound);
       const actions = new CompositeReplyActions(
         {
           transporter: new TransporterReplyActions(
             new TypeormTransporterOfferStore(dataSource, inboundRepository),
             transporterBids,
             transporterDrivers,
+            refusals,
           ),
-          partner: new PartnerReplyActions(partnerBoard, {
-            latestOfferAnswer: (loadId, partnerId) =>
-              inboundRepository.findLatestOfferAnswer(loadId, partnerId),
-          }),
+          partner: new PartnerReplyActions(
+            partnerBoard,
+            {
+              latestOfferAnswer: (loadId, partnerId) =>
+                inboundRepository.findLatestOfferAnswer(loadId, partnerId),
+            },
+            refusals,
+          ),
           shipper_user: new ShipperReplyActions(
             new TypeormShipperLoadStore(dataSource),
             memos,
@@ -297,7 +304,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
           ),
         },
         new TruckAvailabilityActions(memos, new TypeormShipperNames(dataSource)),
-        new TruckReplacementActions(memos),
+        new TruckReplacementActions(memos, refusals),
         new ReceiverFormActions(receiverContacts),
         new PaymentFormActions(paymentReports, whatsappProvider ?? undefined),
         papersForm,

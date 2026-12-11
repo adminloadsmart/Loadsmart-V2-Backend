@@ -1,3 +1,4 @@
+import type { TemplateKey } from './templates/template-registry';
 // Value lists for the provider-neutral WhatsApp messaging layer. Nothing here is Meta- or
 // MSG91-specific: providers translate their own payloads into these shapes (see
 // providers/whatsapp-provider.interface.ts).
@@ -156,6 +157,8 @@ export const REPLY_PROMPTS = [
   'price_request',
   'dispatch_request',
   'slip_request',
+  // Negotiate on a set-price load request: the price form, not a typed question.
+  'price_form',
 ] as const;
 export type ReplyPrompt = (typeof REPLY_PROMPTS)[number];
 
@@ -207,4 +210,11 @@ export interface ReceiverFormReply {
 export interface RateFormReply {
   rate: number | null;
   truckNumber: string | null;
+}
+
+/** The template a posting goes out to the shipper's transporters as, and the variable that carries
+ *  its price (null when no price is sent). */
+export interface OfferTemplateChoice {
+  templateKey: TemplateKey;
+  priceVariable: 'agreed_freight' | null;
 }

@@ -1,3 +1,4 @@
+import type { LoadChange } from './load-changes';
 import type {
   BodyTruckPick,
   TransporterTruckBody,
@@ -180,6 +181,8 @@ export interface LoadPostingHooks {
   onMarketLoadsPosted?: (loads: LoadEntity[], actorId: string | null) => Promise<void>;
   /** A market posting was edited before any bid — the Loadsmart sourcing re-reads it. */
   onMarketLoadsEdited?: (loads: LoadEntity[], actorId: string) => Promise<void>;
+  /** PLC-04 — what the rate request showed has changed (either kind of edit). */
+  onMarketLoadsChanged?: (loads: LoadEntity[], changes: LoadChange[]) => Promise<void>;
 }
 
 /** Area-level refinement of an address after bids: never the city or state the bids were given

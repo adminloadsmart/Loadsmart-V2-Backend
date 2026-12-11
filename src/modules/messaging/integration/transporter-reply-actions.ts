@@ -1,6 +1,7 @@
 import { AppError } from '../../../shared/errors/AppError';
 import { writeErrorNote } from './write-error-note';
-import { nameDriverRefusalText } from './name-driver-refusal';
+import { isDriverInUse, nameDriverRefusalText } from './name-driver-refusal';
+import { refusedEntryOf, RefusedEntryGateway } from './refused-entry-notice';
 import { bidWindowClosesAt } from '../../loads/bids/bid-rules';
 import { BidReductionResult } from '../../loads/bids/reduction/bid-reduction.interface';
 import { formatRupees } from './offer-formatting';
@@ -8,7 +9,7 @@ import { WhatsappBidInput } from '../../loads/utils/load-bid.interface';
 import { LoadPostingType, LoadStatus } from '../../loads/utils/loads.types';
 import { PriceMode, RecipientReply } from '../../loads/load-posting/utils/load-posting.types';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
-import { INDENT_REJECTED_ON_WHATSAPP_REASON } from '../messaging.constants';
+import { INDENT_REJECTED_ON_WHATSAPP_REASON, BID_RETRY } from '../messaging.constants';
 import {
   InboundResolution,
   OfferAction,
@@ -123,6 +124,8 @@ export interface TransporterDriverWriter {
       dateOfBirth: string;
       vehicleNumber?: string;
     },
+    asLoadsmart?: boolean,
+    options?: { tellFailedChecks?: boolean },
   ): Promise<{
     memo: unknown;
     checks: {
@@ -192,6 +195,7 @@ export class TransporterReplyActions implements ReplyActions {
     private readonly offers: TransporterOfferStore,
     private readonly bids: TransporterBidWriter,
     private readonly drivers: TransporterDriverWriter,
+    private readonly refusals: RefusedEntryGateway,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -237,7 +241,7 @@ export class TransporterReplyActions implements ReplyActions {
           asksFor: 'truck',
         };
       }
-      return this.write(offer, async () => {
+      return this.write(offer, context, BID_RETRY.truck, async () => {
         const accepted = await this.bids.acceptCounter(
           offer.tenantId,
           offer.loadId,
@@ -283,7 +287,7 @@ export class TransporterReplyActions implements ReplyActions {
       if (offer.postingType === 'indent') {
         // Same write as the shipper recording the rejection: the load becomes a market load at
         // Created and the contract's penalty is kept. The reply is noted only once that holds.
-        return this.write(offer, async () => {
+        return this.write(offer, context, BID_RETRY.truck, async () => {
           await this.bids.recordIndentRejection(
             offer.tenantId,
             null,
@@ -325,7 +329,11 @@ export class TransporterReplyActions implements ReplyActions {
     if (action === 'negotiate' || action === 'give_rate') {
       // Kept on the recipient row so the shipper sees "Negotiating" before any rate is in.
       await this.offers.recordReply(offer.recipientId, 'negotiating', this.now());
-      return { resolution: 'negotiating', nextPrompt: 'rate_request' };
+      // Negotiate on a set price opens the price form.
+      return {
+        resolution: 'negotiating',
+        nextPrompt: action === 'negotiate' && offer.postedRate ? 'price_form' : 'rate_request',
+      };
     }
 
     // Accept on a market offer = a bid at the posted price; then "Send the truck number".
@@ -337,7 +345,7 @@ export class TransporterReplyActions implements ReplyActions {
         nextPrompt: 'rate_request',
       };
     }
-    return this.write(offer, async () => {
+    return this.write(offer, context, String(targetRate), async () => {
       await this.bids.recordWhatsappBid(offer.tenantId, offer.loadId, {
         transporterId: offer.transporterId,
         rate: targetRate,
@@ -367,7 +375,7 @@ export class TransporterReplyActions implements ReplyActions {
         confirmationText: REPLY_TEXTS.indentFixedRate(offer.loadCode),
       };
     }
-    return this.write(offer, async () => {
+    return this.write(offer, context, String(rate), async () => {
       await this.bids.recordWhatsappBid(offer.tenantId, offer.loadId, {
         transporterId: offer.transporterId,
         rate,
@@ -390,6 +398,34 @@ export class TransporterReplyActions implements ReplyActions {
         resolution: 'bid_recorded',
         note: truckNumber ? `rate ${rate}, truck ${truckNumber}` : `rate ${rate}`,
         confirmationText: REPLY_TEXTS.rateRecorded(offer.loadCode, rate),
+      };
+    });
+  }
+
+  /** Accept on a set-price load request: the truck form's submit is a bid at the posted price. */
+  async applySetPriceAccept(
+    context: RecipientLoadContext,
+    truckNumber: string,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const offer = await this.offerFor(context);
+    if (!offer) return closedOutcome(context.loadRef);
+    const rate = Number(offer.postedRate);
+    if (offer.postingType !== 'market_fleet' || !Number.isFinite(rate) || rate <= 0) {
+      return { resolution: 'needs_review', note: 'set-price accept on a load without a price' };
+    }
+    return this.write(offer, context, BID_RETRY.setPrice, async () => {
+      await this.bids.recordWhatsappBid(offer.tenantId, offer.loadId, {
+        transporterId: offer.transporterId,
+        rate,
+        vehicleNumber: truckNumber,
+      });
+      await this.offers.recordReply(offer.recipientId, 'accepted', this.now());
+      return {
+        resolution: 'bid_recorded',
+        note: `accepted the posted price ${rate}, truck ${truckNumber}`,
+        // BID-T4 (sent on the saved bid) is the confirmation.
+        silent: true,
       };
     });
   }
@@ -432,7 +468,7 @@ export class TransporterReplyActions implements ReplyActions {
       };
     }
     const rate = form.rate;
-    return this.write(offer, async () => {
+    return this.write(offer, context, String(rate), async () => {
       await this.bids.recordWhatsappBid(offer.tenantId, offer.loadId, {
         transporterId: offer.transporterId,
         rate,
@@ -443,7 +479,8 @@ export class TransporterReplyActions implements ReplyActions {
         note: form.truckNumber
           ? `rate form ${rate}, truck ${form.truckNumber}`
           : `rate form ${rate}`,
-        confirmationText: REPLY_TEXTS.rateIn,
+        // BID-T4 (sent on the saved bid) is the confirmation.
+        silent: true,
       };
     });
   }
@@ -482,7 +519,7 @@ export class TransporterReplyActions implements ReplyActions {
       };
     }
     const rate = newRate;
-    return this.write(offer, async () => {
+    return this.write(offer, context, String(rate), async () => {
       const result = await this.bids.reduceWhatsappBid(
         offer.tenantId,
         offer.loadId,
@@ -524,7 +561,7 @@ export class TransporterReplyActions implements ReplyActions {
   ): Promise<ActionOutcome> {
     const offer = await this.offerFor(context);
     if (!offer) return closedOutcome(context.loadRef);
-    return this.write(offer, async () => {
+    return this.write(offer, context, BID_RETRY.truck, async () => {
       if (offer.postingType === 'indent') {
         await this.bids.recordIndentAcceptance(
           offer.tenantId,
@@ -545,7 +582,8 @@ export class TransporterReplyActions implements ReplyActions {
       return {
         resolution: 'details_received',
         note: `truck ${truckNumber}`,
-        confirmationText: REPLY_TEXTS.truckRecorded(offer.loadCode, truckNumber),
+        // No reply: the artifact has no text for a truck number received.
+        silent: true,
       };
     });
   }
@@ -571,14 +609,22 @@ export class TransporterReplyActions implements ReplyActions {
         asksFor: 'dispatch',
       };
     }
-    return this.write(offer, async () => {
-      const { memo, checks } = await this.drivers.nameDriver(offer.tenantId, null, offer.loadId, {
-        driverName: details.driverName,
-        driverMobile: details.driverMobile!,
-        licenceNumber: details.licenceNumber!,
-        dateOfBirth: details.dateOfBirth!,
-        ...(details.truckNumber ? { vehicleNumber: details.truckNumber } : {}),
-      });
+    return this.write(offer, context, null, async () => {
+      // A failed check is answered by LS_N_0108 / LS_N_0108B (tellFailedChecks), not by a reply.
+      const { memo, checks } = await this.drivers.nameDriver(
+        offer.tenantId,
+        null,
+        offer.loadId,
+        {
+          driverName: details.driverName,
+          driverMobile: details.driverMobile!,
+          licenceNumber: details.licenceNumber!,
+          dateOfBirth: details.dateOfBirth!,
+          ...(details.truckNumber ? { vehicleNumber: details.truckNumber } : {}),
+        },
+        false,
+        { tellFailedChecks: true },
+      );
       const failed =
         checks.truck?.status === 'failed' || checks.driver?.status === 'failed'
           ? (checks.blockers[0] ?? 'a check failed')
@@ -588,13 +634,13 @@ export class TransporterReplyActions implements ReplyActions {
         note: `driver ${details.driverName}, ${details.driverMobile}, DL ${details.licenceNumber}${
           memo ? ' — memo sent' : checks.clear ? '' : ` — ${checks.blockers.join('; ')}`
         }`,
-        confirmationText: memo
-          ? REPLY_TEXTS.dispatchMemoSent(offer.loadCode, details.driverName)
+        ...(memo
+          ? { confirmationText: REPLY_TEXTS.dispatchMemoSent(offer.loadCode, details.driverName) }
           : failed
-            ? REPLY_TEXTS.dispatchCheckFailed(offer.loadCode, failed)
-            : REPLY_TEXTS.dispatchRecorded(offer.loadCode, details.driverName),
-        // "Please send another driver or truck" asks for the details again.
-        ...(failed && !memo ? { asksFor: 'dispatch' as const } : {}),
+            ? { silent: true, asksFor: 'dispatch' as const }
+            : {
+                confirmationText: REPLY_TEXTS.dispatchRecorded(offer.loadCode, details.driverName),
+              }),
       };
     });
   }
@@ -621,12 +667,40 @@ export class TransporterReplyActions implements ReplyActions {
   /** Runs a business write; a rule it breaks (window closed, truck busy…) goes to review, not a retry. */
   private async write(
     offer: TransporterOffer,
+    context: RecipientLoadContext,
+    /** BID_RETRY_VARIABLE for a refused truck; null when the sender already holds the load. */
+    bidRetry: string | null,
     apply: () => Promise<ActionOutcome>,
   ): Promise<ActionOutcome> {
     try {
       return await apply();
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
+      // A driver on another trip was told LS_N_0108B already: no reply of ours.
+      if (isDriverInUse(error)) {
+        return {
+          resolution: 'validation_failed',
+          note: writeErrorNote(error, offer.loadCode),
+          silent: true,
+          asksFor: 'dispatch',
+        };
+      }
+      // A truck or driver that can't be used: LS_N_0108 / LS_N_0108B, no reply of ours.
+      const refused = refusedEntryOf(error);
+      if (
+        refused &&
+        (await this.refusals.send(
+          { ...context, tenantId: offer.tenantId, loadId: offer.loadId },
+          refused,
+          bidRetry ?? undefined,
+        ))
+      ) {
+        return {
+          resolution: 'validation_failed',
+          note: writeErrorNote(error, offer.loadCode),
+          silent: true,
+        };
+      }
       const refusal = nameDriverRefusalText(error, offer.loadCode);
       if (refusal) {
         return {

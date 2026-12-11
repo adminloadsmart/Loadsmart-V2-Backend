@@ -3,13 +3,15 @@ import {
   DispatchOffer,
   DispatchResult,
   LoadDispatchNotifier,
+  LoadUpdatedMessage,
   NudgeMessage,
 } from '../../loads/load-posting/load-dispatch-notifier';
 import { bidWindowClosesAt } from '../../loads/bids/bid-rules';
 import { MessageStatus } from '../../loads/load-posting/utils/load-posting.types';
 import { OutboundMessageService, OutboundResult } from '../outbound/outbound-message.service';
-import { TemplateKey, renderTemplateBody } from '../templates/template-registry';
+import { renderTemplateBody } from '../templates/template-registry';
 import {
+  formatChangedFields,
   formatFullAddress,
   formatOdc,
   formatPackaging,
@@ -23,6 +25,7 @@ import {
   SHIPPER_NAME_FALLBACK,
   TEMPLATE_VALUE_NOT_GIVEN,
 } from '../messaging.constants';
+import { OfferTemplateChoice } from '../messaging.types';
 
 /** Used when the shipper's company has no name on file yet. */
 
@@ -35,18 +38,17 @@ export interface ShipperNameLookup {
 }
 
 /** Which catalog template a posting goes out as (load-flow notifications): a market post with a
- *  price → LS_N_0119 (Accept / Negotiate / Reject); asking for quotes → BID-T1 v2 (Give rate form /
+ *  price → TRANSPORTER_LOAD_REQUEST (Accept
+ *  form / Negotiate / Reject); asking for quotes → BID-T1 v2 (Give rate form /
  *  Reject; the approved v1 goes out until v2 is approved, spec C21); an indent → LS_N_0120 v2 (truck needed at the agreed freight; Accept
  *  form / Reject), which goes out as the approved v1 until v2 is approved (spec C21). Own fleet
  *  goes to no transporter. */
-export function offerTemplateFor(
-  offer: DispatchOffer,
-): { templateKey: TemplateKey; priceVariable: 'price' | 'agreed_freight' | null } | null {
+export function offerTemplateFor(offer: DispatchOffer): OfferTemplateChoice | null {
   if (offer.mode === 'indent')
     return { templateKey: 'LS_N_0120_V2', priceVariable: 'agreed_freight' };
   if (offer.mode !== 'market_fleet') return null;
   if (offer.priceMode === 'set_target' && offer.rate)
-    return { templateKey: 'LS_N_0119', priceVariable: 'price' };
+    return { templateKey: 'TRANSPORTER_LOAD_REQUEST', priceVariable: 'agreed_freight' };
   return { templateKey: 'BID_T1_V2', priceVariable: null };
 }
 
@@ -130,10 +132,51 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
     return queued;
   }
 
+  /** PLC-04 — one per load to each transporter asked for a rate; Give or update rate opens the
+   *  rate form. */
+  async loadUpdated(message: LoadUpdatedMessage): Promise<void> {
+    const { offer } = message;
+    const variables: Record<string, string> = {
+      from_address: formatFullAddress(offer.pickupAddress),
+      to_address: formatFullAddress(offer.dropAddress),
+      truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+      reporting_time: formatReportingTime(offer.pickupAt),
+      close_time: formatReportingTime(message.biddingClosesAt),
+      changed_fields: formatChangedFields(message.changes),
+    };
+    for (const recipient of message.recipients) {
+      if (!recipient.phone) continue;
+      for (const load of offer.loads) {
+        try {
+          await this.outbound.sendOffer({
+            tenantId: message.tenantId,
+            loadId: load.loadId,
+            loadRef: load.loadCode,
+            recipient: {
+              kind: 'transporter',
+              refId: recipient.recipientId,
+              name: recipient.name,
+              phone: recipient.phone,
+            },
+            templateKey: 'PLC_04',
+            variables,
+            actor: MESSAGING_ACTORS.loadPosting,
+            sessionBodyText: renderTemplateBody('PLC_04', variables),
+          });
+        } catch (error) {
+          console.error(
+            `[messaging] PLC-04 ${load.loadCode} to ${recipient.recipientId} failed`,
+            error,
+          );
+        }
+      }
+    }
+  }
+
   private async sendOne(
     message: DispatchMessage,
     offer: DispatchOffer,
-    template: NonNullable<ReturnType<typeof offerTemplateFor>>,
+    template: OfferTemplateChoice,
     shipperName: string,
     recipient: DispatchMessage['recipients'][number],
     load: DispatchOffer['loads'][number],
@@ -150,8 +193,9 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
       Object.assign(variables, rateRequestVariablesOf(offer, load, shipperName));
     if (template.priceVariable && offer.rate)
       variables[template.priceVariable] = formatRupees(offer.rate);
-    if (offer.mode === 'indent') Object.assign(variables, truckNeededVariablesOf(offer));
-    const priceText = template.priceVariable && offer.rate ? ` · ₹${formatRupees(offer.rate)}` : '';
+    // The indent and the set-price request describe the load the same way.
+    if (offer.mode === 'indent' || template.priceVariable)
+      Object.assign(variables, truckNeededVariablesOf(offer));
     try {
       const result: OutboundResult = await this.outbound.sendOffer({
         tenantId: message.tenantId,
@@ -166,10 +210,7 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
         templateKey: template.templateKey,
         variables,
         actor: MESSAGING_ACTORS.loadPosting,
-        sessionBodyText:
-          offer.mode === 'indent' || !template.priceVariable
-            ? renderTemplateBody(template.templateKey, variables)
-            : `New load from ${shipperName}: ${offer.pickupLabel} to ${offer.dropLabel}, ${offer.truckLabel}, reporting ${reportingTime}${priceText}`,
+        sessionBodyText: renderTemplateBody(template.templateKey, variables),
       });
       return result.status === 'queued' ? 'pending' : 'failed';
     } catch (error) {

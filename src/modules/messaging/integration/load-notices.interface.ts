@@ -97,6 +97,8 @@ export interface LoadNoticeStore {
   findLoad(tenantId: string, loadId: string): Promise<NoticeLoad | null>;
   findTransporter(tenantId: string, transporterId: string): Promise<NoticeContact | null>;
   findLoadPartner(loadId: string): Promise<LoadPartner | null>;
+  /** A broker by id — also one who hasn't won the load. */
+  findPartner(partnerId: string): Promise<NoticeContact | null>;
   findUser(userId: string): Promise<(NoticeContact & { tenantId: string | null }) | null>;
   /** Every user on the shipper account with a phone number — LS_N_0069 goes to each of them. */
   listAccountUsersWithPhone(tenantId: string): Promise<NoticeContact[]>;

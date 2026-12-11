@@ -45,6 +45,7 @@ function loadOf(overrides: Partial<LoadEntity> = {}): LoadEntity {
 }
 
 class FakeStore implements LoadNoticeStore {
+  findPartner = async () => null;
   load = loadOf();
   bids: Record<string, Partial<LoadBidEntity>> = {
     'bid-1': { source: 'transporter', rate: '44000.00' },
@@ -448,6 +449,8 @@ describe('LoadPartyWhatsapp — load cancelled (LS_N_0118)', () => {
     await notices.onLoadEvent(cancelled('load-1'));
     expect(requests.map((request) => [request.templateKey, request.recipient.refId])).toEqual([
       ['LS_N_0118', 'transporter-1'],
+      ['LS_N_0118', 'partner-1'],
+      ['LS_N_0118', 'partner-2'],
       ['LS_N_0118', 'transporter-2'],
     ]);
     expect(requests[0]!.variables).toEqual({
@@ -455,19 +458,21 @@ describe('LoadPartyWhatsapp — load cancelled (LS_N_0118)', () => {
       to_area: 'Ludhiana',
       vehicle_no: 'PB10AB1234',
     });
-    expect(requests[1]!.variables.vehicle_no).toBe('Not assigned');
+    expect(requests[3]!.variables.vehicle_no).toBe('Not assigned');
 
     store.load = loadOf({ id: 'load-2', route: 'loadsmart', awardedParty: 'loadsmart' });
     await notices.onLoadEvent(cancelled('load-2'));
-    expect(requests.slice(2).map((request) => request.recipient.refId)).toEqual([
+    expect(requests.slice(4).map((request) => request.recipient.refId)).toEqual([
       'partner-1',
       'partner-2',
+      'transporter-1',
+      'transporter-2',
     ]);
-    expect(requests[3]!.variables.vehicle_no).toBe('Not assigned');
+    expect(requests[5]!.variables.vehicle_no).toBe('Not assigned');
 
     store.load = loadOf({ id: 'load-3', postingType: 'own_fleet', route: 'own_fleet' });
     await notices.onLoadEvent(cancelled('load-3'));
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(8);
   });
 });
 

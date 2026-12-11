@@ -54,6 +54,8 @@ export interface ActionOutcome {
   nextPrompt?: ReplyPrompt;
   /** Short confirmation for the user, e.g. "₹45,000 LS-2004 ke liye record hua". */
   confirmationText?: string;
+  /** Send no closing reply at all (not even the generic "Noted."). */
+  silent?: boolean;
   /** The value the confirmation asks for next ("Done. Send the truck number" → truck), so a
    *  reply without a swipe can still find this load (LAST_ASK_WINDOW_MS). */
   asksFor?: ReplyValueKind;
@@ -123,6 +125,12 @@ export interface ReplyActions {
     form: LoadingPapersFormReply,
     inbound: WhatsappInboundEntity,
     templateKey: string | null,
+  ): Promise<ActionOutcome>;
+  /** Accept on a set-price load request: the truck number is the bid at that price. */
+  applySetPriceAccept?(
+    context: RecipientLoadContext,
+    truckNumber: string,
+    inbound: WhatsappInboundEntity,
   ): Promise<ActionOutcome>;
   /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
   applyTruckReplacement?(
