@@ -439,8 +439,8 @@ export class LsPayablesService extends LsServiceBase {
 
   // --- Queue (handover §8.1) ------------------------------------------------------------------
 
-  /** New loads (nobody claimed), My loads (the member's own, filtered by AP status) or All loads
-   *  (Super Admin, unclaimed ones included). A member never lists another member's loads. */
+  /** New loads (nobody claimed), My loads (the member's own, filtered by AP status) or All claimed
+   *  loads (Super Admin). A member never lists another member's loads. */
   async queue(actor: ApActor, query: PayablesQueueQuery) {
     const everyLoad = seesEveryPayablesLoad(actor);
     if (query.view === 'all' && !everyLoad) {
@@ -476,16 +476,8 @@ export class LsPayablesService extends LsServiceBase {
         ),
       );
     }
-    // Super Admin without a member filter sees every load, unclaimed ones included.
-    const wholeDesk = everyLoad && !query.ownerId;
     const countsFor = query.view === 'mine' || !everyLoad ? actor.id : query.ownerId;
     const counts = await this.repository.payablesStatusCounts(countsFor);
-    if (everyLoad && !countsFor) {
-      const unclaimed = await this.repository.payablesUnclaimedByIssue();
-      counts.delivered_with_issues = (counts.delivered_with_issues ?? 0) + unclaimed.withIssues;
-      counts.delivered_without_issues =
-        (counts.delivered_without_issues ?? 0) + unclaimed.withoutIssues;
-    }
     const tabs = await this.repository.payablesTabCounts(everyLoad ? query.ownerId : actor.id);
     return {
       items,
@@ -495,7 +487,9 @@ export class LsPayablesService extends LsServiceBase {
       counts,
       tabCounts: {
         new: tabs.new,
-        mine: wholeDesk ? tabs.all : tabs.claimed,
+        mine: tabs.claimed,
+        // Claimed loads whose carrier is not fully paid (the console's sidebar badge).
+        unpaid: tabs.unpaid,
         approvals: everyLoad ? await this.repository.countPendingBalanceRequests() : 0,
       },
     };

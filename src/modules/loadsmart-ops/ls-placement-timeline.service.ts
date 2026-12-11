@@ -34,6 +34,8 @@ export interface TimelineEntry {
   data: Record<string, unknown> | null;
 }
 
+/** A step's from/to is not always a staff id — a truck change keeps truck numbers there. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_ENTRIES = 500;
 
 /** Placement steps that are calls (shown from the call log itself, with what was said). */
@@ -144,7 +146,7 @@ export class LsPlacementTimelineService extends LsServiceBase {
               ...calls.map((call) => call.calledBy),
               ...activities.flatMap((row) => [row.metadata?.to, row.metadata?.from]),
             ]),
-          ].filter(Boolean) as string[],
+          ].filter((id): id is string => typeof id === 'string' && UUID_PATTERN.test(id)),
         ),
         partnerIds.length
           ? this.repository.partners.findBy({ id: In(partnerIds) })

@@ -241,6 +241,18 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.placementFinalBidsExport),
   );
   router.get(
+    '/placement/loads/:sourcingId/truck-availability',
+    team(LS_PLACEMENT),
+    validate(v.placementTruckAvailability),
+    asyncHandler(c.placementTruckAvailability),
+  );
+  router.get(
+    '/placement/loads/:sourcingId/driver-availability',
+    team(LS_PLACEMENT),
+    validate(v.placementDriverAvailability),
+    asyncHandler(c.placementDriverAvailability),
+  );
+  router.get(
     '/placement/loads/:sourcingId/checklist',
     team(LS_PLACEMENT, LS_SETTINGS_MANAGE),
     validate(v.sourcing),

@@ -31,6 +31,7 @@ import {
   ActionCount,
   ACTIVE_PLACEMENT_STATUSES,
   actionCountsOf,
+  biddingLapsed,
   bucketOf,
   compareQueueRows,
   countdownTone,
@@ -144,6 +145,8 @@ export interface PlacementQueueRow {
 interface RowContext {
   row: PlacementQueueRow;
   sourcing: LsSourcingEntity;
+  /** Bidding closed with no bid (biddingLapsed). */
+  lapsed: boolean;
   settings: MarginSettings;
   memoAcceptedAt: Date | null;
 }
@@ -199,8 +202,9 @@ export class LsPlacementQueueService extends LsServiceBase {
       ) as Record<QueueTab, number>;
       const viewCounts = {
         new: searched.filter((item) => this.inView(item, 'new', actorId)).length,
-        mine: mine.filter((item) => isActivePlacementStatus(item.row.status)).length,
-        all: searched.length,
+        mine: mine.filter((item) => this.isActive(item)).length,
+        // As All loads lists them by default: still being placed.
+        all: searched.filter((item) => this.isActive(item)).length,
       };
       const limit = Math.min(query.limit ?? 25, 200);
       const page = Math.max(query.page ?? 1, 1);
@@ -299,7 +303,6 @@ export class LsPlacementQueueService extends LsServiceBase {
     // My loads opens on its active loads; New loads only ever holds active ones; All loads shows
     // everything kept (closed loads stay 30 days) unless a tab narrows it.
     const tab = query.tab ?? (query.view === 'all' ? null : 'all_active');
-    const active = (item: RowContext) => isActivePlacementStatus(item.row.status);
     // New loads and All loads put the newest load on top, so a load just created is the first
     // row; My loads (`view=mine`, or the older `mine` flag) works by reporting time, soonest first.
     const newestFirst = query.view ? query.view !== 'mine' : !query.mine;
@@ -310,20 +313,24 @@ export class LsPlacementQueueService extends LsServiceBase {
       .filter((item) => !query.action || item.row.actionCounts.includes(query.action))
       .sort(
         (a, b) =>
-          Number(active(b)) - Number(active(a)) ||
+          Number(this.isActive(b)) - Number(this.isActive(a)) ||
           (newestFirst ? createdTime(b) - createdTime(a) : compareQueueRows(a.row, b.row)),
       );
     return { searched, scoped, tabbed };
   }
 
+  private isActive(item: RowContext): boolean {
+    return isActivePlacementStatus(item.row.status) && !item.lapsed;
+  }
+
   private inView(item: RowContext, view: QueueView, actorId: string): boolean {
-    if (view === 'new') return !item.row.owner && isActivePlacementStatus(item.row.status);
+    if (view === 'new') return !item.row.owner && this.isActive(item);
     if (view === 'mine') return item.row.owner?.id === actorId;
     return true;
   }
 
   private inTab(item: RowContext, tab: QueueTab): boolean {
-    if (tab === 'all_active') return isActivePlacementStatus(item.row.status);
+    if (tab === 'all_active') return this.isActive(item);
     return item.row.bucket === tab;
   }
 
@@ -452,7 +459,8 @@ export class LsPlacementQueueService extends LsServiceBase {
         clearedBidExists: loadBids.some((bid) => bid.cleared),
         memoExpiresAt: latestMemo?.status === 'sent' ? latestMemo.expiresAt : null,
       };
-      const actionCounts = actionCountsOf(facts, now);
+      const lapsed = biddingLapsed(status, biddingClosesAt, loadBids.length, now);
+      const actionCounts = lapsed ? [] : actionCountsOf(facts, now);
       const margin = best && shipperPrice ? marginView(shipperPrice, best.rate, margins) : null;
       const row: PlacementQueueRow = {
         sourcingId: sourcing.id,
@@ -528,6 +536,7 @@ export class LsPlacementQueueService extends LsServiceBase {
       return {
         row,
         sourcing,
+        lapsed,
         settings: margins,
         memoAcceptedAt: load.memoAcceptedAt ?? null,
       };

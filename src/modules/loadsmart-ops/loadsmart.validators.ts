@@ -441,6 +441,21 @@ export const loadsmartValidators = {
     params: z.object({ approvalId: uuid }),
     body: z.object({ approved: z.boolean(), note: z.string().trim().max(500).optional() }).strict(),
   }),
+  placementTruckAvailability: z.object({
+    params: sourcingParams,
+    query: z.object({ vehicleNumber: z.string().trim().min(6).max(20) }),
+  }),
+  placementDriverAvailability: z.object({
+    params: sourcingParams,
+    query: z
+      .object({
+        mobile: z.string().trim().min(10).max(15).optional(),
+        licenceNumber: z.string().trim().toUpperCase().min(10).max(20).optional(),
+      })
+      .refine((query) => query.mobile || query.licenceNumber, {
+        message: 'Give the mobile or the licence number',
+      }),
+  }),
   placementShipperCall: z.object({
     params: sourcingParams,
     body: z

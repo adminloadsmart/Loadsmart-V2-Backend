@@ -435,16 +435,16 @@ export class LoadRepository {
 
   /** Same for the driver, in ANY tenant: a live load naming this licence or this mobile number. */
   findOnRoadByDriverAnyTenant(
-    driver: { licenceNumber: string; mobile: string },
+    driver: { licenceNumber?: string; mobile?: string },
     excludeLoadId: string,
   ): Promise<LoadEntity | null> {
     const live = { status: In(ACTIVE_VEHICLE_STATUSES), id: Not(excludeLoadId) };
-    return this.loads.findOne({
-      where: [
-        { ...live, driverLicenceNumber: driver.licenceNumber },
-        { ...live, driverNumber: driver.mobile },
-      ],
-    });
+    // Only what was given: an undefined field would match every live load.
+    const where = [
+      ...(driver.licenceNumber ? [{ ...live, driverLicenceNumber: driver.licenceNumber }] : []),
+      ...(driver.mobile ? [{ ...live, driverNumber: driver.mobile }] : []),
+    ];
+    return where.length ? this.loads.findOne({ where }) : Promise.resolve(null);
   }
 
   findByCode(tenantId: string, code: string): Promise<LoadEntity | null> {

@@ -29,6 +29,22 @@ export function isActivePlacementStatus(status: PlacementStatus): boolean {
   return ACTIVE_PLACEMENT_STATUSES.includes(status);
 }
 
+/** Bidding closed before any broker bid came in: nothing left to work unless bidding is extended,
+ *  so the load leaves the active lists and counts (its status tab still lists it). */
+export function biddingLapsed(
+  status: PlacementStatus,
+  biddingClosesAt: Date | null,
+  bidCount: number,
+  now: Date,
+): boolean {
+  return (
+    ['to_send', 'no_broker_matched', 'collecting_bids'].includes(status) &&
+    bidCount === 0 &&
+    biddingClosesAt !== null &&
+    biddingClosesAt <= now
+  );
+}
+
 /** The queue's three views (handover doc §3.1, §6.1): New loads (nobody has claimed them), My loads
  *  (claimed by me, with the status filters) and All loads (everyone's, read for members). */
 export const QUEUE_VIEWS = ['new', 'mine', 'all'] as const;

@@ -539,6 +539,24 @@ const ROWS: Row[] = [
   },
   {
     method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/truck-availability`,
+    op: 'loadsmart.placementTruckAvailability',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementTruckAvailability,
+    description:
+      'Log a call: whether the truck number a broker gave is free. 409 `vehicleInUse` when the truck is on another live trip in any account.',
+  },
+  {
+    method: 'get',
+    path: `${OPS}/placement/loads/{sourcingId}/driver-availability`,
+    op: 'loadsmart.placementDriverAvailability',
+    permissions: [LS_PLACEMENT],
+    schema: v.placementDriverAvailability,
+    description:
+      'Enter driver: whether the `mobile` or `licenceNumber` typed is free. 409 `driver_in_use` when that driver is on another live trip in any account.',
+  },
+  {
+    method: 'get',
     path: `${OPS}/placement/loads/{sourcingId}/checklist`,
     op: 'loadsmart.placementChecklist',
     permissions: [LS_PLACEMENT, LS_SETTINGS_MANAGE],
@@ -1714,7 +1732,7 @@ const ROWS: Row[] = [
     permissions: [LS_TRACKING],
     schema: v.trackingInbox,
     description:
-      "Tracking's desk: Loadsmart-run loads from Truck assigned to the Delivered buckets. `view` = new (unclaimed) | mine | alerts (mine with an open tracking alert), `stage` = one of the eight My loads filters (`mine` / `unclaimed` are older names for the views). A Tracking member sees New loads and their own; Super Admin sees all, and their `mine` is every load, claimed or not, or one member's with `ownerId`. Counts: new, mine, alerts, stages (per stage, my loads). Each row adds lrNumber / reference, paymentStatus (payment_requested | payment_approved | payment_done for the advance), location (destination, deliverByAt, appointment, timing on_time | delayed), trackingTag (gps_active | sim_active | consent_pending | fastag_only | no_tracking), openAlerts and nextAction. Carrier money only, no margin.",
+      "Tracking's desk: Loadsmart-run loads from Truck assigned to the Delivered buckets. `view` = new (unclaimed) | mine | alerts (mine with an open tracking alert), `stage` = one of the eight My loads filters (`mine` / `unclaimed` are older names for the views). A Tracking member sees New loads and their own; Super Admin sees all, and their `mine` is every claimed load, or one member's with `ownerId`. Counts: new, mine, undelivered (mine not yet delivered), alerts, stages (per stage, my loads). Each row adds lrNumber / reference, paymentStatus (payment_requested | payment_approved | payment_done for the advance), location (destination, deliverByAt, appointment, timing on_time | delayed), trackingTag (gps_active | sim_active | consent_pending | fastag_only | no_tracking), openAlerts and nextAction. Carrier money only, no margin.",
   },
   {
     method: 'post',

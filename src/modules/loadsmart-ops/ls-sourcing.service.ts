@@ -624,6 +624,24 @@ export class LsSourcingService extends LsServiceBase {
     return this.savePartnerBid(actorId, sourcingId, { ...input, channel: 'phone' });
   }
 
+  /** Whether a truck can be offered on this load: 409 when it is on another live trip. Asked as
+   *  the number is typed on Log a call; saving the bid checks it again. */
+  async assertTruckAvailable(sourcingId: string, vehicleNumber: string) {
+    const sourcing = await this.assertSourcing(sourcingId);
+    await this.memoService.assertTruckFree(sourcing.load, normalizePlate(vehicleNumber));
+    return { available: true };
+  }
+
+  /** The same for a driver's mobile or licence number, as it is typed on Enter driver. */
+  async assertDriverAvailable(
+    sourcingId: string,
+    driver: { licenceNumber?: string; mobile?: string },
+  ) {
+    const sourcing = await this.assertSourcing(sourcingId);
+    await this.memoService.assertDriverFree(sourcing.load, driver);
+    return { available: true };
+  }
+
   /** BID-T6: the limit on a reduction of this broker's live bid; null when he has none. */
   async reductionLimitFor(
     sourcingId: string,
@@ -1940,7 +1958,43 @@ export class LsSourcingService extends LsServiceBase {
     const sourcing = await this.assertWonLoad(loadId);
     // Placement console v2: "Needs a logged call with the shipper on this load first."
     await this.confirmMemoGuard?.(loadId);
+    // "Accept on his behalf after a call": a memo that ran out is issued again, then accepted.
+    const [latest] = await this.memoService.listVersions(sourcing.tenantId, loadId);
+    if (latest?.status === 'expired') {
+      await this.memoService.resend(sourcing.tenantId, actorId, loadId);
+    }
     return this.memoService.accept(sourcing.tenantId, actorId, loadId, input, 'ls_team');
+  }
+
+  listMemos(tenantId: string, loadId: string) {
+    return this.memoService.listVersions(tenantId, loadId);
+  }
+
+  memoChecks(tenantId: string, loadId: string) {
+    return this.memoService.getChecks(tenantId, loadId);
+  }
+
+  /** What the shipper said on a call about the memo he has. A revised rate, or a memo that ran
+   *  out, needs a new version before it is accepted. False when no memo is waiting on him. */
+  async answerMemoOnCall(
+    actorId: string,
+    sourcing: Pick<LsSourcingEntity, 'tenantId' | 'loadId'>,
+    answer: 'accepted' | 'revised' | 'rejected',
+    reason?: string,
+  ): Promise<boolean> {
+    const { tenantId, loadId } = sourcing;
+    const [latest] = await this.memoService.listVersions(tenantId, loadId);
+    if (answer === 'rejected') {
+      if (latest?.status !== 'sent') return false;
+      await this.memoService.reject(tenantId, actorId, loadId, 'ls_team', { reason });
+      return true;
+    }
+    if (latest?.status !== 'sent' && latest?.status !== 'expired') return false;
+    if (answer === 'revised' || latest.status === 'expired') {
+      await this.memoService.resend(tenantId, actorId, loadId);
+    }
+    await this.memoService.accept(tenantId, actorId, loadId, {}, 'ls_team');
+    return true;
   }
 
   /** Placement console v2 — what Mark confirmed by shipper needs first (LsPlacementMemoService). */
