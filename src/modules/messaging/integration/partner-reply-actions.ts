@@ -1,6 +1,6 @@
 import { AppError } from '../../../shared/errors/AppError';
 import { writeErrorNote } from './write-error-note';
-import { nameDriverRefusalText } from './name-driver-refusal';
+import { isDriverInUse, nameDriverRefusalText } from './name-driver-refusal';
 import { LoadBoardOffer } from '../../loadsmart-ops/loadsmart.interface';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
 import {
@@ -532,6 +532,15 @@ export class PartnerReplyActions implements ReplyActions {
           resolution: 'late',
           note: 'rate after bidding closed',
           confirmationText: REPLY_TEXTS.biddingClosed,
+        };
+      }
+      // A driver on another trip was told LS_N_0108B already: no reply of ours.
+      if (isDriverInUse(error)) {
+        return {
+          resolution: 'validation_failed',
+          note: writeErrorNote(error, boardLoad.loadCode),
+          silent: true,
+          asksFor: 'dispatch',
         };
       }
       const refusal = nameDriverRefusalText(error, boardLoad.loadCode);

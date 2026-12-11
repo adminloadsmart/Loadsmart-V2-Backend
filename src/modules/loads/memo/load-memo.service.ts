@@ -268,6 +268,22 @@ export class LoadMemoService {
     if (truckClash) throw this.truckInUseError(load, vehicleNumber, truckClash);
     if (driverClash) {
       const { text, details } = this.clashWhere(load, driverClash);
+      // LS_N_0108B — a driver busy on another trip can't be used: whoever sent the driver is told
+      // on WhatsApp like for a failed Sarathi check, whoever entered it.
+      await this.notifyParties?.({
+        kind: 'check_failed',
+        tenantId: load.tenantId,
+        loadId: load.id,
+        failures: [
+          {
+            kind: 'driver',
+            item: `driver ${driver.name}`,
+            issue: `${driver.name} is already ${text}`,
+            vehicleNumber,
+            driverName: driver.name,
+          },
+        ],
+      });
       throw new ConflictError(
         `Driver ${driver.name} (${driver.mobile}) is already ${text}. Name a different driver — the same driver can't be on two trips at once.`,
         {
@@ -428,7 +444,7 @@ export class LoadMemoService {
       };
       // Details the transporter sent on WhatsApp are answered there; typed in by a user, the
       // transporter / broker hears of a failed check on WhatsApp (LS_N_0108).
-      if (actorId) await this.notifyFailedChecks(updated, checks);
+      if (actorId || options.tellFailedChecks) await this.notifyFailedChecks(updated, checks);
       if (!checks.clear || options.holdMemo || LoadMemoService.memoHold(updated)) {
         return { memo: null, checks, driver };
       }

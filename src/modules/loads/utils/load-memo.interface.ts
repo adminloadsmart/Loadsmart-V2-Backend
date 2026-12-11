@@ -61,6 +61,9 @@ export interface NameDriverOptions {
    *  details came from a Loadsmart partner on WhatsApp and Placement sends the memo after its
    *  review (re-run checks / manual verification). */
   holdMemo?: boolean;
+  /** Tell the sender of a failed check with LS_N_0108 / LS_N_0108B even though no user entered
+   *  it: the details came from the transporter's WhatsApp form, whose verdict is that template. */
+  tellFailedChecks?: boolean;
 }
 
 /** What naming the driver (or re-running the checks) produced: the memo, or — while a check

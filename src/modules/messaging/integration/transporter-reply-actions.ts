@@ -1,6 +1,6 @@
 import { AppError } from '../../../shared/errors/AppError';
 import { writeErrorNote } from './write-error-note';
-import { nameDriverRefusalText } from './name-driver-refusal';
+import { isDriverInUse, nameDriverRefusalText } from './name-driver-refusal';
 import { bidWindowClosesAt } from '../../loads/bids/bid-rules';
 import { BidReductionResult } from '../../loads/bids/reduction/bid-reduction.interface';
 import { formatRupees } from './offer-formatting';
@@ -123,6 +123,8 @@ export interface TransporterDriverWriter {
       dateOfBirth: string;
       vehicleNumber?: string;
     },
+    asLoadsmart?: boolean,
+    options?: { tellFailedChecks?: boolean },
   ): Promise<{
     memo: unknown;
     checks: {
@@ -573,13 +575,21 @@ export class TransporterReplyActions implements ReplyActions {
       };
     }
     return this.write(offer, async () => {
-      const { memo, checks } = await this.drivers.nameDriver(offer.tenantId, null, offer.loadId, {
-        driverName: details.driverName,
-        driverMobile: details.driverMobile!,
-        licenceNumber: details.licenceNumber!,
-        dateOfBirth: details.dateOfBirth!,
-        ...(details.truckNumber ? { vehicleNumber: details.truckNumber } : {}),
-      });
+      // A failed check is answered by LS_N_0108 / LS_N_0108B (tellFailedChecks), not by a reply.
+      const { memo, checks } = await this.drivers.nameDriver(
+        offer.tenantId,
+        null,
+        offer.loadId,
+        {
+          driverName: details.driverName,
+          driverMobile: details.driverMobile!,
+          licenceNumber: details.licenceNumber!,
+          dateOfBirth: details.dateOfBirth!,
+          ...(details.truckNumber ? { vehicleNumber: details.truckNumber } : {}),
+        },
+        false,
+        { tellFailedChecks: true },
+      );
       const failed =
         checks.truck?.status === 'failed' || checks.driver?.status === 'failed'
           ? (checks.blockers[0] ?? 'a check failed')
@@ -589,13 +599,13 @@ export class TransporterReplyActions implements ReplyActions {
         note: `driver ${details.driverName}, ${details.driverMobile}, DL ${details.licenceNumber}${
           memo ? ' — memo sent' : checks.clear ? '' : ` — ${checks.blockers.join('; ')}`
         }`,
-        confirmationText: memo
-          ? REPLY_TEXTS.dispatchMemoSent(offer.loadCode, details.driverName)
+        ...(memo
+          ? { confirmationText: REPLY_TEXTS.dispatchMemoSent(offer.loadCode, details.driverName) }
           : failed
-            ? REPLY_TEXTS.dispatchCheckFailed(offer.loadCode, failed)
-            : REPLY_TEXTS.dispatchRecorded(offer.loadCode, details.driverName),
-        // "Please send another driver or truck" asks for the details again.
-        ...(failed && !memo ? { asksFor: 'dispatch' as const } : {}),
+            ? { silent: true, asksFor: 'dispatch' as const }
+            : {
+                confirmationText: REPLY_TEXTS.dispatchRecorded(offer.loadCode, details.driverName),
+              }),
       };
     });
   }
@@ -628,6 +638,15 @@ export class TransporterReplyActions implements ReplyActions {
       return await apply();
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
+      // A driver on another trip was told LS_N_0108B already: no reply of ours.
+      if (isDriverInUse(error)) {
+        return {
+          resolution: 'validation_failed',
+          note: writeErrorNote(error, offer.loadCode),
+          silent: true,
+          asksFor: 'dispatch',
+        };
+      }
       const refusal = nameDriverRefusalText(error, offer.loadCode);
       if (refusal) {
         return {
