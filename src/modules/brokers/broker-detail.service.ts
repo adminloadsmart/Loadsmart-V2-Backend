@@ -7,6 +7,7 @@ import {
 } from '../../shared/middleware/require-permission.middleware';
 import { LS_MONEY_APPROVE } from '../../shared/constants/permissions';
 import { AuditService } from '../audit/audit.service';
+import { tdsPercentFor, tdsReasonFor } from '../loadsmart-ops/ls-charge-rules';
 import { LsPartnerEntity } from '../loadsmart-ops/entities/ls-partner.entity';
 import { SettingsReader } from '../settings/settings.types';
 import { BrokerDocumentEntity, BrokerDocumentType } from './broker-document.entity';
@@ -82,6 +83,8 @@ export interface BrokerDocumentView {
 export interface BrokerDetailView extends BrokerView {
   businessType: string | null;
   pan: { number: string; verified: boolean } | null;
+  aadhaarLinkedToPan: boolean;
+  tdsReason: string;
   /** From the Aadhaar on file (full number), else onboarding's last 4 digits. */
   aadhaar: { number: string; linkedToPan: boolean } | null;
   asmName: string | null;
@@ -166,6 +169,10 @@ export class BrokerDetailService {
         ...toBrokerView(broker),
         businessType: broker.businessType,
         ...identityFrom(broker, documents),
+        aadhaarLinkedToPan: broker.aadhaarLinkedToPan,
+        // The rate actually charged on this broker's payments, and why.
+        tdsPercent: tdsPercentFor(tdsFactsOf(broker, partner)),
+        tdsReason: tdsReasonFor(tdsFactsOf(broker, partner)),
         asmName: broker.asmName,
         approved: broker.approvedAt
           ? {
@@ -273,6 +280,9 @@ export class BrokerDetailService {
           ...(input.contactName !== undefined ? { truckerName: input.contactName } : {}),
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.isOnWhatsapp !== undefined ? { isOnWhatsapp: input.isOnWhatsapp } : {}),
+          ...(input.aadhaarLinkedToPan !== undefined
+            ? { aadhaarLinkedToPan: input.aadhaarLinkedToPan }
+            : {}),
           ...(input.claimedLane !== undefined
             ? {
                 laneOrigin: input.claimedLane.origin,
@@ -332,6 +342,7 @@ export class BrokerDetailService {
             contactName: broker.truckerName,
             phone: broker.phone,
             advancePercent: partner.advancePercent,
+            aadhaarLinkedToPan: broker.aadhaarLinkedToPan,
             ...(input.bank !== undefined
               ? {
                   bankAccountNumber: partner.bankAccountNumber,
@@ -543,5 +554,13 @@ function toRecentLoad(row: RecentLoadRow): BrokerRecentLoad {
       : null,
     advanceStatus: row.advanceStatus,
     balanceStatus: row.balanceStatus,
+  };
+}
+
+function tdsFactsOf(broker: BrokerEntity, partner: LsPartnerEntity) {
+  return {
+    declarationOnFile: partner.tdsDeclarationOnFile,
+    panNumber: broker.panNumber,
+    aadhaarLinkedToPan: broker.aadhaarLinkedToPan,
   };
 }

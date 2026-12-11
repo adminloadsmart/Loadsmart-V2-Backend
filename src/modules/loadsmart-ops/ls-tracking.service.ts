@@ -10,6 +10,7 @@ import { PermissionHolder } from '../../shared/middleware/require-permission.mid
 import { seesEveryTrackingLoad } from './console-rules';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
+import { CodeSequenceRepository } from '../loads/code-sequence/code-sequence.repository';
 import { LoadActivityService } from '../loads/activity/load-activity.service';
 import { LoadDocumentService } from '../loads/documents/load-document.service';
 import { ElrService } from '../loads/elr/elr.service';
@@ -23,7 +24,11 @@ import { ElrEditInput, ElrInput } from '../loads/utils/elr.interface';
 import { LsPartnerPaymentEntity } from './entities/ls-partner-payment.entity';
 import { PreapprovedCharge } from './entities/ls-commercial-terms.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
-import { LOADING_SIDE_HEADS, PartnerPaymentStatus } from './loadsmart.types';
+import {
+  LOADING_SIDE_HEADS,
+  LOADSMART_SEQUENCE_SCOPE,
+  PartnerPaymentStatus,
+} from './loadsmart.types';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { MAX_ADVANCE_PERCENT, TRACKING_CHARGE_STAGES, paidWithOptions } from './ls-charge-rules';
 import { partnerAdvanceWithCharges } from './loadsmart-rules';
@@ -37,6 +42,7 @@ import {
   PartnerPayInput,
 } from './loadsmart.interface';
 import type { NotificationTriggers } from '../notifications/notifications.interface';
+import { CHARGE_TO_APPROVE_REMINDER_DELAYS_MS } from '../notifications/notifications.constants';
 import { attachPaymentProof } from './ls-payment-proof';
 
 /** Tracking raises a charge on a Loadsmart load (with its proof). */
@@ -71,6 +77,8 @@ export interface ChargeAdminDecisionInput {
 export interface RaiseAdvanceInput {
   chargeIds?: string[];
   amount?: number;
+  /** Remarks for Super Admin. */
+  note?: string;
 }
 
 /** Super Admin's decision on money going out to a carrier. */
@@ -106,6 +114,8 @@ export function chargeNeedsAdmin(loadCode: string, charge: LoadChargeEntity, hea
   };
 }
 
+const ADVANCE_NUMBER_OFFSET = 1000;
+
 /**
  * Loadsmart's Tracking team on a load it won:
  * - charges (proof optional, paid now / with the advance / with the balance) — the shipper always
@@ -129,6 +139,7 @@ export class LsTrackingService extends LsServiceBase {
     private readonly documents: LoadDocumentService,
     private readonly elrService: ElrService,
     private readonly notifier: LsStaffNotifier,
+    private readonly codeSequenceRepository: CodeSequenceRepository,
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
@@ -241,10 +252,36 @@ export class LsTrackingService extends LsServiceBase {
           chargeNeedsAdmin(load.code, charge, input.head),
           actor.id,
         );
+      } else {
+        await this.askShipperToApprove(sourcing.tenantId, loadId, charge.id);
       }
       return charge;
     } catch (error) {
       rethrow(error, 'Failed to raise the charge');
+    }
+  }
+
+  /** LS_N_0078 — a charge the shipper master does not pre-approve waits for the shipper: in app and
+   *  on WhatsApp now, again after 6 hours and the next day (each send is dropped by its resolver
+   *  once the shipper has decided or queried the charge). Best-effort: the charge is already saved. */
+  private async askShipperToApprove(tenantId: string, loadId: string, chargeId: string) {
+    if (!this.notificationTriggers) return;
+    try {
+      const context = { loadId, chargeId };
+      await this.notificationTriggers.enqueue('load.charge_to_approve', tenantId, {
+        ...context,
+        step: 'first',
+      });
+      for (const step of ['6h', '1d'] as const) {
+        await this.notificationTriggers.enqueue(
+          'load.charge_to_approve',
+          tenantId,
+          { ...context, step },
+          { delayMs: CHARGE_TO_APPROVE_REMINDER_DELAYS_MS[step] },
+        );
+      }
+    } catch (error) {
+      console.warn('Could not queue the charge-to-approve notice', error);
     }
   }
 
@@ -394,7 +431,7 @@ export class LsTrackingService extends LsServiceBase {
       );
       const code = sourcing.load.code;
       const head = charge.chargeType.replace(/_/g, ' ');
-      await this.notifier.notifyUsers([charge.raisedBy], {
+      await this.notifier.notifyUsers([charge.raisedBy, sourcing.trackingOwnerId], {
         type: `charge.admin_${input.decision}`,
         title: `Charge ${input.decision} — ${code}`,
         body:
@@ -428,6 +465,7 @@ export class LsTrackingService extends LsServiceBase {
       const sourcing = await this.assertWonLoad(loadId);
       const charge = await this.repository.findCharge(sourcing.tenantId, loadId, chargeId);
       if (!charge) throw new NotFoundError(`Charge ${chargeId} not found`);
+      this.assertRecordsPayments(actorId, sourcing);
       if (charge.paidWith !== 'now') {
         throw new ConflictError('Only a charge paid now is paid on its own');
       }
@@ -470,6 +508,66 @@ export class LsTrackingService extends LsServiceBase {
     }
   }
 
+  /** LS_N_0112 — Tracking taps Forward to broker on the paid carrier advance: the broker gets the
+   *  payment advice on WhatsApp, once. */
+  async forwardAdvanceToBroker(loadId: string): Promise<LsPartnerPaymentEntity> {
+    try {
+      const sourcing = await this.assertWonLoad(loadId);
+      const advance = await this.repository.findPartnerPayment(sourcing.id, 'advance');
+      if (!advance || advance.status !== 'paid') {
+        throw new ConflictError('The carrier advance is not paid yet');
+      }
+      if (!advance.proofFileKey) {
+        throw new ConflictError('Attach the payment advice to the advance before forwarding it');
+      }
+      const marked = await this.repository.partnerPayments.update(
+        { id: advance.id, forwardedToBrokerAt: IsNull() },
+        { forwardedToBrokerAt: this.now() },
+      );
+      if (!marked.affected)
+        throw new ConflictError('The advance was already forwarded to the broker');
+      await this.notifyParties?.({
+        kind: 'partner_paid',
+        tenantId: sourcing.tenantId,
+        loadId,
+        partnerPaymentId: advance.id,
+      });
+      return (await this.repository.findPartnerPayment(sourcing.id, 'advance'))!;
+    } catch (error) {
+      rethrow(error, 'Failed to forward the advance to the broker');
+    }
+  }
+
+  /** LS_N_0112 — Tracking taps Forward to broker on a charge paid now: the same message, with the
+   *  charge's name as the payment head. Once per charge. */
+  async forwardChargeToBroker(loadId: string, chargeId: string): Promise<LoadChargeEntity> {
+    try {
+      const sourcing = await this.assertWonLoad(loadId);
+      const charge = await this.repository.findCharge(sourcing.tenantId, loadId, chargeId);
+      if (!charge) throw new NotFoundError(`Charge ${chargeId} not found`);
+      if (!charge.paidAt) throw new ConflictError('This charge is not paid yet');
+      if (!charge.paymentProofFileKey) {
+        throw new ConflictError('Attach the payment advice to the charge before forwarding it');
+      }
+      const marked = await this.repository.charges.update(
+        { id: chargeId, forwardedToBrokerAt: IsNull() },
+        { forwardedToBrokerAt: this.now() },
+      );
+      if (!marked.affected)
+        throw new ConflictError('The charge was already forwarded to the broker');
+      await this.notifyParties?.({
+        kind: 'partner_charge_paid',
+        tenantId: sourcing.tenantId,
+        loadId,
+        chargeId,
+        head: chargeHeadLabel(charge.chargeType),
+      });
+      return (await this.repository.findCharge(sourcing.tenantId, loadId, chargeId))!;
+    } catch (error) {
+      rethrow(error, 'Failed to forward the charge to the broker');
+    }
+  }
+
   /** Charges with the advance travel on it. When Super Admin approves one while the carrier advance
    *  still waits for them (raised or on hold), the advance is re-raised with the charge on it — by
    *  whoever raised the advance; once that advance is approved or paid, the charge goes with the
@@ -492,6 +590,24 @@ export class LsTrackingService extends LsServiceBase {
         ? advance.lines[0].amount
         : undefined,
     });
+  }
+
+  private async nextAdvanceNumber(): Promise<string> {
+    const sequence = await this.repository.transaction((manager) =>
+      this.codeSequenceRepository.next('ls_partner_advance', LOADSMART_SEQUENCE_SCOPE, manager),
+    );
+    return `ADV-${ADVANCE_NUMBER_OFFSET + sequence}`;
+  }
+
+  /** Only the member running the load records what was paid to the carrier — Super Admin
+   *  approves, and records only on a load they claimed themselves. */
+  private assertRecordsPayments(actorId: string, sourcing: LsSourcingEntity): void {
+    if (sourcing.trackingOwnerId === actorId) return;
+    throw new AuthorizationError(
+      sourcing.trackingOwnerId
+        ? 'Only the Tracking member running this load records its payments'
+        : 'Claim this load first',
+    );
   }
 
   // --- Ownership -----------------------------------------------------------------------------
@@ -672,10 +788,17 @@ export class LsTrackingService extends LsServiceBase {
         LOADING_SIDE_HEADS,
         existing?.id ?? null,
       );
-      const tdsPercent = await this.carrierTdsPercent(sourcing.partnerId);
+      const tds = await this.carrierTds(sourcing.partnerId);
+      const tdsPercent = tds.percent;
       const advancePercent = Math.min(
         Number(sourcing.partner?.advancePercent ?? sourcing.truckerAdvancePercent),
         MAX_ADVANCE_PERCENT,
+      );
+      // Advance charges the shipper hasn't decided yet: they can't go in this request.
+      const waiting = (await this.repository.listCharges(sourcing.tenantId, loadId)).filter(
+        (charge) =>
+          charge.paidWith === 'advance' &&
+          (charge.status === 'raised' || charge.status === 'queried'),
       );
       return {
         loaded: !!load.loadingConfirmedAt,
@@ -689,12 +812,15 @@ export class LsTrackingService extends LsServiceBase {
           partnerTrip === null ? null : Math.round(partnerTrip * MAX_ADVANCE_PERCENT) / 100,
         maxPercent: MAX_ADVANCE_PERCENT,
         tdsPercent,
+        tdsReason: tds.reason,
         charges: charges.map((charge) => ({
           id: charge.id,
           head: charge.chargeType,
           label: chargeHeadLabel(charge.chargeType),
           amount: Number(charge.amount),
+          approvedVia: charge.shipperApprovalVia,
         })),
+        waitingCharges: waiting.map((charge) => chargeHeadLabel(charge.chargeType)),
         advance: existing,
         chargePaidWithOptions: paidWithOptions(existing),
       };
@@ -768,13 +894,17 @@ export class LsTrackingService extends LsServiceBase {
         tdsPercent,
         input.amount,
       );
+      // A re-raise keeps the number it had.
+      const paymentNumber = existing?.paymentNumber ?? (await this.nextAdvanceNumber());
       const data = {
+        paymentNumber,
         grossAmount: String(amounts.gross),
         tdsAmount: String(amounts.tds),
         deductionAmount: '0',
         netAmount: String(amounts.net),
         lines: amounts.lines,
         status: 'raised' as const,
+        requestNote: input.note?.trim() || null,
         raisedBy: actorId,
         raisedAt: this.now(),
         decidedBy: null,
@@ -819,8 +949,10 @@ export class LsTrackingService extends LsServiceBase {
         [LS_PAYABLES, LS_MONEY_APPROVE],
         {
           type: 'partner_advance.raised',
-          title: `Carrier advance raised — ${load.code}`,
-          body: `Tracking raised a carrier advance of ₹${amounts.net} (net of TDS) for ${load.code}. Super Admin decides, then accounts pay and Tracking records it.`,
+          title: `Carrier advance ${paymentNumber} raised — ${load.code}`,
+          body: `Tracking raised a carrier advance of ₹${amounts.net} (net of TDS) for ${load.code}. Super Admin decides, then accounts pay and Tracking records it.${
+            input.note?.trim() ? ` Remarks: ${input.note.trim()}` : ''
+          }`,
           loadId,
           metadata: { paymentId: raised.id, gross: amounts.gross, net: amounts.net },
         },
@@ -899,14 +1031,16 @@ export class LsTrackingService extends LsServiceBase {
       );
       const code = sourcing.load?.code ?? payment.loadId;
       const verb = input.decision.replace('_', ' ');
+      const named = payment.paymentNumber ?? payment.paymentType;
       const notice = {
         type: `partner_${payment.paymentType}.${input.decision}`,
         title: `Carrier ${payment.paymentType} ${verb} — ${code}`,
-        body: `Super Admin ${verb === 'approved' ? 'approved' : `put the ${payment.paymentType} ${verb}`} for ${code}${reason ? `: ${reason}` : ''}.`,
+        body: `Super Admin ${verb} ${named} for ${code}${reason ? `: ${reason}` : ''}.`,
         loadId: payment.loadId,
         metadata: { paymentId, decision: input.decision, reason },
       };
-      await this.notifier.notifyUsers([payment.raisedBy], notice);
+      // Whoever raised it, and whoever runs the load now (they record the payment).
+      await this.notifier.notifyUsers([payment.raisedBy, sourcing.trackingOwnerId], notice);
       if (input.decision === 'approved') {
         await this.notifier.notifyPermission(
           [LS_PAYABLES],
@@ -929,6 +1063,7 @@ export class LsTrackingService extends LsServiceBase {
   ): Promise<LsPartnerPaymentEntity> {
     try {
       const sourcing = await this.assertWonLoad(loadId);
+      this.assertRecordsPayments(actorId, sourcing);
       const advance = await this.repository.findPartnerPayment(sourcing.id, 'advance');
       if (!advance) throw new ConflictError('Tracking has not raised the carrier advance');
       if (advance.status !== 'approved') {
@@ -973,16 +1108,11 @@ export class LsTrackingService extends LsServiceBase {
         utrReference: input.utrReference ?? null,
         proofFileKey: input.proofFileKey ?? null,
       });
-      await this.notifyParties?.({
-        kind: 'partner_paid',
-        tenantId: sourcing.tenantId,
-        loadId,
-        partnerPaymentId: advance.id,
-      });
+      // LS_N_0112 goes to the broker when Tracking taps Forward to broker (forwardAdvanceToBroker).
       await this.notifier.notifyUsers([advance.raisedBy], {
         type: 'partner_advance.paid',
         title: `Carrier advance paid — ${sourcing.load.code}`,
-        body: `The carrier advance for ${sourcing.load.code} is paid ${input.utrReference ? `(UTR ${input.utrReference})` : '(payment advice attached)'}. You can pass the proof to the broker.`,
+        body: `The carrier advance for ${sourcing.load.code} is paid ${input.utrReference ? `(UTR ${input.utrReference})` : '(payment advice attached)'}. Tap Forward to broker to send them the payment advice.`,
         loadId,
         metadata: { paymentId: advance.id, utrReference: input.utrReference ?? null },
       });

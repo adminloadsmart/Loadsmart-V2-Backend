@@ -427,6 +427,25 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.load),
     asyncHandler(c.refreshTrackingAddress),
   );
+  // Payables' queue, same model as Tracking's: claim from New loads, release, reassign.
+  router.post(
+    '/loads/:loadId/payables/claim',
+    team(LS_PAYABLES),
+    validate(v.load),
+    asyncHandler(c.claimPayables),
+  );
+  router.post(
+    '/loads/:loadId/payables/unclaim',
+    team(LS_PAYABLES),
+    validate(v.load),
+    asyncHandler(c.unclaimPayables),
+  );
+  router.post(
+    '/loads/:loadId/payables/reassign',
+    team(LS_PAYABLES),
+    validate(v.reassignPayables),
+    asyncHandler(c.reassignPayables),
+  );
   // "Mark as unclaimed" (back to New loads) and "Reassign" — the load's owner or Super Admin.
   router.post(
     '/loads/:loadId/tracking/unclaim',
@@ -453,6 +472,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.markLost),
     c.placementOwner('sourcing'),
     asyncHandler(c.markLost),
+  );
+  // Placement marks the truck cancelled before loading (LS_N_0100 to the shipper).
+  router.post(
+    '/loads/:loadId/truck-cancellation',
+    team(LS_PLACEMENT),
+    validate(v.cancelTruck),
+    asyncHandler(c.cancelTruck),
   );
   router.post(
     '/loads/:loadId/memo/withdraw',
@@ -762,6 +788,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.chargePayment),
     asyncHandler(c.recordChargePayment),
   );
+  // LS_N_0112 — Tracking forwards a charge paid now to the broker (the payment advice on WhatsApp).
+  router.post(
+    '/loads/:loadId/ls-charges/:chargeId/forward-to-broker',
+    team(LS_TRACKING),
+    validate(v.forwardChargeToBroker),
+    asyncHandler(c.forwardChargeToBroker),
+  );
   // Super Admin's check, after the shipper's approval — approving it emails accounts.
   router.post(
     '/loads/:loadId/ls-charges/:chargeId/admin-decision',
@@ -795,6 +828,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     team(LS_TRACKING),
     validate(v.changeDriver),
     asyncHandler(c.changeDriver),
+  );
+  router.post(
+    '/loads/:loadId/tracking/arrival',
+    team(LS_TRACKING),
+    validate(v.decideArrival),
+    asyncHandler(c.decideArrival),
   );
   router.post(
     '/loads/:loadId/elr',
@@ -853,6 +892,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     asyncHandler(c.decidePartnerPayment),
   );
   // Tracking records the approved advance paid (Payables still can).
+  router.post(
+    '/loads/:loadId/partner-advance/forward-to-broker',
+    team(LS_TRACKING),
+    validate(v.load),
+    asyncHandler(c.forwardAdvanceToBroker),
+  );
   router.post(
     '/loads/:loadId/partner-advance',
     team(LS_TRACKING, LS_PAYABLES),
@@ -941,6 +986,13 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.invoice),
     asyncHandler(c.recalculateInvoice),
   );
+  // LS_N_0079: Remind shipper on an advance that is due or overdue.
+  router.post(
+    '/loads/:loadId/advance/remind',
+    team(LS_RECEIVABLES),
+    validate(v.load),
+    asyncHandler(c.remindAdvance),
+  );
   // LS_N_0091: Remind shipper on a due or overdue invoice.
   router.post(
     '/invoices/:invoiceId/remind',
@@ -1017,17 +1069,97 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
     validate(v.load),
     asyncHandler(c.balancePreview),
   );
-  router.post(
-    '/loads/:loadId/partner-balance/raise',
+  // The AP queue and what Payables does on a load. A member acts only on loads they claimed
+  // (claim: /loads/:loadId/payables/claim); Super Admin on every load.
+  router.get(
+    '/payables/loads',
+    team(LS_PAYABLES, LS_MONEY_APPROVE),
+    validate(v.apQueue),
+    asyncHandler(c.apQueue),
+  );
+  router.get(
+    '/payables/loads/:loadId',
+    team(LS_PAYABLES, LS_MONEY_APPROVE),
+    validate(v.load),
+    asyncHandler(c.apLoad),
+  );
+  router.patch(
+    '/balance-requests/:requestId/payments/:paymentId',
     team(LS_PAYABLES),
-    validate(v.raiseBalance),
-    asyncHandler(c.raiseBalance),
+    validate(v.updateBalancePayment),
+    asyncHandler(c.updateBalancePayment),
+  );
+  router.patch(
+    '/loads/:loadId/original-pod/calls/:callId',
+    team(LS_PAYABLES),
+    validate(v.updateOriginalPodCall),
+    asyncHandler(c.updateOriginalPodCall),
+  );
+  router.put(
+    '/loads/:loadId/ap/pod',
+    team(LS_PAYABLES),
+    validate(v.setPodMethod),
+    asyncHandler(c.setPodMethod),
   );
   router.post(
-    '/loads/:loadId/partner-balance',
+    '/loads/:loadId/ap/pod/received',
     team(LS_PAYABLES),
-    validate(v.partnerPayment),
-    asyncHandler(c.partnerBalance),
+    validate(v.markPodReceived),
+    asyncHandler(c.markPodReceived),
+  );
+  router.post(
+    '/loads/:loadId/ap/pod/lost',
+    team(LS_PAYABLES),
+    validate(v.markPodLost),
+    asyncHandler(c.markPodLost),
+  );
+  router.delete(
+    '/loads/:loadId/ap/pod/lost',
+    team(LS_PAYABLES),
+    validate(v.load),
+    asyncHandler(c.clearPodLost),
+  );
+  router.post(
+    '/loads/:loadId/deductions',
+    team(LS_PAYABLES),
+    validate(v.addDeduction),
+    asyncHandler(c.addDeduction),
+  );
+  router.patch(
+    '/loads/:loadId/deductions/:deductionId',
+    team(LS_PAYABLES),
+    validate(v.updateDeduction),
+    asyncHandler(c.updateDeduction),
+  );
+  router.delete(
+    '/loads/:loadId/deductions/:deductionId',
+    team(LS_PAYABLES),
+    validate(v.removeDeduction),
+    asyncHandler(c.removeDeduction),
+  );
+  router.post(
+    '/loads/:loadId/balance-requests',
+    team(LS_PAYABLES),
+    validate(v.raiseBalanceRequest),
+    asyncHandler(c.raiseBalanceRequest),
+  );
+  router.post(
+    '/balance-requests/:requestId/withdraw',
+    team(LS_PAYABLES),
+    validate(v.balanceRequest),
+    asyncHandler(c.withdrawBalanceRequest),
+  );
+  router.post(
+    '/balance-requests/:requestId/decision',
+    team(LS_MONEY_APPROVE),
+    validate(v.decideBalanceRequest),
+    asyncHandler(c.decideBalanceRequest),
+  );
+  router.post(
+    '/balance-requests/:requestId/payments',
+    team(LS_PAYABLES),
+    validate(v.recordBalancePayment),
+    asyncHandler(c.recordBalancePayment),
   );
 
   // The member's own in-app inbox (the shared notifications module is tenant-only).
@@ -1044,7 +1176,12 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
   // approvals queue and analytics; Tracking and Super Admin the live map.
   router.get('/all-loads', anyTeam, validate(v.allLoads), asyncHandler(c.allLoads));
   router.get('/all-loads/:loadId', anyTeam, validate(v.load), asyncHandler(c.loadPanel));
-  router.get('/approvals', team(LS_MONEY_APPROVE), asyncHandler(c.approvals));
+  router.get(
+    '/approvals',
+    team(LS_MONEY_APPROVE),
+    validate(v.approvals),
+    asyncHandler(c.approvals),
+  );
   // Charges Tracking raised (with proof), waiting for Super Admin before the shipper sees them.
   router.get(
     '/charge-approvals',
@@ -1091,6 +1228,247 @@ export function createLoadsmartOpsRoutes(c: LoadsmartOpsController): Router {
   );
 
   router.get('/loads/:loadId', anyTeam, validate(v.load), asyncHandler(c.loadDetail));
+  // Receivables (AR) tickets: a member acts on tickets they claimed; Super Admin on every one.
+  router.get('/ar/tickets', team(LS_RECEIVABLES), validate(v.arQueue), asyncHandler(c.arQueue));
+  router.get(
+    '/ar/tickets/:ticketId',
+    team(LS_RECEIVABLES),
+    validate(v.ticket),
+    asyncHandler(c.arDetail),
+  );
+  router.get(
+    '/ar/tickets/:ticketId/activity',
+    team(LS_RECEIVABLES),
+    validate(v.ticket),
+    asyncHandler(c.arActivity),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/claim',
+    team(LS_RECEIVABLES),
+    validate(v.ticket),
+    asyncHandler(c.arClaim),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/release',
+    team(LS_RECEIVABLES),
+    validate(v.ticket),
+    asyncHandler(c.arRelease),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/reassign',
+    team(LS_RECEIVABLES),
+    validate(v.arOwner),
+    asyncHandler(c.arReassign),
+  );
+  router.patch(
+    '/ar/tickets/:ticketId/owner',
+    team(LS_RECEIVABLES, LS_MONEY_APPROVE, LS_SETTINGS_MANAGE),
+    validate(v.arMove),
+    asyncHandler(c.arMove),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/follow-ups',
+    team(LS_RECEIVABLES),
+    validate(v.arFollowUp),
+    asyncHandler(c.arAddFollowUp),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/advance-requests',
+    team(LS_RECEIVABLES),
+    validate(v.arAdvanceRequest),
+    asyncHandler(c.arAdvanceRequest),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/reminders',
+    team(LS_RECEIVABLES),
+    validate(v.arReminder),
+    asyncHandler(c.arAddReminder),
+  );
+  router.patch(
+    '/ar/tickets/:ticketId/reminders/:reminderId',
+    team(LS_RECEIVABLES),
+    validate(v.arReminderPatch),
+    asyncHandler(c.arUpdateReminder),
+  );
+  router.put(
+    '/ar/tickets/:ticketId/consignee-contact',
+    team(LS_RECEIVABLES),
+    validate(v.arConsignee),
+    asyncHandler(c.arConsignee),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/payments',
+    team(LS_RECEIVABLES),
+    validate(v.arPayment),
+    asyncHandler(c.arRecordPayment),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/close',
+    team(LS_RECEIVABLES),
+    validate(v.arClose),
+    asyncHandler(c.arClose),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/write-off',
+    team(LS_RECEIVABLES),
+    validate(v.arReason),
+    asyncHandler(c.arWriteOff),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/reopen',
+    team(LS_RECEIVABLES),
+    validate(v.arReason),
+    asyncHandler(c.arReopen),
+  );
+  router.patch(
+    '/ar/payments/:paymentId',
+    team(LS_RECEIVABLES),
+    validate(v.arPaymentEdit),
+    asyncHandler(c.arEditPayment),
+  );
+  router.post(
+    '/ar/payments/:paymentId/cheque-cleared',
+    team(LS_RECEIVABLES),
+    validate(v.arChequeCleared),
+    asyncHandler(c.arChequeCleared),
+  );
+  router.post(
+    '/ar/payments/:paymentId/cheque-bounced',
+    team(LS_RECEIVABLES),
+    validate(v.arChequeBounced),
+    asyncHandler(c.arChequeBounced),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/invoice',
+    team(LS_RECEIVABLES),
+    validate(v.arInvoice),
+    asyncHandler(c.arUploadInvoice),
+  );
+  router.patch(
+    '/ar/tickets/:ticketId/invoice/addresses',
+    team(LS_RECEIVABLES),
+    validate(v.arAddresses),
+    asyncHandler(c.arInvoiceAddresses),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/invoice/send',
+    team(LS_RECEIVABLES),
+    validate(v.ticket),
+    asyncHandler(c.arSendInvoice),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/invoice/cancel-and-reissue',
+    team(LS_RECEIVABLES),
+    validate(v.arReissue),
+    asyncHandler(c.arReissueInvoice),
+  );
+  router.post(
+    '/ar/combined-invoices',
+    team(LS_RECEIVABLES),
+    validate(v.arCombined),
+    asyncHandler(c.arCreateCombined),
+  );
+  router.post(
+    '/ar/combined-invoices/:combinedId/send',
+    team(LS_RECEIVABLES),
+    validate(v.combined),
+    asyncHandler(c.arSendCombined),
+  );
+  router.post(
+    '/ar/combined-invoices/:combinedId/payments',
+    team(LS_RECEIVABLES),
+    validate(v.arCombinedPayment),
+    asyncHandler(c.arCombinedPayment),
+  );
+  router.post(
+    '/ar/original-pods/send',
+    team(LS_RECEIVABLES),
+    validate(v.arPodSend),
+    asyncHandler(c.arSendOriginalPod),
+  );
+  router.patch(
+    '/ar/tickets/:ticketId/original-pod',
+    team(LS_RECEIVABLES),
+    validate(v.arPodDispatch),
+    asyncHandler(c.arUpdatePodDispatch),
+  );
+  router.post(
+    '/ar/tickets/:ticketId/original-pod/received',
+    team(LS_RECEIVABLES),
+    validate(v.arPodReceived),
+    asyncHandler(c.arPodReceived),
+  );
+  router.get('/ar/shippers', team(LS_RECEIVABLES), asyncHandler(c.arShippers));
+  router.get(
+    '/ar/shippers/:tenantId',
+    team(LS_RECEIVABLES),
+    validate(v.arShipper),
+    asyncHandler(c.arShipper),
+  );
+  router.patch(
+    '/ar/shippers/:tenantId',
+    team(LS_RECEIVABLES),
+    validate(v.arShipperBilling),
+    asyncHandler(c.arShipperBilling),
+  );
+  router.delete(
+    '/ar/tickets/:ticketId/reminders/:reminderId',
+    team(LS_RECEIVABLES),
+    validate(v.arReminderDelete),
+    asyncHandler(c.arDeleteReminder),
+  );
+  router.get(
+    '/ar/combined-invoices/:combinedId',
+    team(LS_RECEIVABLES),
+    validate(v.combined),
+    asyncHandler(c.arCombinedDetail),
+  );
+  router.delete(
+    '/ar/combined-invoices/:combinedId',
+    team(LS_RECEIVABLES),
+    validate(v.combined),
+    asyncHandler(c.arCombinedCancel),
+  );
+  router.delete(
+    '/ar/combined-invoices/:combinedId/tickets/:ticketId',
+    team(LS_RECEIVABLES),
+    validate(v.arCombinedRemove),
+    asyncHandler(c.arCombinedRemove),
+  );
+  router.put(
+    '/ar/combined-invoices/:combinedId/summary',
+    team(LS_RECEIVABLES),
+    validate(v.arCombinedSummary),
+    asyncHandler(c.arCombinedSummary),
+  );
+  router.post(
+    '/ar/invoice-sheets',
+    team(LS_RECEIVABLES),
+    validate(v.arSheets),
+    asyncHandler(c.arInvoiceSheets),
+  );
+  router.patch(
+    '/ar/tickets/:ticketId/invoice/receipt',
+    team(LS_RECEIVABLES),
+    validate(v.arInvoiceReceipt),
+    asyncHandler(c.arInvoiceReceipt),
+  );
+  router.get('/ar/invoice-tracker', team(LS_RECEIVABLES), asyncHandler(c.arInvoiceTracker));
+  router.get('/ar/original-pod-tracker', team(LS_RECEIVABLES), asyncHandler(c.arPodTracker));
+  router.get('/ar/search', team(LS_RECEIVABLES), validate(v.arSearch), asyncHandler(c.arSearch));
+  router.get(
+    '/ar/tickets/:ticketId/invoice-sheet',
+    team(LS_RECEIVABLES),
+    validate(v.ticket),
+    asyncHandler(c.arInvoiceSheet),
+  );
+  router.get(
+    '/ar/combined-invoices/:combinedId/sheet',
+    team(LS_RECEIVABLES),
+    validate(v.combined),
+    asyncHandler(c.arCombinedSheet),
+  );
+
   return router;
 }
 

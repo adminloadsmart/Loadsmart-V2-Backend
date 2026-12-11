@@ -48,6 +48,8 @@ export interface PartnerBoardGateway {
   partnerLoadStatus(loadId: string, partnerId: string): Promise<PartnerLoadStatus | null>;
   /** Loads these partners won that still wait for the truck and driver (LS_N_0107 asked). */
   wonLoadsAwaitingDriver(partnerIds: string[]): Promise<LoadBoardOffer[]>;
+  /** Loads these partners won that are Loaded with no loading slip (LS_N_0111 asked). */
+  wonLoadsAwaitingSlip(partnerIds: string[]): Promise<LoadBoardOffer[]>;
   /** The winning partner's truck and driver from WhatsApp — saved and checked, memo held. */
   nameDriverFromWhatsapp(
     loadId: string,
@@ -130,6 +132,14 @@ export class PartnerReplyActions implements ReplyActions {
           laneLabel: laneLabelOf(wonLoad),
         });
       }
+      // Loads this partner won that are Loaded: LS_N_0111 asked for the loading slip.
+      for (const slipLoad of await this.board.wonLoadsAwaitingSlip([partner.id])) {
+        open.push({
+          ...contextOf(slipLoad, partner.id),
+          stage: 'awaiting_slip',
+          laneLabel: laneLabelOf(slipLoad),
+        });
+      }
     }
     return open;
   }
@@ -137,7 +147,8 @@ export class PartnerReplyActions implements ReplyActions {
   async stageOf(context: RecipientLoadContext): Promise<RecipientLoadStage> {
     const boardLoad = await this.boardLoadFor(context);
     if (boardLoad) return this.stageFor(boardLoad, context.recipientRefId);
-    return (await this.wonLoadFor(context)) ? 'awaiting_dispatch' : 'closed';
+    if (await this.wonLoadFor(context)) return 'awaiting_dispatch';
+    return (await this.slipLoadFor(context)) ? 'awaiting_slip' : 'closed';
   }
 
   /** What to tell the broker when the load can't take this value now. */
@@ -420,8 +431,26 @@ export class PartnerReplyActions implements ReplyActions {
     });
   }
 
-  async applySlip(): Promise<ActionOutcome> {
-    return { resolution: 'needs_review', note: 'attachments are not taken on WhatsApp yet' };
+  /** The broker's photo of the loading slip (answer to LS_N_0111). The photo stays in the load's
+   *  chat thread (the inbound message); Tracking attaches it as the loading slip there. */
+  async applySlip(context: RecipientLoadContext): Promise<ActionOutcome> {
+    if (!(await this.slipLoadFor(context))) {
+      return { resolution: 'needs_review', note: 'a photo for a load that needs no loading slip' };
+    }
+    return {
+      resolution: 'slip_received',
+      note: "loading slip photo is in the load's chat thread — Tracking attaches it",
+      confirmationText: REPLY_TEXTS.slipReceived(context.loadRef),
+    };
+  }
+
+  /** The load this partner won that is Loaded and still waits for its loading slip, if the context is one. */
+  private async slipLoadFor(context: RecipientLoadContext): Promise<LoadBoardOffer | null> {
+    if (context.recipientKind !== 'partner') return null;
+    const loads = await this.board.wonLoadsAwaitingSlip([context.recipientRefId]);
+    if (context.loadId) return loads.find((load) => load.loadId === context.loadId) ?? null;
+    const byCode = loads.filter((load) => load.loadCode === context.loadRef);
+    return byCode.length === 1 ? byCode[0] : null;
   }
 
   private async boardLoadFor(context: RecipientLoadContext): Promise<LoadBoardOffer | null> {

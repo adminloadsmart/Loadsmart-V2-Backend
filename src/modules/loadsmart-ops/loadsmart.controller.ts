@@ -23,7 +23,10 @@ import { LsPlacementMemoService } from './ls-placement-memo.service';
 import { LsPlacementTimelineService, TimelineFilter } from './ls-placement-timeline.service';
 import { LsReceivablesService, ReceivablesBoardQuery } from './ls-receivables.service';
 import type { GstTreatment } from './receivables-rules';
-import { LsPayablesService, OriginalPodFilter } from './ls-payables.service';
+import { LsArService, ArQueueQuery } from './ls-ar.service';
+import { LsArPaymentsService } from './ls-ar-payments.service';
+import { LsArInvoicingService } from './ls-ar-invoicing.service';
+import { LsPayablesService, OriginalPodFilter, PayablesQueueQuery } from './ls-payables.service';
 import { AllLoadsQuery, ChargeApprovalsQuery, LsConsoleService } from './ls-console.service';
 import { LsStaffNotifier } from './ls-staff-notifier';
 import { LsTrackingLocationService } from './ls-tracking-location.service';
@@ -31,7 +34,7 @@ import { LsTrackingEditService } from './ls-tracking-edit.service';
 import { LsCallLogService } from './ls-call-log.service';
 import type { LiveStatus } from './console-rules';
 import { LoadsmartActor, LoadsmartRouteParams, PartnerInput } from './loadsmart.interface';
-import { PartnerPaymentStatus, UnclaimedStatus } from './loadsmart.types';
+import { ApprovalType, PartnerPaymentStatus, UnclaimedStatus } from './loadsmart.types';
 import type { ManualTrackingStatus } from '../loads/utils/loads.types';
 
 const actorOf = (req: Request): LoadsmartActor => ({ id: req.user!.id, role: req.user!.role });
@@ -59,6 +62,9 @@ export class LoadsmartOpsController {
     private readonly placementTimeline: LsPlacementTimelineService,
     private readonly trackingLocation: LsTrackingLocationService,
     private readonly trackingEdit: LsTrackingEditService,
+    private readonly ar: LsArService,
+    private readonly arPayments: LsArPaymentsService,
+    private readonly arInvoicing: LsArInvoicingService,
   ) {}
 
   /** Placement writes: only the load's owner (or Super Admin) acts on it (doc §3.2). Keyed by the
@@ -442,7 +448,11 @@ export class LoadsmartOpsController {
   loadPanel = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.consoleViews.loadPanel(req.user!, req.params.loadId));
   approvals = async (req: Request, res: Response) =>
-    this.out(req, res, await this.consoleViews.approvals());
+    this.out(
+      req,
+      res,
+      await this.consoleViews.approvals(req.validatedQuery as { type?: ApprovalType[] }),
+    );
   chargeApprovals = async (req: Request, res: Response) =>
     this.out(
       req,
@@ -549,6 +559,16 @@ export class LoadsmartOpsController {
       res,
       await this.trackingEdit.changeDriver(req.user!.id, req.params.loadId, req.body),
     );
+  decideArrival = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.trackingEdit.decideArrivalDispute(
+        req.user!.id,
+        req.params.loadId,
+        req.body.decision,
+      ),
+    );
   editLoadDetails = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.trackingEdit.editLoad(req.user!.id, req.params.loadId, req.body));
   issueElr = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -627,11 +647,13 @@ export class LoadsmartOpsController {
             req.params.sourcingId,
             req.body.ownerId,
           )
-        : await this.placementService.moveOwner(req.user!.id, req.params.sourcingId, {
-            ownerId: req.body.ownerId,
-            reason: req.body.reason,
-            note: req.body.note,
-          }),
+        : req.body.team === 'payables'
+          ? await this.payables.moveOwner(req.user!.id, req.params.sourcingId, req.body.ownerId)
+          : await this.placementService.moveOwner(req.user!.id, req.params.sourcingId, {
+              ownerId: req.body.ownerId,
+              reason: req.body.reason,
+              note: req.body.note,
+            }),
     );
   claimPlacement = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementService.claim(req.user!.id, req.params.sourcingId));
@@ -653,6 +675,16 @@ export class LoadsmartOpsController {
     this.out(req, res, await this.trackingLocation.refreshAddress(req.params.loadId));
   unclaimTracking = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.tracking.unclaimLoad(req.user!, req.params.loadId));
+  claimPayables = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.claimLoad(req.user!.id, req.params.loadId));
+  unclaimPayables = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.unclaimLoad(req.user!, req.params.loadId));
+  reassignPayables = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.reassignLoad(req.user!, req.params.loadId, req.body.ownerId),
+    );
   reassignTracking = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -703,6 +735,13 @@ export class LoadsmartOpsController {
       req,
       res,
       await this.placementService.withdrawMemo(req.user!.id, req.params.loadId, req.body.reason),
+    );
+
+  cancelTruck = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.placementService.cancelTruck(req.user!.id, req.params.loadId, req.body),
     );
 
   // --- Approval ---
@@ -900,6 +939,14 @@ export class LoadsmartOpsController {
 
   trackingQueue = async (req: Request, res: Response) =>
     this.out(req, res, await this.sourcing.trackingQueue());
+  forwardAdvanceToBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.tracking.forwardAdvanceToBroker(req.params.loadId));
+  forwardChargeToBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.tracking.forwardChargeToBroker(req.params.loadId, req.params.chargeId!),
+    );
   partnerAdvance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
@@ -1056,6 +1103,8 @@ export class LoadsmartOpsController {
       res,
       await this.receivables.recalculateInvoice(actorOf(req), req.params.invoiceId!),
     );
+  remindAdvance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.receivables.remindAdvance(actorOf(req), req.params.loadId!));
   remindShipper = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.receivables.remindShipper(actorOf(req), req.params.invoiceId!));
   invoiceDelivery = async (req: Request<LoadsmartRouteParams>, res: Response) =>
@@ -1111,21 +1160,91 @@ export class LoadsmartOpsController {
     this.out(
       req,
       res,
-      await this.payables.updateOriginalPod(req.user!.id, req.params.loadId, req.body),
+      await this.payables.updateOriginalPod(req.user!, req.params.loadId, req.body),
     );
   logOriginalPodCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
-    this.out(req, res, await this.payables.logCall(req.user!.id, req.params.loadId, req.body), 201);
-  balancePreview = async (req: Request<LoadsmartRouteParams>, res: Response) =>
-    this.out(req, res, await this.payables.balancePreview(req.params.loadId));
-  raiseBalance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.logCall(req.user!, req.params.loadId, req.body), 201);
+  apLoad = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.loadDetail(req.user!, req.params.loadId));
+  updateBalancePayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(
       req,
       res,
-      await this.payables.raiseBalance(req.user!.id, req.params.loadId, req.body),
+      await this.payables.updateBalancePayment(
+        req.user!,
+        req.params.requestId,
+        req.params.paymentId,
+        req.body,
+      ),
+    );
+  updateOriginalPodCall = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.updateCall(req.user!, req.params.loadId, req.params.callId, req.body),
+    );
+  apQueue = async (req: Request, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.queue(req.user!, req.validatedQuery as PayablesQueueQuery),
+    );
+  setPodMethod = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.setPodMethod(req.user!, req.params.loadId, req.body));
+  markPodReceived = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.markPodReceived(req.user!, req.params.loadId, req.body));
+  markPodLost = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.markPodLost(req.user!, req.params.loadId, req.body));
+  clearPodLost = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.clearPodLost(req.user!, req.params.loadId));
+  addDeduction = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.addDeduction(req.user!, req.params.loadId, req.body),
       201,
     );
-  partnerBalance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
-    this.out(req, res, await this.payables.payBalance(req.user!.id, req.params.loadId, req.body));
+  updateDeduction = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.updateDeduction(
+        req.user!,
+        req.params.loadId,
+        req.params.deductionId,
+        req.body,
+      ),
+    );
+  removeDeduction = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.removeDeduction(req.user!, req.params.loadId, req.params.deductionId),
+    );
+  balancePreview = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.balancePreview(req.params.loadId));
+  raiseBalanceRequest = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.raiseBalanceRequest(req.user!, req.params.loadId, req.body),
+      201,
+    );
+  withdrawBalanceRequest = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.payables.withdrawBalanceRequest(req.user!, req.params.requestId));
+  decideBalanceRequest = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.decideBalanceRequest(req.user!.id, req.params.requestId, req.body),
+    );
+  recordBalancePayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.payables.recordBalancePayment(req.user!, req.params.requestId, req.body),
+      201,
+    );
 
   /** Everything Loadsmart holds on one load. */
   // Money as the caller's team may see it: Tracking gets carrier money only, CS none.
@@ -1138,6 +1257,211 @@ export class LoadsmartOpsController {
   // The carrier advance and balance with their UTR and payment advice — Tracking passes it on.
   partnerPaymentsOfLoad = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     respond(res, await this.tracking.partnerPaymentsOf(actorOf(req), req.params.loadId));
+
+  // --- Receivables (AR): tickets, payments, invoices, original POD to the shipper ---
+  arQueue = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.queue(req.user!, req.validatedQuery as ArQueueQuery));
+  arDetail = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.detail(req.user!, req.params.ticketId));
+  arActivity = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.activity(req.params.ticketId));
+  arClaim = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.claim(req.user!.id, req.params.ticketId));
+  arRelease = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.release(req.user!, req.params.ticketId));
+  arReassign = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.reassign(req.user!, req.params.ticketId, req.body.ownerId));
+  arMove = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.move(req.user!, req.params.ticketId, req.body.ownerId));
+  arAddFollowUp = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.addFollowUp(req.user!, req.params.ticketId, req.body), 201);
+  arAdvanceRequest = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.ar.logAdvanceRequest(req.user!, req.params.ticketId, req.body),
+      201,
+    );
+  arAddReminder = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.addReminder(req.user!, req.params.ticketId, req.body), 201);
+  arUpdateReminder = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.ar.updateReminder(req.user!, req.params.ticketId, req.params.reminderId, req.body),
+    );
+  arDeleteReminder = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.ar.deleteReminder(req.user!, req.params.ticketId, req.params.reminderId),
+    );
+  arShipperBilling = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.ar.updateShipperBilling(req.user!.id, req.params.tenantId, req.body),
+    );
+  arCombinedDetail = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.combinedDetail(req.user!, req.params.combinedId));
+  arCombinedRemove = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.removeFromCombined(
+        req.user!,
+        req.params.combinedId,
+        req.params.ticketId,
+      ),
+    );
+  arCombinedCancel = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.cancelCombined(req.user!, req.params.combinedId));
+  arCombinedSummary = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.attachCombinedSummary(
+        req.user!,
+        req.params.combinedId,
+        req.body.fileKey,
+      ),
+    );
+  arInvoiceReceipt = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.recordInvoiceReceipt(
+        req.user!,
+        req.params.ticketId,
+        req.body.receiptDate,
+      ),
+    );
+  arConsignee = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.setConsigneeContact(req.user!, req.params.ticketId, req.body));
+  arRecordPayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arPayments.recordPayment(req.user!, req.params.ticketId, req.body),
+      201,
+    );
+  arClose = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arPayments.close(req.user!, req.params.ticketId, req.body));
+  arWriteOff = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arPayments.writeOff(req.user!, req.params.ticketId, req.body));
+  arReopen = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arPayments.reopen(req.user!, req.params.ticketId, req.body));
+  arEditPayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arPayments.editPayment(req.user!, req.params.paymentId, req.body),
+    );
+  arChequeCleared = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arPayments.chequeCleared(req.user!, req.params.paymentId, req.body),
+    );
+  arChequeBounced = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arPayments.chequeBounced(req.user!, req.params.paymentId, req.body),
+    );
+  arUploadInvoice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.uploadInvoice(req.user!, req.params.ticketId, req.body),
+      201,
+    );
+  arInvoiceAddresses = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.updateBillingAddresses(req.user!, req.params.ticketId, req.body),
+    );
+  arSendInvoice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.sendInvoice(req.user!, req.params.ticketId));
+  arReissueInvoice = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.cancelAndReissue(req.user!, req.params.ticketId, req.body),
+      201,
+    );
+  arCreateCombined = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.createCombined(req.user!, req.body), 201);
+  arSendCombined = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.sendCombined(req.user!, req.params.combinedId));
+  arCombinedPayment = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arPayments.recordCombinedPayment(req.user!, req.params.combinedId, req.body),
+      201,
+    );
+  arSendOriginalPod = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.arInvoicing.sendOriginalPod(req.user!, req.body), 201);
+  arUpdatePodDispatch = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.updateOriginalPodDispatch(req.user!, req.params.ticketId, req.body),
+    );
+  arPodReceived = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(
+      req,
+      res,
+      await this.arInvoicing.markReceivedByShipper(req.user!, req.params.ticketId, req.body),
+    );
+  arShippers = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.shippers(req.user!));
+  arShipper = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.shipperDetail(req.user!, req.params.tenantId));
+  arInvoiceTracker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.invoiceTracker(req.user!));
+  arPodTracker = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.originalPodTracker(req.user!));
+  arSearch = async (req: Request<LoadsmartRouteParams>, res: Response) =>
+    this.out(req, res, await this.ar.search(req.user!, (req.validatedQuery as { q: string }).q));
+  arInvoiceSheet = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { fileName, buffer } = await this.arInvoicing.invoiceSheet(
+      req.user!,
+      req.params.ticketId,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  };
+  arCombinedSheet = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { fileName, buffer } = await this.arInvoicing.combinedSummarySheet(
+      req.user!,
+      req.params.combinedId,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  };
+  arInvoiceSheets = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { fileName, buffer } = await this.arInvoicing.invoiceSheets(
+      req.user!,
+      req.body.ticketIds,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  };
 }
 
 /** The shipper's side of a Loadsmart load, on /v1/loads. */

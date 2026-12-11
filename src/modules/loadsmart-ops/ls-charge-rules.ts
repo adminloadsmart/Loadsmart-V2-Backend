@@ -54,6 +54,17 @@ export function tdsPercentFor(facts: TdsFacts): number {
   return pan[3] === 'P' || pan[3] === 'H' ? 1 : 2;
 }
 
+/** Why the carrier is at that rate — shown beside it, so a 20% is never a surprise. */
+export function tdsReasonFor(facts: TdsFacts): string {
+  if (facts.declarationOnFile) return 'Declaration on file';
+  const pan = facts.panNumber?.trim().toUpperCase() ?? '';
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(pan)) return 'No PAN on file';
+  if (!facts.aadhaarLinkedToPan) return 'PAN not linked to Aadhaar';
+  if (pan[3] === 'P') return 'Individual';
+  if (pan[3] === 'H') return 'HUF';
+  return pan[3] === 'C' ? 'Company' : pan[3] === 'F' ? 'Firm' : 'Other PAN category';
+}
+
 type ApprovalFacts = Pick<
   LoadChargeEntity,
   'status' | 'shipperApprovalVia' | 'decidedBy' | 'decidedAt' | 'adminDecidedBy' | 'adminDecidedAt'

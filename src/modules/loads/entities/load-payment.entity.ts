@@ -111,6 +111,11 @@ export class LoadPaymentEntity {
   @Column({ name: 'recorded_by', type: 'uuid', nullable: true })
   recordedBy!: string | null;
 
+  /** Set when a Receivables advance ticket keeps this row (Loadsmart loads): its amount is the
+   *  ticket's own payments, so the ticket does not count it a second time. */
+  @Column({ name: 'ar_ticket_id', type: 'uuid', nullable: true })
+  arTicketId!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

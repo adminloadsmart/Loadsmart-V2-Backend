@@ -7,6 +7,7 @@ import { DriverSessionEntity } from '../../driver/entities/driver-session.entity
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadPaymentEntity } from '../../loads/entities/load-payment.entity';
+import { LoadChargeEntity } from '../../loads/money/load-charge.entity';
 import { LoadPostingEntity } from '../../loads/load-posting/entities/load-posting.entity';
 import { PostAddress } from '../../loads/load-posting/utils/load-posting.types';
 import { newTripDetailsOf } from '../../loads/utils/new-trip-details';
@@ -182,6 +183,10 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
     return this.dataSource.getRepository(LoadPaymentEntity).findOneBy({ id: paymentId, tenantId });
   }
 
+  findLoadCharge(tenantId: string, chargeId: string): Promise<LoadChargeEntity | null> {
+    return this.dataSource.getRepository(LoadChargeEntity).findOneBy({ id: chargeId, tenantId });
+  }
+
   async findNewTrip(tenantId: string, loadId: string): Promise<NewTripNotice | null> {
     const load = await this.dataSource.getRepository(LoadEntity).findOne({
       where: { id: loadId, tenantId },
@@ -278,6 +283,12 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       select: { id: true, createdAt: true },
     });
     return row?.createdAt ?? null;
+  }
+
+  async hasLoadingSlip(tenantId: string, loadId: string): Promise<boolean> {
+    return this.dataSource.getRepository(LoadDocumentEntity).exists({
+      where: { tenantId, loadId, docType: 'loading_slip', supersededAt: IsNull() },
+    });
   }
 
   async missingDispatchItems(tenantId: string, load: LoadEntity): Promise<string[]> {

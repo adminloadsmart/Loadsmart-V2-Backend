@@ -301,6 +301,9 @@ export const LOAD_ACTIVITY_ACTIONS = [
   'UNLOADING_DETAILS_SAVED',
   'LOADING_POINT_CHANGED',
   'CALL_LOGGED',
+  'ARRIVAL_DISPUTED',
+  'ARRIVAL_DISPUTE_DECIDED',
+  'ELR_REQUESTED',
 ] as const;
 export type LoadActivityAction = (typeof LOAD_ACTIVITY_ACTIONS)[number];
 
@@ -459,4 +462,14 @@ export const TRACKING_SOURCES = ['gps', 'driver_app', 'sim', 'fastag'] as const;
 export type TrackingSource = (typeof TRACKING_SOURCES)[number];
 
 export type CodeSequenceEntityKind =
-  'requisition' | 'load' | 'customer' | 'transporter' | 'lr' | 'ls_invoice' | 'ls_credit_note';
+  | 'requisition'
+  | 'load'
+  | 'customer'
+  | 'transporter'
+  | 'lr'
+  | 'ls_invoice'
+  | 'ls_credit_note'
+  | 'ls_balance_request'
+  | 'ls_partner_advance'
+  | 'ls_ar_ticket'
+  | 'ls_combined_invoice';

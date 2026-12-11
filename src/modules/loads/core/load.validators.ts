@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isoDateSchema } from '../../../shared/utils/date';
+import { ewayValidTillSchema } from '../../../shared/validators/eway-bill';
 import { paginationQuery as pagination } from '../../../shared/validators/pagination';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../../shared/constants/pagination';
 import {
@@ -40,7 +41,7 @@ export const confirmLoadingBody = z
     invoiceValue: z.number().positive().optional(),
     ewayBillNumber: z.string().trim().min(1).max(50).optional(),
     ewayBillFileKey: z.string().trim().min(1).optional(),
-    ewayBillExpiresAt: z.coerce.date().optional(),
+    ewayBillExpiresAt: ewayValidTillSchema.optional(),
     elrNumber: z.string().trim().max(50).optional(),
     elrFileKey: z.string().trim().min(1).optional(),
     loadingPhotoFileKeys: z.array(z.string().trim().min(1)).max(3).optional(),
@@ -319,6 +320,10 @@ export const loadValidators = {
   }),
 
   releaseTruck: z.object({ params }),
+
+  // LS_N_0074 — Not reached / Request e-LR on a Loadsmart load at the loading point.
+  disputeArrival: z.object({ params }),
+  requestElr: z.object({ params }),
 
   // The delivery receipt — photo, receiver details and the seal check are all captured together
   // in one submission; only podRemarks is optional.

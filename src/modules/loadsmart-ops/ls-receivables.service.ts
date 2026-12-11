@@ -16,6 +16,11 @@ import { LoadPaymentRepository } from '../loads/payments/load-payment.repository
 import { istDateOf } from '../loads/verification/verification-rules';
 import { SettingsReader } from '../settings/settings.types';
 import { OrganizationEntity } from '../organization/entities/organization.entity';
+import { LsArAdoption } from './ls-ar-adopt';
+import { LsArInvoiceEntity } from './entities/ls-ar-invoice.entity';
+import { LsArPodDispatchEntity } from './entities/ls-ar-notes.entities';
+import { LsArPaymentEntity } from './entities/ls-ar-payment.entity';
+import type { ArClosedHow } from './ar-rules';
 import { LsCommercialTermsEntity } from './entities/ls-commercial-terms.entity';
 import { LsInvoiceEntity } from './entities/ls-invoice.entity';
 import { ORIGINAL_POD_REMINDER_DELAY_MS } from './loadsmart.constants';
@@ -125,7 +130,7 @@ export interface ReceivablesBoardQuery {
 type AdvanceSource = 'terms' | 'load' | 'settings';
 
 /** Everything the board and the load page compute from — gathered once per load. */
-interface ReceivableFacts {
+export interface ReceivableFacts {
   sourcing: LsSourcingEntity;
   load: LoadEntity;
   shipperName: string | null;
@@ -142,6 +147,10 @@ interface ReceivableFacts {
   advanceSource: AdvanceSource;
   advanceExpected: number;
   advanceReceived: number;
+  /** The shipper's credit days: its terms, else the settings' default, within the maximum. */
+  creditDays: number;
+  /** The part of advanceReceived that a Receivables ticket wrote from its own payments. */
+  advanceFromTickets: number;
   status: ReceivableStatus;
 }
 
@@ -213,6 +222,7 @@ export class LsReceivablesService extends LsServiceBase {
     amount: number;
     matchedTo: string;
     paymentKind: 'advance' | 'invoice';
+    inAppOnly?: boolean;
   }): Promise<void> {
     if (!this.notificationTriggers) return;
     await this.notificationTriggers
@@ -223,6 +233,7 @@ export class LsReceivablesService extends LsServiceBase {
         matchedTo: input.matchedTo,
         paymentKind: input.paymentKind,
         matchedAt: this.now().toISOString(),
+        ...(input.inAppOnly ? { inAppOnly: true } : {}),
       })
       .catch((error) => console.warn('Payment matched notification failed', error));
   }
@@ -468,6 +479,76 @@ export class LsReceivablesService extends LsServiceBase {
       ...podParts,
     ]);
     return (await this.storeInvoiceCopy(input, `Invoice ${input.invoiceNumber}.pdf`, merged)).key;
+  }
+
+  /** LS_N_0079 — what the shipper still owes on the advance, and when. Null when nothing is owed:
+   *  the invoice is out (it takes the advance off), no advance is agreed, the truck is not loaded,
+   *  or the advance is in (a report waiting to be matched counts, so reminders stop at once).
+   *  Due = the loading date plus the shipper's advance days (none set: the loading date). */
+  private async advanceOwed(sourcing: LsSourcingEntity) {
+    const [fact] = await this.factsFor([sourcing]);
+    const loadedAt = fact.load.loadingConfirmedAt;
+    if (fact.invoice || !loadedAt || fact.advanceExpected <= 0) return null;
+    const reported = round2(
+      fact.advancePayments.reduce((sum, payment) => sum + Number(payment.amount), 0),
+    );
+    const open = round2(fact.advanceExpected - reported);
+    if (open <= 0.005) return null;
+    const dueDate = dueDateFrom(istDateOf(loadedAt), fact.terms?.shipperAdvanceDays ?? 0);
+    const daysOverdue = Math.max(0, daysBetween(dueDate, istDateOf(this.now())));
+    return { tenantId: sourcing.tenantId, loadId: fact.load.id, open, dueDate, daysOverdue };
+  }
+
+  private async sendAdvanceDue(
+    owed: NonNullable<Awaited<ReturnType<LsReceivablesService['advanceOwed']>>>,
+    remindedAt: number | null,
+  ): Promise<void> {
+    await this.notificationTriggers
+      ?.enqueue(
+        owed.daysOverdue > 0 ? 'load.ls_advance_overdue' : 'load.ls_advance_due',
+        owed.tenantId,
+        {
+          loadId: owed.loadId,
+          amount: `₹${owed.open.toLocaleString('en-IN')}`,
+          dueDate: owed.dueDate,
+          daysOverdue: owed.daysOverdue,
+          remindedAt,
+        },
+      )
+      .catch((error) => console.warn('Advance due notification failed', error));
+    await this.notifyParties?.({
+      kind: 'advance_due',
+      tenantId: owed.tenantId,
+      loadId: owed.loadId,
+      amount: String(owed.open),
+      dueDate: owed.dueDate,
+      remindedAt,
+    }).catch((error) => console.warn('Advance due WhatsApp notice failed', error));
+  }
+
+  /** LS_N_0079 — Payables recorded the carrier advance paid: the shipper owes Loadsmart its
+   *  advance. In app and WhatsApp, once, on creation. Best-effort: never fails the payment. */
+  async notifyAdvanceDue(tenantId: string, loadId: string): Promise<void> {
+    try {
+      const owed = await this.advanceOwed(await this.assertWonLoad(loadId, tenantId));
+      if (owed) await this.sendAdvanceDue(owed, null);
+    } catch (error) {
+      console.warn(`Advance due for load ${loadId} could not be sent`, error);
+    }
+  }
+
+  /** LS_N_0079 — Receivables tapped "Remind shipper" on the advance: the same card (P1, "Advance
+   *  overdue by N days", once past the due date) and WhatsApp again. Only the tap sends one.
+   *  Refused when nothing is owed: the advance is in, or reported and waiting to be matched. */
+  async remindAdvance(_actor: LoadsmartActor, loadId: string) {
+    try {
+      const owed = await this.advanceOwed(await this.assertWonLoad(loadId));
+      if (!owed) throw new ConflictError('No advance is owed on this load');
+      await this.sendAdvanceDue(owed, this.now().getTime());
+      return { loadId, daysOverdue: owed.daysOverdue, dueDate: owed.dueDate };
+    } catch (error) {
+      rethrow(error, 'Failed to remind the shipper');
+    }
   }
 
   /** LS_N_0091 — Receivables tapped "Remind shipper" on a due or overdue invoice. Sends the in-app
@@ -1140,6 +1221,20 @@ export class LsReceivablesService extends LsServiceBase {
       if (fact.advanceReceived + 0.005 >= fact.advanceExpected) {
         throw new ConflictError('The advance is already received in full');
       }
+      // A load holds one advance row (unique per load and type).
+      const existing = input.loadPaymentId
+        ? null
+        : await this.loadPaymentRepository.findByLoadAndType(sourcing.tenantId, loadId, 'advance');
+      if (existing && existing.verificationStatus !== 'rejected') {
+        const recorded = `₹${Number(existing.amount)}${
+          existing.utrReference ? ` (UTR ${existing.utrReference})` : ''
+        }`;
+        throw new ConflictError(
+          existing.verificationStatus === 'pending'
+            ? `The shipper has already reported an advance of ${recorded} — confirm or reject that one first`
+            : `An advance of ${recorded} is already recorded on this load. Only one advance receipt can be recorded; the rest is collected with the invoice`,
+        );
+      }
       if (input.proofFileKey) {
         await this.fileProof(actor.id, sourcing.tenantId, loadId, input.proofFileKey);
       }
@@ -1162,26 +1257,45 @@ export class LsReceivablesService extends LsServiceBase {
           now,
         );
         if (!verified) throw new ConflictError('That reported advance is already checked');
+        // The advice Receivables attached while verifying shows in the receipt history.
+        if (input.proofFileKey) {
+          await this.loadPaymentRepository.update(sourcing.tenantId, reported.id, {
+            proofFileKey: input.proofFileKey,
+          });
+        }
         paymentId = reported.id;
       } else {
         if (!input.utrReference?.trim()) {
           throw new ValidationError('Add the UTR / transaction ID');
         }
-        const payment = await this.loadPaymentRepository.create({
-          tenantId: sourcing.tenantId,
-          loadId,
-          transporterId: null,
-          paymentType: 'advance',
+        const receipt = {
           amount: input.amount.toFixed(2),
           utrReference: input.utrReference.trim(),
           proofFileKey: input.proofFileKey ?? null,
           paymentDate: input.receivedOn,
-          verificationStatus: 'verified',
-          verifiedBy: actor.id,
-          verifiedAt: now,
           recordedBy: actor.id,
-        });
-        paymentId = payment.id;
+          verifiedAt: now,
+        };
+        if (existing) {
+          const saved = await this.loadPaymentRepository.recordOverRejected(
+            sourcing.tenantId,
+            existing.id,
+            receipt,
+          );
+          if (!saved) throw new ConflictError('This advance changed — reload and try again');
+          paymentId = existing.id;
+        } else {
+          const payment = await this.loadPaymentRepository.create({
+            ...receipt,
+            tenantId: sourcing.tenantId,
+            loadId,
+            transporterId: null,
+            paymentType: 'advance',
+            verificationStatus: 'verified',
+            verifiedBy: actor.id,
+          });
+          paymentId = payment.id;
+        }
       }
       if (!load.advancePaidAt) {
         await this.loadRepository.update(sourcing.tenantId, loadId, {
@@ -1318,7 +1432,8 @@ export class LsReceivablesService extends LsServiceBase {
   }
 
   /** Gathers what the board and the load page need for these loads, a few queries for all. */
-  private async factsFor(sourcings: LsSourcingEntity[]): Promise<ReceivableFacts[]> {
+  /** The load's money facts (freight, approved charges, advance expected and received, terms). */
+  async factsFor(sourcings: LsSourcingEntity[]): Promise<ReceivableFacts[]> {
     if (!sourcings.length) return [];
     const loadIds = sourcings.map((sourcing) => sourcing.loadId);
     const tenantIds = [...new Set(sourcings.map((sourcing) => sourcing.tenantId))];
@@ -1394,6 +1509,15 @@ export class LsReceivablesService extends LsServiceBase {
         advanceSource: source,
         advanceExpected,
         advanceReceived,
+        creditDays: Math.min(
+          terms?.creditDays ?? settings.defaultShipperCreditDays,
+          settings.maxShipperCreditDays,
+        ),
+        advanceFromTickets: round2(
+          advancePayments
+            .filter((payment) => payment.arTicketId && payment.verificationStatus !== 'pending')
+            .reduce((sum, payment) => sum + Number(payment.amount), 0),
+        ),
         status: 'advance_due',
       };
       fact.status = receivableStatus({
@@ -1480,6 +1604,380 @@ export class LsReceivablesService extends LsServiceBase {
   }
 
   // --- Shared --------------------------------------------------------------------------------
+
+  // --- Receivables tickets → what the shipper sees ---------------------------------------------
+  // The ticket work (ls-ar*.ts) keeps its own invoices and payments; these keep the load's
+  // invoice, receipts, advance and stage in step. Each is safe to run again. Nothing is emailed
+  // from here (`inAppOnly`) — the ticket screens' email is built later.
+
+  /** Before a ticket's invoice goes: nothing left undecided, and a number nobody else has. */
+  async assertTicketCanBill(sourcing: LsSourcingEntity, invoiceNumber: string): Promise<void> {
+    const { loadId, tenantId } = sourcing;
+    const clash = await this.repository.invoices.findOneBy({ invoiceNumber });
+    if (clash && clash.loadId !== loadId) {
+      throw new ConflictError(`Invoice number ${invoiceNumber} is already used`);
+    }
+    // A reissue replaces the invoice the load already has, so only the first one is gated.
+    if (await this.repository.findInvoice(tenantId, loadId)) return;
+    const { blockers } = await this.buildPreview(sourcing, undefined, true);
+    if (blockers.length) throw new ConflictError(`Not ready to invoice: ${blockers.join('; ')}`);
+  }
+
+  /** An invoice, receipts or advance recorded on the load itself, carried onto its tickets. */
+  adoptEarlierRecords(sourcing: LsSourcingEntity): Promise<boolean> {
+    return new LsArAdoption(this.repository, this.loadPaymentRepository).adopt(sourcing);
+  }
+
+  /** The billing side of a shipper's terms, as Receivables keeps it. Margin and the carrier
+   *  advance stay with Approval. */
+  async saveBillingTerms(
+    actorId: string,
+    tenantId: string,
+    patch: Partial<
+      Pick<
+        LsCommercialTermsEntity,
+        | 'creditDays'
+        | 'shipperAdvancePercent'
+        | 'billingInstructions'
+        | 'billingNote'
+        | 'billTo'
+        | 'shipTo'
+        | 'weeklyCombinedBilling'
+      >
+    >,
+  ): Promise<LsCommercialTermsEntity> {
+    const existing = await this.repository.terms.findOneBy({ tenantId });
+    const defaults = existing ? null : (await this.settings.current()).values;
+    const row =
+      existing ??
+      this.repository.terms.create({
+        tenantId,
+        marginPercent: String(defaults!.centralMarginPercent),
+        truckerAdvancePercent: String(defaults!.defaultCarrierAdvancePercent),
+      });
+    await this.repository.terms.save(Object.assign(row, patch, { updatedBy: actorId }));
+    await this.auditService.log({
+      tenantId,
+      userId: actorId,
+      action: 'LS_TERMS_SAVED',
+      resourceType: 'ls_sourcing',
+      newData: { tenantId, ...patch },
+    });
+    return await this.repository.terms.findOneByOrFail({ tenantId });
+  }
+
+  async reportedPayment(sourcing: LsSourcingEntity, paymentType: 'advance' | 'balance') {
+    const row = await this.loadPaymentRepository.findByLoadAndType(
+      sourcing.tenantId,
+      sourcing.loadId,
+      paymentType,
+    );
+    if (!row || row.verificationStatus !== 'pending') return null;
+    return {
+      id: row.id,
+      amount: Number(row.amount),
+      paidOn: row.paymentDate,
+      mode: row.paymentMode,
+      utrReference: row.utrReference,
+      proofFileKey: row.proofFileKey,
+    };
+  }
+
+  /** GST Loadsmart itself charges on this load (0 under reverse charge) — added to the ticket's
+   *  default invoice amount. */
+  async chargedGst(sourcing: LsSourcingEntity): Promise<number> {
+    const { draft } = await this.buildPreview(sourcing, undefined, true);
+    return draft && !draft.split.reverseCharge ? draft.gst : 0;
+  }
+
+  async mirrorTicketInvoice(
+    actorId: string,
+    sourcing: LsSourcingEntity,
+    ticketInvoice: LsArInvoiceEntity,
+    facts: {
+      freight: number;
+      approvedCharges: number;
+      advanceReceived: number;
+      creditDays: number;
+      needsOriginalPod: boolean;
+      podReceivedOn: string | null;
+    },
+  ): Promise<void> {
+    const { tenantId, loadId } = sourcing;
+    const existing = await this.repository.findInvoice(tenantId, loadId);
+    const balanceDue = Number(ticketInvoice.amount);
+    const receivedOn = ticketInvoice.receiptDate ?? istDateOf(this.now());
+    const base = facts.needsOriginalPod ? facts.podReceivedOn : receivedOn;
+    const dueDate = base ? dueDateFrom(base, facts.creditDays) : null;
+    if (
+      existing &&
+      existing.invoiceNumber === ticketInvoice.invoiceNumber &&
+      existing.fileKey === ticketInvoice.pdfFileKey &&
+      Number(existing.balanceDue) === balanceDue
+    ) {
+      if (existing.dueDate !== dueDate || existing.receivedOn !== receivedOn) {
+        await this.repository.invoices.update({ id: existing.id }, { dueDate, receivedOn });
+      }
+      return;
+    }
+
+    const { draft } = await this.buildPreview(sourcing, undefined, true);
+    const fields = {
+      invoiceNumber: ticketInvoice.invoiceNumber,
+      fileKey: ticketInvoice.pdfFileKey,
+      freightAmount: String(draft?.lines[0]?.amount ?? facts.freight),
+      chargesAmount: String(draft?.charges ?? facts.approvedCharges),
+      claimCredit: '0',
+      taxableAmount: String(draft?.taxable ?? round2(facts.freight + facts.approvedCharges)),
+      gstPercent: String(draft?.gstPercent ?? 0),
+      gstAmount: String(draft?.gst ?? 0),
+      totalAmount: String(round2(balanceDue + facts.advanceReceived)),
+      advanceReceived: String(facts.advanceReceived),
+      balanceDue: String(balanceDue),
+      openAmount: String(balanceDue),
+      lines: draft?.lines ?? [],
+      gstSplit: draft?.split ?? null,
+      creditDays: facts.creditDays,
+      dueDate,
+      receivedOn,
+      sentVia: 'app' as const,
+      sentAt: ticketInvoice.sentAt ?? this.now(),
+    };
+    const invoice = existing
+      ? await this.repository.invoices.save(Object.assign(existing, fields))
+      : await this.repository.invoices.save(
+          this.repository.invoices.create({
+            ...fields,
+            tenantId,
+            loadId,
+            status: 'issued',
+            ...(await this.balancePayerOf(sourcing)),
+            issuedBy: ticketInvoice.createdBy ?? actorId,
+          }),
+        );
+    const load = await this.loadRepository.findById(tenantId, loadId);
+    if (load && (load.status === 'delivered_ok' || load.status === 'delivered_with_issues')) {
+      await this.stageService.transition({
+        tenantId,
+        loadId,
+        trigger: 'invoice_issued',
+        actorType: 'ls_team',
+        actorId,
+        load,
+        auditAction: 'LS_INVOICE_GENERATED',
+        metadata: { invoiceNumber: invoice.invoiceNumber, balanceDue },
+      });
+    }
+    await this.notificationTriggers
+      ?.enqueue('load.invoice_ready', tenantId, {
+        loadId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: `₹${balanceDue.toLocaleString('en-IN')}`,
+        dueDate,
+        invoiceFileKey: ticketInvoice.pdfFileKey,
+        podFileKey: null,
+        inAppOnly: true,
+      })
+      .catch((error) => console.warn('Invoice ready notification failed', error));
+  }
+
+  /** The ticket's counted payments as the invoice's receipts; the ticket decides when it is
+   *  settled, including short. */
+  async mirrorTicketReceipts(
+    actorId: string,
+    sourcing: LsSourcingEntity,
+    payments: LsArPaymentEntity[],
+    closedHow: ArClosedHow | null,
+  ): Promise<void> {
+    const { tenantId, loadId } = sourcing;
+    const invoice = await this.repository.findInvoice(tenantId, loadId);
+    if (!invoice) return;
+    const [existing, credited, reported] = await Promise.all([
+      this.repository.receipts.findBy({ invoiceId: invoice.id }),
+      this.repository.creditNotesTotal(loadId),
+      this.loadPaymentRepository.findByLoadAndType(tenantId, loadId, 'balance'),
+    ]);
+    const ids = new Set(payments.map((payment) => payment.id));
+    const stale = existing.filter((row) => row.arPaymentId && !ids.has(row.arPaymentId));
+    if (stale.length) {
+      await this.repository.receipts.delete({ id: In(stale.map((row) => row.id)) });
+    }
+    const others = existing.filter((row) => !row.arPaymentId);
+    const covered =
+      credited +
+      others.reduce((sum, row) => sum + Number(row.amount) + Number(row.tdsCut), 0) +
+      payments.reduce((sum, row) => sum + Number(row.amount) + Number(row.tdsHeld), 0);
+    const short = !!closedHow && covered < Number(invoice.balanceDue) - 0.005;
+
+    for (const payment of payments) {
+      const row = existing.find((item) => item.arPaymentId === payment.id);
+      // The shipper reported this very payment in the app: it is now checked.
+      const matches =
+        reported?.verificationStatus === 'pending' &&
+        !!payment.utrReference &&
+        reported.utrReference === payment.utrReference;
+      const note = payment.deductions
+        .map((item) => `${item.reason}: ₹${item.amount}`)
+        .join('; ')
+        .slice(0, 500);
+      const saved = await this.repository.receipts.save(
+        Object.assign(row ?? this.repository.receipts.create(), {
+          tenantId,
+          loadId,
+          invoiceId: invoice.id,
+          arPaymentId: payment.id,
+          amount: payment.amount,
+          receivedOn: payment.paidOn,
+          paidThrough: payment.mode === 'cheque' ? 'pdc' : 'company_account',
+          utrReference: payment.utrReference ?? payment.chequeNumber,
+          tdsCut: payment.tdsHeld,
+          shortfallReason: short ? 'other' : null,
+          shortfallNote: note || null,
+          proofFileKey: payment.proofFileKey,
+          recordedBy: payment.recordedBy ?? actorId,
+          ...(matches ? { loadPaymentId: reported.id } : {}),
+        }),
+      );
+      if (matches) {
+        await this.loadPaymentRepository.markVerified(tenantId, reported.id, actorId, this.now());
+      }
+      if (!row) {
+        await this.notifyPaymentMatched({
+          tenantId,
+          loadId,
+          paymentId: saved.id,
+          amount: Number(saved.amount),
+          matchedTo: `invoice ${invoice.invoiceNumber}`,
+          paymentKind: 'invoice',
+          inAppOnly: true,
+        });
+      }
+    }
+
+    const refreshed = await this.refreshInvoice(actorId, invoice);
+    // Reopened: the shipper's balance is no longer settled (a closed load stays closed).
+    if (!closedHow && !INVOICE_SETTLED_STATUSES.includes(refreshed.status)) {
+      const load = await this.loadRepository.findById(tenantId, loadId);
+      if (load?.balancePaidAt && load.status !== 'closed') {
+        await this.loadRepository.update(tenantId, loadId, {
+          balancePaidAt: null,
+          updatedBy: actorId,
+        });
+      }
+    }
+    // Written off with nothing received: there is no receipt to reconcile, yet it is settled.
+    if (closedHow && !payments.length && !others.length && refreshed.status === 'issued') {
+      const now = this.now();
+      await this.repository.invoices.update(
+        { id: invoice.id },
+        { status: 'short_paid', settledAt: now, followUp: false },
+      );
+      const load = await this.loadRepository.findById(tenantId, loadId);
+      if (load && !load.balancePaidAt) {
+        const updated = await this.loadRepository.update(tenantId, loadId, {
+          balancePaidAt: now,
+          updatedBy: actorId,
+        });
+        if (updated) await this.stageService.closeIfReady(tenantId, actorId, updated);
+      }
+    }
+  }
+
+  /** The advance ticket's payments as the load's one advance row, verified. */
+  async mirrorTicketAdvance(
+    actorId: string,
+    sourcing: LsSourcingEntity,
+    ticketId: string,
+    payments: LsArPaymentEntity[],
+  ): Promise<void> {
+    if (!payments.length) return;
+    const { tenantId, loadId } = sourcing;
+    const total = round2(
+      payments.reduce(
+        (sum, row) =>
+          sum +
+          Number(row.amount) +
+          Number(row.tdsHeld) +
+          row.deductions.reduce((cut, item) => cut + item.amount, 0),
+        0,
+      ),
+    );
+    const latest = payments[payments.length - 1]!;
+    const existing = await this.loadPaymentRepository.findByLoadAndType(
+      tenantId,
+      loadId,
+      'advance',
+    );
+    const unchanged =
+      existing?.arTicketId === ticketId &&
+      Number(existing.amount) === total &&
+      existing.utrReference === latest.utrReference &&
+      existing.paymentDate === latest.paidOn;
+    if (unchanged) return;
+    const now = this.now();
+    const paymentId = await this.loadPaymentRepository.saveFromTicket(existing?.id ?? null, {
+      tenantId,
+      loadId,
+      arTicketId: ticketId,
+      amount: total.toFixed(2),
+      utrReference: latest.utrReference ?? latest.chequeNumber,
+      proofFileKey: latest.proofFileKey,
+      paymentDate: latest.paidOn,
+      recordedBy: latest.recordedBy ?? actorId,
+      verifiedAt: now,
+    });
+    const load = await this.loadRepository.findById(tenantId, loadId);
+    if (load && !load.advancePaidAt) {
+      await this.loadRepository.update(tenantId, loadId, {
+        advancePaidAt: now,
+        updatedBy: actorId,
+      });
+    }
+    await this.notifyPaymentMatched({
+      tenantId,
+      loadId,
+      paymentId,
+      amount: total,
+      matchedTo: 'the advance',
+      paymentKind: 'advance',
+      inAppOnly: true,
+    });
+  }
+
+  /** The original POD's way to the shipper, as their load shows it. */
+  async mirrorTicketPod(
+    sourcing: LsSourcingEntity,
+    dispatch: LsArPodDispatchEntity,
+  ): Promise<void> {
+    const invoice = await this.repository.findInvoice(sourcing.tenantId, sourcing.loadId);
+    if (!invoice) return;
+    const status = dispatch.receivedByShipperOn ? 'received' : 'in_transit';
+    const noon = (date: string) => new Date(`${date}T12:00:00+05:30`);
+    await this.repository.invoices.update(
+      { id: invoice.id },
+      {
+        payerPodStatus: status,
+        payerPodCourier: dispatch.courierName,
+        payerPodDocket: dispatch.awb,
+        payerPodSentAt: noon(dispatch.sentOn),
+        payerPodReceivedAt: dispatch.receivedByShipperOn
+          ? noon(dispatch.receivedByShipperOn)
+          : null,
+      },
+    );
+    if (status === 'in_transit' && invoice.payerPodStatus === 'not_sent') {
+      await this.notificationTriggers
+        ?.enqueue('load.original_pod_sent', sourcing.tenantId, {
+          loadId: sourcing.loadId,
+          courierName: dispatch.courierName,
+          docketNumber: dispatch.awb,
+          sentAt: noon(dispatch.sentOn).toISOString(),
+          inAppOnly: true,
+        })
+        .catch((error) => console.warn('Original POD sent notification failed', error));
+    }
+  }
 
   /** LoadsmartBilling for LoadPaymentService — what the shipper still owes on the invoice. */
   balanceDueOf = async (tenantId: string, loadId: string): Promise<string | null> => {
@@ -1604,6 +2102,9 @@ export class LsReceivablesService extends LsServiceBase {
   private async buildPreview(
     sourcing: LsSourcingEntity,
     gstTreatment?: GstTreatment,
+    /** A Receivables ticket bills on the POD image (the original follows) with the Zoho PDF's
+     *  own GST, so neither the original POD nor the GSTIN holds it back. */
+    forTicket = false,
   ): Promise<InvoicePreview> {
     const load = sourcing.load;
     const [terms, resolved, charges, payments, shipperState] = await Promise.all([
@@ -1629,10 +2130,10 @@ export class LsReceivablesService extends LsServiceBase {
     const withAdmin = charges.filter((charge) => charge.status === 'pending_admin');
     if (withAdmin.length)
       blockers.push(`${withAdmin.length} charge(s) still waiting for Super Admin`);
-    if (terms?.podType === 'original' && !load.originalPodReceivedAt) {
+    if (!forTicket && terms?.podType === 'original' && !load.originalPodReceivedAt) {
       blockers.push('this shipper is billed on the original POD, which is not in yet');
     }
-    if (!shipperState) blockers.push("the shipper's GSTIN is not on file");
+    if (!forTicket && !shipperState) blockers.push("the shipper's GSTIN is not on file");
     if (!load.freightValue) blockers.push('no shipper price on the load');
     const creditDays = Math.min(
       terms?.creditDays ?? settings.defaultShipperCreditDays,

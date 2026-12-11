@@ -432,6 +432,9 @@ export class LsPlacementBoardService extends LsServiceBase {
         memo: {
           state: row.memo,
           latest: latestMemo,
+          // The load's memo expiry window (modules/settings) — Load memo shows it before a memo
+          // is sent, since the memo itself has no expiresAt yet to read it off of.
+          expiryMinutes: settings.values.memoExpiryMinutes,
           // What VAHAN and Sarathi answered, and what still keeps the memo from going out.
           checks: await this.sourcingService.checksOf(load, sourcing.tenantId),
           // The photos Placement uploaded with the driver — what a manual licence check is read

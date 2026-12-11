@@ -82,6 +82,16 @@ export function createAuthProtectedRoutes(controller: AuthController): Router {
 
   router.get('/me', asyncHandler(controller.me));
   router.patch(
+    '/me',
+    validate(authValidators.updateProfile),
+    asyncHandler(controller.updateProfile),
+  );
+  router.post(
+    '/password/change',
+    validate(authValidators.changePassword),
+    asyncHandler(controller.changePassword),
+  );
+  router.patch(
     '/me/whatsapp-opt-in',
     validate(authValidators.updateWhatsappOptIn),
     asyncHandler(controller.updateWhatsappOptIn),

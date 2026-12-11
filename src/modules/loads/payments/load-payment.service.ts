@@ -132,15 +132,17 @@ export class LoadPaymentService {
 
       // A Loadsmart advance also carries its approved loading-side charges in full.
       const share = computeShareAmount(load, load.advancePercentage ?? '0');
-      const amount =
-        input.amount !== undefined
-          ? input.amount.toFixed(2)
-          : load.route === 'loadsmart'
-            ? (
-                Number(share) +
-                shipperAdvanceCharges(await this.charges.listForLoad(tenantId, loadId), load)
-              ).toFixed(2)
-            : share;
+      const advanceDue =
+        load.route === 'loadsmart'
+          ? (
+              Number(share) +
+              shipperAdvanceCharges(await this.charges.listForLoad(tenantId, loadId), load)
+            ).toFixed(2)
+          : share;
+      const amount = input.amount !== undefined ? input.amount.toFixed(2) : advanceDue;
+      if (load.route === 'loadsmart' && Number(amount) > Number(advanceDue) + MONEY_TOLERANCE) {
+        throw new ConflictError(`The advance can't be more than the ₹${advanceDue} due`);
+      }
       if (load.route !== 'loadsmart') {
         const freightTotal = freightTotalOf(load);
         if (freightTotal !== null && Number(amount) > freightTotal + MONEY_TOLERANCE) {

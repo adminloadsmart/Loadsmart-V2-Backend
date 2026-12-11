@@ -501,6 +501,40 @@ export function registerLoadsOpenApi(registry: OpenAPIRegistry): void {
   });
 
   registry.registerPath({
+    method: 'post',
+    path: `${BASE}/loads/{loadId}/arrival/dispute`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.disputeArrival',
+    ...manageDocuments(
+      'LS_N_0074 Not reached: the shipper says the truck is not at the loading point. The arrival ' +
+        'is flagged Disputed (`arrivalDisputedAt`) and a ticket opens for Tracking, who call. ' +
+        'Returns `{ already }`; a second call is a no-op. Loadsmart loads at Reached loading point only.',
+    ),
+    request: { params: loadValidators.disputeArrival.shape.params },
+    responses: {
+      200: { description: '{ already: boolean }' },
+      409: { description: 'The load is not at Reached loading point', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: `${BASE}/loads/{loadId}/elr-request`,
+    tags: [TAGS.LOADS],
+    operationId: 'loads.requestElr',
+    ...manageDocuments(
+      'LS_N_0074 Request e-LR: Loadsmart issues the e-LR instead of the shipper uploading an LR. ' +
+        'The load shows e-LR requested (`elrRequestedAt`) and Tracking gets an Issue e-LR task. ' +
+        'Returns `{ already }`. Loadsmart loads at Reached loading point only.',
+    ),
+    request: { params: loadValidators.requestElr.shape.params },
+    responses: {
+      200: { description: '{ already: boolean }' },
+      409: { description: 'The load is not at Reached loading point', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
     method: 'patch',
     path: `${BASE}/loads/{loadId}/pod`,
     tags: [TAGS.LOADS],

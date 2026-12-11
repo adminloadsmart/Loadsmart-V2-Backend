@@ -27,6 +27,14 @@ export class LsPartnerPaymentEntity {
   @Column({ name: 'payment_type', type: 'enum', enum: [...PARTNER_PAYMENT_TYPES] })
   paymentType!: PartnerPaymentType;
 
+  /** `ADV-…`, quoted by Super Admin, Tracking and accounts. */
+  @Column({ name: 'payment_number', type: 'varchar', length: 20, nullable: true })
+  paymentNumber!: string | null;
+
+  /** Tracking's remarks to Super Admin when raising it. */
+  @Column({ name: 'request_note', type: 'text', nullable: true })
+  requestNote!: string | null;
+
   @Column({ name: 'gross_amount', type: 'numeric', precision: 12, scale: 2 })
   grossAmount!: string;
 
@@ -48,6 +56,10 @@ export class LsPartnerPaymentEntity {
    *  passes it to the broker. A UTR, a proof, or both are recorded when it is paid. */
   @Column({ name: 'proof_file_key', type: 'varchar', length: 500, nullable: true })
   proofFileKey!: string | null;
+
+  /** When Tracking tapped Forward to broker (LS_N_0112 — the advance goes to the broker once). */
+  @Column({ name: 'forwarded_to_broker_at', type: 'timestamptz', nullable: true })
+  forwardedToBrokerAt!: Date | null;
 
   /** What was actually paid (Tracking records it; defaults to the net amount) and how. */
   @Column({ name: 'paid_amount', type: 'numeric', precision: 12, scale: 2, nullable: true })

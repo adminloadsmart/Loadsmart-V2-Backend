@@ -233,6 +233,40 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
 
   registry.registerPath({
     method: 'patch',
+    path: `${BASE}/me`,
+    tags: [TAGS.AUTH],
+    operationId: 'auth.updateProfile',
+    ...authenticated(
+      'Update the caller’s own profile (shipper and superadmin/staff alike): name and profile photo. Email, phone and admin-managed fields cannot be changed here. profilePhotoKey must be the caller’s own confirmed `profile` upload; null removes the photo.',
+    ),
+    request: { body: json(authValidators.updateProfile.shape.body) },
+    responses: {
+      200: { description: 'Updated — returns the refreshed profile (same shape as GET /me)' },
+      400: { description: 'Validation failed', ...errorContent },
+      404: { description: 'User not found', ...errorContent },
+      409: { description: 'Photo is not the caller’s own confirmed upload', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: `${BASE}/password/change`,
+    tags: [TAGS.AUTH],
+    operationId: 'auth.changePassword',
+    ...authenticated(
+      'Change the caller’s own password (shipper and superadmin/staff). Requires the current password; new password needs 8+ chars with an uppercase letter, a number and a special character. Signs out other devices; the current session stays active.',
+    ),
+    request: { body: json(authValidators.changePassword.shape.body) },
+    responses: {
+      200: { description: 'Password changed — returns { success }' },
+      400: { description: 'Validation failed', ...errorContent },
+      401: { description: 'Current password is incorrect', ...errorContent },
+      409: { description: 'No password set yet — use POST /password', ...errorContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'patch',
     path: `${BASE}/me/whatsapp-opt-in`,
     tags: [TAGS.AUTH],
     operationId: 'auth.updateWhatsappOptIn',

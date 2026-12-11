@@ -66,6 +66,16 @@ export class AuthController {
     respond(res, profile);
   };
 
+  updateProfile = async (req: Request, res: Response) => {
+    const result = await this.authService.updateProfile(req.user!, req.body);
+    respond(res, result);
+  };
+
+  changePassword = async (req: Request, res: Response) => {
+    const result = await this.authService.changePassword(req.user!, req.body);
+    respond(res, result);
+  };
+
   updateWhatsappOptIn = async (req: Request, res: Response) => {
     const result = await this.authService.updateWhatsappOptIn(req.user!, req.body.optIn);
     respond(res, result);

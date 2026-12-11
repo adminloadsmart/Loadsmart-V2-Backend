@@ -8,7 +8,7 @@ import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { tripAmount } from './loadsmart-rules';
 import { DEFAULT_TDS_PERCENT } from './loadsmart.types';
-import { tdsPercentFor } from './ls-charge-rules';
+import { tdsPercentFor, tdsReasonFor } from './ls-charge-rules';
 import { SourcingRef } from './loadsmart.interface';
 import { LoadPartyNotifier } from '../loads/utils/load-party-notifier.interface';
 
@@ -97,14 +97,25 @@ export abstract class LsServiceBase {
   /** TDS on the carrier's payments (194C — ls-charge-rules tdsPercentFor), worked out from the
    *  partner's broker PAN; a partner with no broker keeps the rate on its master. */
   protected async carrierTdsPercent(partnerId: string | null): Promise<number> {
-    if (!partnerId) return DEFAULT_TDS_PERCENT;
-    const partner = await this.repository.findPartnerWithBroker(partnerId);
-    if (!partner) return DEFAULT_TDS_PERCENT;
-    if (!partner.broker) return partner.tdsDeclarationOnFile ? 0 : Number(partner.tdsPercent);
-    return tdsPercentFor({
+    return (await this.carrierTds(partnerId)).percent;
+  }
+
+  /** The rate and why. */
+  protected async carrierTds(
+    partnerId: string | null,
+  ): Promise<{ percent: number; reason: string }> {
+    const partner = partnerId ? await this.repository.findPartnerWithBroker(partnerId) : null;
+    if (!partner) return { percent: DEFAULT_TDS_PERCENT, reason: 'Default rate' };
+    if (!partner.broker) {
+      return partner.tdsDeclarationOnFile
+        ? { percent: 0, reason: 'Declaration on file' }
+        : { percent: Number(partner.tdsPercent), reason: 'Rate on the carrier master' };
+    }
+    const facts = {
       declarationOnFile: partner.tdsDeclarationOnFile,
       panNumber: partner.broker.panNumber,
       aadhaarLinkedToPan: partner.broker.aadhaarLinkedToPan,
-    });
+    };
+    return { percent: tdsPercentFor(facts), reason: tdsReasonFor(facts) };
   }
 }

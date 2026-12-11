@@ -367,6 +367,7 @@ export class AuthRepository {
     userId: string,
     data: Partial<{
       fullName: string;
+      profilePhotoKey: string | null;
       phoneNumber: string;
       email: string | null;
       designation: string | null;
@@ -491,6 +492,14 @@ export class AuthRepository {
 
   async revokeAllRefreshTokensForUser(userId: string): Promise<void> {
     await this.refreshTokens.update({ userId, revokedAt: IsNull() }, { revokedAt: new Date() });
+  }
+
+  /** Signs out every device except the session `keepSessionId` (the access token's `sid`). */
+  async revokeOtherRefreshTokensForUser(userId: string, keepSessionId: string): Promise<void> {
+    await this.refreshTokens.update(
+      { userId, revokedAt: IsNull(), id: Not(keepSessionId) },
+      { revokedAt: new Date() },
+    );
   }
 
   // Bulk equivalent of revokeAllRefreshTokensForUser, for when an org (not a single user) loses

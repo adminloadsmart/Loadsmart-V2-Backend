@@ -172,12 +172,18 @@ async function notifyByTypeImpl(
       ).map((userPreference) => [userPreference.userId, userPreference]),
     );
     const isShownInApp = definition.inApp !== false;
-    const channelPreferencesOf = (recipientId: string): ChannelPreferenceFlags =>
-      resolveChannelPreferences({
+    // A trigger can ask for the in-app card alone (nothing sent outside the app).
+    const inAppOnly = (context as { inAppOnly?: boolean } | null)?.inAppOnly === true;
+    const channelPreferencesOf = (recipientId: string): ChannelPreferenceFlags => {
+      const preferences = resolveChannelPreferences({
         userPreference: userPreferenceByUserId.get(recipientId) ?? null,
         organizationPreference,
         defaultChannels: definition.defaultChannels,
       });
+      return inAppOnly
+        ? { ...preferences, email: false, sms: false, push: false, whatsapp: false }
+        : preferences;
+    };
     // Org quiet hours: hold push/SMS/WhatsApp until the window ends (P1 bypasses — see
     // quiet-hours.ts). Worked out once per dispatch, like the preference row above.
     const quietHoursDelayMs = getQuietHoursDelayMs(

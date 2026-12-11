@@ -97,6 +97,11 @@ export const en = {
       title: 'Request declined',
       body: 'Your request to join {tenantName} was declined.',
     },
+    // LS_N_0130 — Tracking approved the loading papers.
+    papersApproved: {
+      title: 'Papers approved',
+      body: 'You can leave for {destination}.',
+    },
     // LS_N_0131 — the unloading point, receiver and slot.
     deliveryPoint: {
       title: 'Deliver at {unloadingPoint}',

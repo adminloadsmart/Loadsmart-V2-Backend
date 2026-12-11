@@ -71,6 +71,8 @@ import {
   RefreshInput,
   LogoutInput,
   CreatePasswordInput,
+  UpdateProfileInput,
+  ChangePasswordInput,
   SaveUserDetailsInput,
   LoginPortal,
   DevicePlatform,
@@ -411,9 +413,83 @@ export class AuthService {
       permissions: await this.roleService.getEffectivePermissions(user.id),
       hasPassword: Boolean(user.passwordHash),
       whatsappOptIn: user.whatsappOptIn,
+      profilePhotoUrl: await this.profilePhotoUrlOf(user.profilePhotoKey),
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
     };
+  }
+
+  /** Self-service profile edit for both portals — name and photo only (email/phone/team fields
+   *  stay admin-managed). Partial: omitted fields are untouched. Returns the refreshed profile. */
+  async updateProfile(user: AuthenticatedUser, input: UpdateProfileInput) {
+    try {
+      const current = await this.getUserById(user.id);
+      if (input.profilePhotoKey) await this.assertOwnProfilePhoto(user, input.profilePhotoKey);
+
+      const changes: { fullName?: string; profilePhotoKey?: string | null } = {};
+      if (input.name !== undefined) changes.fullName = input.name;
+      if (input.profilePhotoKey !== undefined) changes.profilePhotoKey = input.profilePhotoKey;
+      await this.authRepository.updateUser(user.id, changes);
+
+      await this.auditService.log({
+        tenantId: user.tenantId,
+        userId: user.id,
+        action: 'USER_PROFILE_UPDATED',
+        resourceType: 'user',
+        oldData: { fullName: current.fullName, profilePhotoKey: current.profilePhotoKey },
+        newData: changes,
+      });
+
+      return await this.getProfile(user.id);
+    } catch (error) {
+      rethrow(error, 'Failed to update profile');
+    }
+  }
+
+  /** Change the caller's own password. Staff passwords are admin-set, but staff may rotate their
+   *  own here. Signs out other devices but keeps the caller's current session. */
+  async changePassword(user: AuthenticatedUser, input: ChangePasswordInput) {
+    try {
+      const current = await this.getUserById(user.id);
+      if (!current.passwordHash) {
+        throw new ConflictError('No password set yet — create one first');
+      }
+      if (!(await bcrypt.compare(input.currentPassword, current.passwordHash))) {
+        throw new AuthenticationError('Current password is incorrect');
+      }
+
+      await this.authRepository.setUserPassword(user.id, await bcrypt.hash(input.newPassword, 10));
+      // Other devices are signed out; the caller's own session (sid) stays active.
+      if (user.sid) await this.authRepository.revokeOtherRefreshTokensForUser(user.id, user.sid);
+      else await this.authRepository.revokeAllRefreshTokensForUser(user.id);
+
+      await this.auditService.log({
+        tenantId: user.tenantId,
+        userId: user.id,
+        action: 'USER_PASSWORD_CHANGED',
+        resourceType: 'user',
+      });
+
+      return { success: true };
+    } catch (error) {
+      rethrow(error, 'Failed to change password');
+    }
+  }
+
+  /** A new photo must be the caller's own confirmed 'profile' upload (tenant-less for staff). */
+  private async assertOwnProfilePhoto(user: AuthenticatedUser, key: string): Promise<void> {
+    const { file } = user.tenantId
+      ? await this.storageService.getByKey({ tenantId: user.tenantId, role: user.role }, key)
+      : await this.storageService.getByKeyNullTenant(key);
+    if (file.purpose !== 'profile' || file.uploadedBy !== user.id || file.status !== 'confirmed') {
+      throw new ConflictError(`File ${key} was not uploaded as your profile photo`);
+    }
+  }
+
+  private async profilePhotoUrlOf(key: string | null): Promise<string | null> {
+    if (!key) return null;
+    // The key comes from the user's own row, never from the client.
+    return this.storageService.getPresignedDownloadUrlForKey(key);
   }
 
   /** WhatsApp notification consent (see user.entity.ts) — the "collect opt-in at first login"

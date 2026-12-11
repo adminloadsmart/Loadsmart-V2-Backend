@@ -1,3 +1,4 @@
+import type { LoadingArrivalService } from '../loads/arrival/loading-arrival.service';
 import { ConflictError, NotFoundError, rethrow } from '../../shared/errors';
 import type { TrackingClient } from '../../adapters/tracking.client';
 import { AuditService } from '../audit/audit.service';
@@ -11,6 +12,7 @@ import type {
 import type { LoadPostingService } from '../loads/load-posting/load-posting.service';
 import type { EditPostingDetailsInput } from '../loads/load-posting/utils/load-posting.interface';
 import type { LoadMemoService } from '../loads/memo/load-memo.service';
+import type { LoadEventNotifier } from '../notifications/notifications.interface';
 import { LoadStatus } from '../loads/utils/loads.types';
 import {
   LoadVerificationService,
@@ -86,6 +88,27 @@ export class LsTrackingEditService extends LsServiceBase {
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
+  }
+
+  private onLoadEvent?: LoadEventNotifier;
+  private arrivals?: Pick<LoadingArrivalService, 'decideDispute'>;
+
+  /** LS_N_0074 — Tracking's answer on a disputed arrival. */
+  setArrivalService(service: Pick<LoadingArrivalService, 'decideDispute'>): void {
+    this.arrivals = service;
+  }
+
+  /** Confirm the arrival (the truck is at the loading point) or revert it (it is not: the load goes
+   *  back to In transit to loading). Clears the Arrival disputed flag either way. */
+  async decideArrivalDispute(actorId: string, loadId: string, decision: 'confirm' | 'revert') {
+    const { tenantId } = await this.assertWonLoad(loadId);
+    if (!this.arrivals) throw new ConflictError('Arrival disputes are not available');
+    return this.arrivals.decideDispute(tenantId, actorId, loadId, decision);
+  }
+
+  /** LS_N_0102 — tells the shipper when Tracking replaces the driver. */
+  setLoadEventNotifier(notifier: LoadEventNotifier): void {
+    this.onLoadEvent = notifier;
   }
 
   async editLoad(actorId: string, loadId: string, input: TrackingEditLoadInput) {
@@ -215,6 +238,21 @@ export class LsTrackingEditService extends LsServiceBase {
         driverAccountId: next.driverId,
         trackingSource: updated.trackingSource,
       });
+      // LS_N_0102: the shipper is told the driver was replaced (best-effort; the change is done).
+      try {
+        await this.onLoadEvent?.({
+          kind: 'driver_changed',
+          tenantId,
+          loadId,
+          vehicleNumber: load.vehicleNumber,
+          oldDriverName: load.driverName,
+          newDriverName: next.driverName,
+          newDriverPhone: next.driverNumber,
+          at: this.now(),
+        });
+      } catch (error) {
+        console.warn('Driver changed notice failed', error);
+      }
       // The tracking service answers 409 when the load isn't on SIM (app or GPS tracked): nothing
       // to ask then. Its answer is returned so the page can say what happened.
       const consent = await this.trackingClient.requestSimConsent(tenantId, loadId);

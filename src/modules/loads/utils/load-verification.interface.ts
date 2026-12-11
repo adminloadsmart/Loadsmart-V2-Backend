@@ -28,6 +28,16 @@ export interface DriverCheckInput {
   dateOfBirth: string;
 }
 
+/** Driver only: what Sarathi returned (or, after a manual check, just the validity date read off
+ *  the card) — the holder's name, the licence's validity and class. A manual check never sets
+ *  licenceClass/transportClass (an admin can't assert the class Sarathi didn't confirm). */
+export interface DriverLicenceDetails {
+  holderName: string | null;
+  validUntil: string | null;
+  licenceClass: string | null;
+  transportClass: string | null;
+}
+
 export interface CheckView {
   id: string;
   subject: LoadVerificationEntity['subject'];
@@ -42,6 +52,9 @@ export interface CheckView {
   /** Truck only: RC, fitness, insurance, PUC and permit validity dates; null for a driver or when
    *  the portal returned nothing. */
   papers: TruckPapers | null;
+  /** Driver only: the licence's holder name, validity and class; null for a truck check or when
+   *  nothing was recorded. */
+  licence: DriverLicenceDetails | null;
   checkedAt: string;
 }
 

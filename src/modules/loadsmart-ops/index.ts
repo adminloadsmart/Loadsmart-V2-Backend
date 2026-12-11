@@ -19,7 +19,7 @@ import {
   createTrackingSourceResolver,
 } from '../loads/core/tracking-source.hook';
 import { env } from '../../config/env';
-import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
+import { LS_PLACEMENT, LS_SETTINGS_MANAGE, LS_TRACKING } from '../../shared/constants/permissions';
 import { LsCsService } from './ls-cs.service';
 import { createJobQueue } from '../../jobs/queue-registry';
 import { LsPlacementTimelineService } from './ls-placement-timeline.service';
@@ -35,6 +35,9 @@ import { LsPlacementQueueService } from './ls-placement-queue.service';
 import { LsPlacementBoardService } from './ls-placement-board.service';
 import { LsReceivablesService } from './ls-receivables.service';
 import { LsPayablesService } from './ls-payables.service';
+import { LsArService } from './ls-ar.service';
+import { LsArPaymentsService } from './ls-ar-payments.service';
+import { LsArInvoicingService } from './ls-ar-invoicing.service';
 import { LsConsoleService } from './ls-console.service';
 import { ConsoleRepository } from './console.repository';
 import { LoadsmartOpsController, LoadsmartShipperController } from './loadsmart.controller';
@@ -91,6 +94,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadActivityService,
     deps.auditService,
     deps.loadMemoService,
+    deps.truckCancellationService,
     deps.settings,
   );
   placement.setStaffNotifier(staffNotifier);
@@ -112,6 +116,7 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.loadDocumentService,
     deps.elrService,
     staffNotifier,
+    codeSequenceRepository,
   );
   tracking.setNotificationTriggers(deps.notificationTriggers);
   // Issuing the e-LR can be the last paper in — the load then moves to Loaded.
@@ -122,6 +127,8 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   tracking.setAdvancePaidHook(async (tenantId, loadId, paidAt) => {
     await deps.loadRepository.update(tenantId, loadId, { partnerAdvancePaidAt: paidAt });
     await deps.loadService.resumeHeldDeparture(tenantId, loadId);
+    // LS_N_0079 — the shipper now owes Loadsmart its advance.
+    await receivables.notifyAdvanceDue(tenantId, loadId);
   });
   // The shipper's approval is final: an approved loading-side charge joins a waiting carrier advance.
   shipper.setLoadingChargeApprovedHook((loadId, chargeId) =>
@@ -170,6 +177,38 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     deps.settings,
     deps.storageService,
     deps.loadDocumentService,
+    staffNotifier,
+    codeSequenceRepository,
+  );
+  // Receivables tickets (handover §9): queue, payments, invoicing. Payables is told when the
+  // shipper's balance is settled, which lifts the Delivered-with-issues hold.
+  const arService = new LsArService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    receivables,
+    deps.loadRepository,
+    deps.storageService,
+    codeSequenceRepository,
+    staffNotifier,
+  );
+  const arPayments = new LsArPaymentsService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    receivables,
+    deps.loadRepository,
+    deps.storageService,
+  );
+  arPayments.setShipperSettledHook((sourcingId) => payables.refreshApStatus(sourcingId));
+  const arInvoicing = new LsArInvoicingService(
+    repository,
+    deps.loadActivityService,
+    deps.auditService,
+    receivables,
+    deps.loadRepository,
+    deps.storageService,
+    codeSequenceRepository,
   );
   receivables.setNotificationTriggers(deps.notificationTriggers);
   cs.setNotificationTriggers(deps.notificationTriggers);
@@ -208,7 +247,37 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
     createDriverAccountMatcher(dataSource),
     createTrackingSourceResolver(dataSource),
   );
+  trackingEdit.setArrivalService(deps.loadingArrivalService);
+  // LS_N_0074 — Tracking's console is told (the staff inbox is the ticket): a disputed arrival,
+  // papers to review, and an e-LR to issue.
+  deps.loadingArrivalService.setStaffNotifier({
+    arrivalDisputed: async (load) => {
+      await staffNotifier.notifyPermission([LS_TRACKING], {
+        type: 'tracking.arrival_disputed',
+        title: `${load.code}: shipper says the truck has not reached`,
+        body: `The shipper tapped Not reached for ${load.vehicleNumber ?? 'the truck'}. Call the driver, then confirm or revert the arrival.`,
+        loadId: load.id,
+      });
+    },
+    papersToReview: async (load, papers) => {
+      await staffNotifier.notifyPermission([LS_TRACKING], {
+        type: 'tracking.papers_to_review',
+        title: `${load.code}: papers to review`,
+        body: `The shipper sent the ${papers.join(', ')}. Check them.`,
+        loadId: load.id,
+      });
+    },
+    elrRequested: async (load) => {
+      await staffNotifier.notifyPermission([LS_TRACKING], {
+        type: 'tracking.issue_elr',
+        title: `${load.code}: issue the e-LR`,
+        body: 'The shipper asked Loadsmart to issue the e-LR instead of uploading an LR.',
+        loadId: load.id,
+      });
+    },
+  });
   if (deps.partyNotifier) trackingEdit.setPartyNotifier(deps.partyNotifier);
+  if (deps.onLoadEvent) trackingEdit.setLoadEventNotifier(deps.onLoadEvent);
   const consoleViews = new LsConsoleService(
     dataSource,
     repository,
@@ -317,6 +386,13 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   deps.stageHooks.push(settlement.onStageEntered, async (load, to) => {
     if (load.route === 'loadsmart' && (to === 'delivered_ok' || to === 'delivered_with_issues')) {
       await payables.openTracker(load);
+    }
+    // Receivables tickets: advance once the truck is Loaded, balance once the POD is in.
+    if (
+      load.route === 'loadsmart' &&
+      (to === 'loaded' || to === 'delivered_ok' || to === 'delivered_with_issues')
+    ) {
+      await arService.ensureTicketsForLoad(load.id);
     }
     if (to === 'truck_assigned' && load.route !== 'loadsmart') {
       await sourcing.markLostIfAssignedElsewhere(load);
@@ -463,6 +539,9 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
         placementTimeline,
         trackingLocation,
         trackingEdit,
+        arService,
+        arPayments,
+        arInvoicing,
       ),
     ),
     shipperRouter: createLoadsmartShipperRoutes(
