@@ -8,8 +8,6 @@ import { ReplyValueKind } from '../messaging.types';
  * loads open.
  */
 export const REPLY_TEXTS = {
-  notUnderstood:
-    "Sorry, we couldn't read that. Type your rate in ₹ (for example 42000) and the truck number.",
   nothingWaiting:
     "We couldn't match this to an open load. Reply to the load's message to answer it.",
   wrongStage: (loadRef: string) => `${loadRef} can't take this reply now. Our team will check it.`,
@@ -67,8 +65,6 @@ export const REPLY_TEXTS = {
     `${loadRef}: ₹${rate.toLocaleString('en-IN')} noted. Send the truck number if you have it.`,
   // CTA sheet: Accept (broker / transporter) → "Send the truck number if you have it."
   offerAccepted: (loadRef: string) => `${loadRef}: Done. Send the truck number if you have it.`,
-  truckRecorded: (loadRef: string, truckNumber: string) =>
-    `${loadRef}: Truck ${truckNumber} noted. Thanks. We'll get back to you.`,
   // CTA sheet: Reject → broker "Okay. We'll send you the next load."; own transporter
   // "Okay, noted."; indent "Noted. The load goes to the open market."
   brokerRejected: (loadRef: string) => `${loadRef}: Okay. We'll send you the next load.`,

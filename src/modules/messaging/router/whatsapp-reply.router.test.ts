@@ -494,9 +494,9 @@ describe('typed rates and the load picker', () => {
     expect(actions.calls).toEqual([]);
   });
 
-  it('answers unknown text with help and needs_review', async () => {
+  it('flags unknown text for review and sends no reply', async () => {
     expect((await route(inbound({ body: 'kuch bhi' }))).resolution).toBe('needs_review');
-    expect(sender.infos[0]).toContain("couldn't read that");
+    expect(sender.infos).toHaveLength(0);
   });
 
   it('flags a rate when nothing of this sender is waiting', async () => {

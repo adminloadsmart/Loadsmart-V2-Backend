@@ -545,7 +545,8 @@ export class TransporterReplyActions implements ReplyActions {
       return {
         resolution: 'details_received',
         note: `truck ${truckNumber}`,
-        confirmationText: REPLY_TEXTS.truckRecorded(offer.loadCode, truckNumber),
+        // No reply: the artifact has no text for a truck number received.
+        silent: true,
       };
     });
   }

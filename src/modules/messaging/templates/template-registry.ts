@@ -959,8 +959,9 @@ export const TEMPLATE_REGISTRY = {
   },
   // LS_N_0121 — the shipper accepted the transporter's rate, or the indent was accepted (MSG91
   // ls_n_0121_rate_accepted_transporter, named parameters). Send details opens
-  // ls_truck_driver_form; its submit goes to the team's review for now (no DL OCR yet). Details
-  // typed as a reply are still taken. Replaces the old ls_n_0121.
+  // ls_truck_driver_form; its submit (DISPATCH_FORM_FIELDS) goes to VAHAN and Sarathi at once.
+  // The DL photos are kept as media ids until they can be downloaded. Details typed as a reply
+  // are still taken. Replaces the old ls_n_0121.
   LS_N_0121: {
     audience: TRANSPORTER,
     intent: 'action',

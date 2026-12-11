@@ -11,6 +11,7 @@ import {
   PRICE_FORM_FIELDS,
   RATE_FORM_FIELDS,
   RECEIVER_FORM_FIELDS,
+  DISPATCH_FORM_FIELDS,
   PAYMENT_FORM_FIELDS,
   TRUCK_FORM_FIELDS,
   RATE_SUFFIX_MULTIPLIER,
@@ -293,6 +294,39 @@ export function parsePriceForm(response: Record<string, unknown> | null): number
 export function parseTruckForm(response: Record<string, unknown> | null): string | null {
   const rawTruck = response?.[TRUCK_FORM_FIELDS.truckNumber];
   return typeof rawTruck === 'string' ? (findTruckNumber(rawTruck)?.truckNumber ?? null) : null;
+}
+
+/** The truck and driver form's answer (WhatsApp Flow ls_truck_driver_form, LS_N_0121): the same
+ *  details as a typed reply, from the form's fields. The DL photos come as Meta media ids, with
+ *  no download link yet, so only their presence is read; the ids stay on the inbound record. */
+export function parseDispatchForm(response: Record<string, unknown> | null): DispatchDetails & {
+  hasDlPhotos: boolean;
+} {
+  const field = (name: string): string => {
+    const value = response?.[name];
+    return typeof value === 'string'
+      ? value.trim()
+      : typeof value === 'number'
+        ? String(value)
+        : '';
+  };
+  const mobile = onlyDigits(field(DISPATCH_FORM_FIELDS.driverMobile)).slice(-INDIAN_MOBILE_DIGITS);
+  const driverMobile = INDIAN_MOBILE_PATTERN.test(mobile) ? mobile : null;
+  const licenceMatch = field(DISPATCH_FORM_FIELDS.licenceNumber).match(LICENCE_PATTERN);
+  const driverName = field(DISPATCH_FORM_FIELDS.driverName).replace(/\s+/g, ' ');
+  const hasPhoto = (name: string) => {
+    const value = response?.[name];
+    return Array.isArray(value) ? value.length > 0 : Boolean(value);
+  };
+  return {
+    truckNumber: findTruckNumber(field(DISPATCH_FORM_FIELDS.truckNumber))?.truckNumber ?? null,
+    driverName,
+    driverMobile,
+    licenceNumber: licenceMatch ? licenceMatch[0].toUpperCase().replace(/[\s-]/g, '') : null,
+    dateOfBirth: findDate(field(DISPATCH_FORM_FIELDS.dateOfBirth))?.iso ?? null,
+    isComplete: driverMobile !== null && driverName.length > 1,
+    hasDlPhotos: hasPhoto(DISPATCH_FORM_FIELDS.dlFront) && hasPhoto(DISPATCH_FORM_FIELDS.dlBack),
+  };
 }
 
 /** The receiver form's answer (WhatsApp Flow ls_receiver_form, LS_N_0081): the name, and the

@@ -87,6 +87,19 @@ export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0
  *  DL OCR is built its submit goes to Placement, who enters the DL number and date of birth. */
 export const DRIVER_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0107'];
 export const TRUCK_FORM_FIELDS = { truckNumber: 'truck_no' } as const;
+/** LS_N_0121 and its reminder BID-T9: Send details opens ls_truck_driver_form — the truck (only
+ *  when missing), the driver's name and mobile, the DL number and date of birth (Sarathi checks
+ *  them at once) and the DL front and back photos (for manual verification). */
+export const DISPATCH_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0121', 'BID_T9'];
+export const DISPATCH_FORM_FIELDS = {
+  truckNumber: 'truck_no',
+  driverName: 'driver_name',
+  driverMobile: 'driver_phone',
+  licenceNumber: 'dl_number',
+  dateOfBirth: 'dl_dob',
+  dlFront: 'dl_front',
+  dlBack: 'dl_back',
+} as const;
 /** LS_N_0138 Still need it opens ls_new_reporting_form: the new reporting date (YYYY-MM-DD) and
  *  time (HH:mm, India time). */
 export const NO_TRUCK_TEMPLATE_KEY = 'LS_N_0138';

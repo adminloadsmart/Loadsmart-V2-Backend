@@ -53,6 +53,8 @@ export interface ActionOutcome {
   nextPrompt?: ReplyPrompt;
   /** Short confirmation for the user, e.g. "₹45,000 LS-2004 ke liye record hua". */
   confirmationText?: string;
+  /** Send no closing reply at all (not even the generic "Noted."). */
+  silent?: boolean;
   /** The value the confirmation asks for next ("Done. Send the truck number" → truck), so a
    *  reply without a swipe can still find this load (LAST_ASK_WINDOW_MS). */
   asksFor?: ReplyValueKind;
