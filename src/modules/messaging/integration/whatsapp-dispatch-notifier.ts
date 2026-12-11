@@ -3,6 +3,7 @@ import {
   DispatchOffer,
   DispatchResult,
   LoadDispatchNotifier,
+  LoadUpdatedMessage,
   NudgeMessage,
 } from '../../loads/load-posting/load-dispatch-notifier';
 import { bidWindowClosesAt } from '../../loads/bids/bid-rules';
@@ -10,6 +11,7 @@ import { MessageStatus } from '../../loads/load-posting/utils/load-posting.types
 import { OutboundMessageService, OutboundResult } from '../outbound/outbound-message.service';
 import { renderTemplateBody } from '../templates/template-registry';
 import {
+  formatChangedFields,
   formatFullAddress,
   formatOdc,
   formatPackaging,
@@ -128,6 +130,47 @@ export class WhatsappDispatchNotifier implements LoadDispatchNotifier {
       }
     }
     return queued;
+  }
+
+  /** PLC-04 — one per load to each transporter asked for a rate; Give or update rate opens the
+   *  rate form. */
+  async loadUpdated(message: LoadUpdatedMessage): Promise<void> {
+    const { offer } = message;
+    const variables: Record<string, string> = {
+      from_address: formatFullAddress(offer.pickupAddress),
+      to_address: formatFullAddress(offer.dropAddress),
+      truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+      reporting_time: formatReportingTime(offer.pickupAt),
+      close_time: formatReportingTime(message.biddingClosesAt),
+      changed_fields: formatChangedFields(message.changes),
+    };
+    for (const recipient of message.recipients) {
+      if (!recipient.phone) continue;
+      for (const load of offer.loads) {
+        try {
+          await this.outbound.sendOffer({
+            tenantId: message.tenantId,
+            loadId: load.loadId,
+            loadRef: load.loadCode,
+            recipient: {
+              kind: 'transporter',
+              refId: recipient.recipientId,
+              name: recipient.name,
+              phone: recipient.phone,
+            },
+            templateKey: 'PLC_04',
+            variables,
+            actor: MESSAGING_ACTORS.loadPosting,
+            sessionBodyText: renderTemplateBody('PLC_04', variables),
+          });
+        } catch (error) {
+          console.error(
+            `[messaging] PLC-04 ${load.loadCode} to ${recipient.recipientId} failed`,
+            error,
+          );
+        }
+      }
+    }
   }
 
   private async sendOne(

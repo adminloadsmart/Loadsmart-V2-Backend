@@ -12,16 +12,13 @@ export function isDriverInUse(error: AppError): boolean {
 
 /**
  * The reply for a truck / driver the load refused for a reason the sender can fix (the error's
- * `details.reason`, NAME_DRIVER_REFUSALS): the truck is on another active trip, or no truck
- * came (a busy driver is answered by LS_N_0108B, see isDriverInUse).
+ * `details.reason`, NAME_DRIVER_REFUSALS): no truck came. A truck or driver that can't be used
+ * is answered by LS_N_0108 / LS_N_0108B (refused-entry-notice, isDriverInUse).
  * null for any other error — those keep the general "Our team will call you".
  */
 export function nameDriverRefusalText(error: AppError, loadRef: string): string | null {
   const details = error.details as Partial<NameDriverRefusalDetails> | null | undefined;
   if (!details || typeof details !== 'object') return null;
-  if (details.reason === NAME_DRIVER_REFUSALS.vehicleInUse) {
-    return REPLY_TEXTS.truckInUse(loadRef, details.vehicleNumber ?? 'this truck');
-  }
   if (details.reason === NAME_DRIVER_REFUSALS.vehicleMissing) {
     return REPLY_TEXTS.truckMissing(loadRef);
   }

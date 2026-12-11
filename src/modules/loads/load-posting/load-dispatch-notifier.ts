@@ -5,6 +5,7 @@ import {
   PriceMode,
   TruckPick,
 } from './utils/load-posting.types';
+import type { LoadChange } from './utils/load-changes';
 
 export interface DispatchRecipient {
   recipientId: string;
@@ -70,6 +71,18 @@ export interface LoadDispatchNotifier {
    *  transporter has not answered. True when it was queued for at least one of them. Optional: the
    *  logging default sends nothing. */
   nudge?(message: NudgeMessage): Promise<boolean>;
+  /** PLC-04 — the shipper changed the load while bidding is open. */
+  loadUpdated(message: LoadUpdatedMessage): Promise<void>;
+}
+
+export interface LoadUpdatedMessage {
+  tenantId: string;
+  postingId: string;
+  recipients: DispatchRecipient[];
+  /** The load as it reads after the change. */
+  offer: DispatchOffer;
+  changes: LoadChange[];
+  biddingClosesAt: Date;
 }
 
 export interface NudgeMessage {
@@ -84,6 +97,12 @@ export interface NudgeMessage {
 /** Placeholder until WhatsApp delivery is built: logs the message and leaves every recipient
  *  `pending` — it never claims a message was sent. */
 export class LoggingLoadDispatchNotifier implements LoadDispatchNotifier {
+  async loadUpdated(message: LoadUpdatedMessage): Promise<void> {
+    console.log(
+      `[load-dispatch] posting ${message.postingId} changed; ${message.recipients.length} to tell`,
+    );
+  }
+
   async send(message: DispatchMessage): Promise<DispatchResult[]> {
     console.info(
       `[load-posting] posting ${message.postingId} queued for ${message.recipients.length} recipient(s)`,

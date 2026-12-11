@@ -109,6 +109,13 @@ export class TypeormLoadNoticeStore implements LoadNoticeStore {
       : null;
   }
 
+  async findPartner(partnerId: string): Promise<NoticeContact | null> {
+    const partner = await this.dataSource
+      .getRepository(LsPartnerEntity)
+      .findOneBy({ id: partnerId });
+    return partner ? { id: partner.id, name: partner.name, phone: partner.phone } : null;
+  }
+
   async findLoadPartner(loadId: string): Promise<LoadPartner | null> {
     const sourcing = await this.dataSource.getRepository(LsSourcingEntity).findOne({
       where: { loadId, status: LOADSMART_WON_SOURCING_STATUS },

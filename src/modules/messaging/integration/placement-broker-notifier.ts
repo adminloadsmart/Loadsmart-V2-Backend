@@ -9,7 +9,13 @@ import { BID_LOCKED_TEXT } from '../../loads/bids/reduction/bid-reduction.consta
 import { MESSAGING_ACTORS } from '../messaging.constants';
 import { OutboundMessageService } from '../outbound/outbound-message.service';
 import { renderTemplateBody, TemplateKey } from '../templates/template-registry';
-import { formatFullAddress, formatReportingTime, formatTruckType } from './offer-formatting';
+import {
+  formatChangedFields,
+  formatFullAddress,
+  formatReportingTime,
+  formatTruckType,
+} from './offer-formatting';
+import type { LoadChange } from '../../loads/load-posting/utils/load-changes';
 
 const rupees = (amount: number) => Math.round(amount).toLocaleString('en-IN');
 
@@ -61,14 +67,24 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
     partner: BoardPartner,
     values: { bid: number; position: string; minStep: number; cutsLeft: number },
   ): Promise<RequirementSendResult> {
-    return this.send(offer, partner, 'BID_T5', true, {
+    // The reduce form (BID-T6) takes at most his bid less the minimum step.
+    const maxAllowed = Math.floor(values.bid - values.minStep);
+    const variables = {
       origin: offer.pickupLabel,
       destination: offer.dropLabel,
       bid: rupees(values.bid),
       position: values.position,
       min_step: rupees(values.minStep),
       cuts_left_text: values.cutsLeft === 1 ? '1 more time' : `${values.cutsLeft} more times`,
-    });
+    };
+    return this.send(
+      offer,
+      partner,
+      'BID_T5',
+      true,
+      variables,
+      maxAllowed > 0 ? { max_allowed: String(maxAllowed) } : undefined,
+    );
   }
 
   callRateLogged(
@@ -136,6 +152,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
   async loadUpdated(
     offer: LoadBoardOffer,
     partners: BoardPartner[],
+    changes: LoadChange[],
   ): Promise<RequirementSendResult[]> {
     const variables = {
       from_address: formatFullAddress(offer.pickupAddress),
@@ -143,6 +160,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
       truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
       reporting_time: formatReportingTime(offer.pickupAt),
       close_time: formatReportingTime(offer.biddingClosesAt),
+      changed_fields: formatChangedFields(changes),
     };
     const results: RequirementSendResult[] = [];
     for (const partner of partners) {
@@ -157,6 +175,8 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
     templateKey: TemplateKey,
     hasButtons: boolean,
     variables: Record<string, string>,
+    /** Values handed to the template's form when it opens. */
+    flowData?: Record<string, string>,
   ): Promise<RequirementSendResult> {
     try {
       const request = {
@@ -172,6 +192,7 @@ export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
         templateKey,
         variables,
         actor: MESSAGING_ACTORS.loadBoard,
+        ...(flowData ? { flowData } : {}),
       };
       const sent = hasButtons
         ? await this.outbound.sendOffer({

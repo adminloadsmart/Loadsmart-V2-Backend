@@ -32,6 +32,7 @@ import { LOAD_CANCELLABLE_STAGES } from '../money/money-rules';
 import { LoadPostingEntity } from './entities/load-posting.entity';
 import { LoadRecipientEntity } from './entities/load-recipient.entity';
 import { DispatchOffer, LoadDispatchNotifier } from './load-dispatch-notifier';
+import { loadChanges } from './utils/load-changes';
 import {
   DropInput,
   NewAddressInput,
@@ -1107,6 +1108,66 @@ export class LoadPostingService {
   // --- After commit ---
 
   /**
+   * PLC-04 — the reporting time, pickup, drop or truck type of a market load changed while bidding
+   * is open: bids stay, and everyone asked for a rate who has not turned the load down is told what
+   * changed (own transporters here, brokers through the Loadsmart hook). The edit is committed, so
+   * a failure is only logged.
+   */
+  private async tellLoadChanged(
+    before: LoadPostingEntity,
+    after: LoadPostingEntity,
+    loads: LoadEntity[],
+  ): Promise<void> {
+    if (after.mode !== 'market_fleet') return;
+    try {
+      const changes = loadChanges(before, after);
+      const open = loads.filter(
+        (load) => load.status === 'created' || load.status === 'bids_received',
+      );
+      if (!changes.length || !open.length) return;
+      // Never throws for the brokers' side: the transporters are still told.
+      await this.hooks
+        .onMarketLoadsChanged?.(open, changes)
+        .catch((error) =>
+          console.warn(`[load-posting] brokers not told about posting ${after.id}`, error),
+        );
+      const closesAt = bidWindowClosesAt({
+        sentAt: after.createdAt,
+        reportingAt: after.pickupAt,
+        extraMinutes: after.bidWindowExtraMinutes,
+      });
+      if (new Date() >= closesAt) return;
+      const recipients = (await this.repository.listRecipients(after.tenantId, after.id)).flatMap(
+        (row) =>
+          row.recipientType === 'transporter' &&
+          row.replyStatus !== 'rejected' &&
+          row.messageStatus !== 'failed' &&
+          row.transporter?.phone
+            ? [
+                {
+                  recipientId: row.id,
+                  type: 'transporter' as const,
+                  name: row.transporter.name,
+                  phone: row.transporter.phone,
+                },
+              ]
+            : [],
+      );
+      if (!recipients.length) return;
+      await this.notifier.loadUpdated({
+        tenantId: after.tenantId,
+        postingId: after.id,
+        recipients,
+        offer: dispatchOfferOf(after, open),
+        changes,
+        biddingClosesAt: closesAt,
+      });
+    } catch (error) {
+      console.error(`[load-posting] PLC-04 for posting ${after.id} failed`, error);
+    }
+  }
+
+  /**
    * Every pickup / drop master point of a posting gets its pin and arrival geofence: one saved
    * from this form (written directly in the post's transaction, so the masters' syncs never ran)
    * and one picked from a master that has none yet. Runs after commit and doesn't fail the post:
@@ -1232,6 +1293,7 @@ export class LoadPostingService {
     try {
       const posting = await this.repository.findPostingById(tenantId, postingId);
       if (!posting) throw new NotFoundError(`Posting ${postingId} not found`);
+      const previous = { ...posting };
       if (input.mode !== posting.mode) {
         throw new ValidationError("The load type can't change — cancel the load and post again");
       }
@@ -1446,6 +1508,7 @@ export class LoadPostingService {
       }
       const fresh = (await this.repository.findPostingById(tenantId, postingId))!;
       await this.fencePoints(tenantId, fresh, actorId);
+      await this.tellLoadChanged(previous, fresh, updatedLoads);
       return { ...(await this.describeExisting(tenantId, fresh)), duplicate: false };
     } catch (error) {
       rethrow(error, 'Failed to edit the load');
@@ -1471,6 +1534,7 @@ export class LoadPostingService {
     try {
       const posting = await this.repository.findPostingById(tenantId, postingId);
       if (!posting) throw new NotFoundError(`Posting ${postingId} not found`);
+      const previous = { ...posting };
       if (Object.values(input).every((value) => value === undefined)) {
         throw new ValidationError('Nothing to change');
       }
@@ -1609,6 +1673,7 @@ export class LoadPostingService {
       const fresh = (await this.repository.findPostingById(tenantId, postingId))!;
       // A new point gets its pin and arrival geofence (tracking's arrival at the new place).
       if (points) await this.fencePoints(tenantId, fresh, actorId);
+      await this.tellLoadChanged(previous, fresh, loads);
       return { ...(await this.describeExisting(tenantId, fresh)), duplicate: false };
     } catch (error) {
       rethrow(error, 'Failed to edit the load');

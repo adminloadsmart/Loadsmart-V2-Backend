@@ -140,7 +140,7 @@ describe("the broker's photo reply", () => {
       wonLoadsAwaitingSlip: vi.fn().mockResolvedValue([offer]),
       wonLoadsAwaitingDriver: vi.fn().mockResolvedValue([]),
     };
-    const actions = new PartnerReplyActions(board as never, {} as never);
+    const actions = new PartnerReplyActions(board as never, {} as never, {} as never);
     expect(await actions.applySlip(context)).toMatchObject({ resolution: 'slip_received' });
   });
 
@@ -149,7 +149,7 @@ describe("the broker's photo reply", () => {
       wonLoadsAwaitingSlip: vi.fn().mockResolvedValue([]),
       wonLoadsAwaitingDriver: vi.fn().mockResolvedValue([]),
     };
-    const actions = new PartnerReplyActions(board as never, {} as never);
+    const actions = new PartnerReplyActions(board as never, {} as never, {} as never);
     expect(await actions.applySlip(context)).toMatchObject({ resolution: 'needs_review' });
   });
 });

@@ -18,6 +18,8 @@ import {
   SET_PRICE_REQUEST_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
+  BID_RETRY,
+  BID_RETRY_VARIABLE,
   PAPERS_FORM_TEMPLATE_KEY,
   PAYMENT_FORM_TEMPLATE_KEYS,
   RECEIVER_FORM_TEMPLATE_KEY,
@@ -456,8 +458,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
       return this.needsReview("form answers another user's message");
     }
     const context = contextFromMessageLog(answeredMessage);
-    if (isReduceBidForm && context && context.recipientKind === 'transporter') {
-      // (A broker's Reduce bid goes through the rate form below.)
+    if (isReduceBidForm && context) {
       // BID-T6 Send new bid: the rate reduces his own bid (not the shipper's counter).
       const outcome: ActionOutcome = this.actions.applyReduceBidForm
         ? await this.actions.applyReduceBidForm(
@@ -563,6 +564,17 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     if (isNewTruckForm && context) {
       // LS_N_0108 Send new truck: the truck on the load is replaced and VAHAN runs again.
       const truckNumber = parseTruckForm(inbound.flowResponse);
+      const retry = answeredMessage?.variables?.[BID_RETRY_VARIABLE];
+      if (truckNumber && retry) {
+        // Refused before he held the load: the new truck repeats the bid / acceptance.
+        const outcome =
+          retry === BID_RETRY.setPrice && this.actions.applySetPriceAccept
+            ? await this.actions.applySetPriceAccept(context, truckNumber, inbound)
+            : retry === BID_RETRY.truck
+              ? await this.actions.applyTruck(context, truckNumber, inbound)
+              : await this.actions.applyRate(context, Number(retry), truckNumber, inbound);
+        return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+      }
       if (truckNumber && this.actions.applyTruckReplacement) {
         // "Thanks. We're checking the new truck." goes first: VAHAN's verdict (LS_N_0108 again
         // on a fail) is sent while the replacement runs, so it must not land before this reply.

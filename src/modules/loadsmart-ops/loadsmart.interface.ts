@@ -1,3 +1,4 @@
+import type { LoadChange } from '../loads/load-posting/utils/load-changes';
 import type { PlacementBidSource, PositionedBid } from './placement-bidding';
 import type { LoadingArrivalService } from '../loads/arrival/loading-arrival.service';
 import type { PlacesService } from '../places/places.service';
@@ -184,6 +185,14 @@ export interface PartnerBidView {
   cutsUsed?: number;
   cutsLeft?: number;
   locked?: boolean;
+}
+
+/** BID-T6: how far a broker's live bid can be reduced. */
+export interface PartnerReductionLimit {
+  /** The highest new rate taken: his last rate less the minimum step, for the whole trip. */
+  maxAllowed: number;
+  /** All 3 reductions are used. */
+  locked: boolean;
 }
 
 /** What a saved broker bid changed, for the messages that follow it. */
@@ -469,7 +478,11 @@ export interface PlacementBrokerMessenger {
     values: { previousCloseAt: Date },
   ): Promise<RequirementSendResult[]>;
   /** PLC-04 — the load changed (reporting time, address or truck type) or bidding reopened. */
-  loadUpdated(offer: LoadBoardOffer, partners: BoardPartner[]): Promise<RequirementSendResult[]>;
+  loadUpdated(
+    offer: LoadBoardOffer,
+    partners: BoardPartner[],
+    changes: LoadChange[],
+  ): Promise<RequirementSendResult[]>;
 }
 
 /** One partner's WhatsApp offer: queued to go (`sent`) or refused before sending (`failed`). */

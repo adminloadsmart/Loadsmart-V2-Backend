@@ -260,6 +260,8 @@ export class LoadMemoService {
     load: LoadEntity,
     vehicleNumber: string,
     driver: { licenceNumber: string; mobile: string; name: string },
+    /** The sender is waiting for an answer: LS_N_0108B goes even if it went before. */
+    answering = false,
   ): Promise<void> {
     const [truckClash, driverClash] = await Promise.all([
       this.loadRepository.findOnRoadByVehicleNumberAnyTenant(vehicleNumber, load.id),
@@ -281,6 +283,7 @@ export class LoadMemoService {
             issue: `${driver.name} is already ${text}`,
             vehicleNumber,
             driverName: driver.name,
+            ...(answering ? { requested: true } : {}),
           },
         ],
       });
@@ -340,7 +343,7 @@ export class LoadMemoService {
    * (licence / mobile conflicts), the truck number, and a truck or driver busy on another live
    * trip. Returns the details to save — the record's, where the driver is on file.
    */
-  private async prepareDriver(load: LoadEntity, input: NameDriverInput) {
+  private async prepareDriver(load: LoadEntity, input: NameDriverInput, answering = false) {
     const licenceNumber = input.licenceNumber.replace(/\s+/g, '').toUpperCase();
     // A driver already on file (by licence, else mobile) is that driver: the record's name,
     // mobile and date of birth are used (and checked on Sarathi), whatever was typed — so the
@@ -350,7 +353,13 @@ export class LoadMemoService {
       licenceNumber,
       input.driverMobile,
     );
-    if (conflict) throw new ConflictError(conflict);
+    if (conflict) {
+      throw new ConflictError(conflict, {
+        reason: NAME_DRIVER_REFUSALS.driverConflict,
+        vehicleNumber: input.vehicleNumber ?? load.vehicleNumber ?? undefined,
+        driverName: input.driverName,
+      } satisfies NameDriverRefusalDetails);
+    }
     const driverName = onRecord?.fullName || input.driverName;
     const driverMobile = onRecord?.mobile ?? input.driverMobile;
     const dateOfBirth = onRecord?.dateOfBirth ?? input.dateOfBirth;
@@ -361,11 +370,12 @@ export class LoadMemoService {
       const details: NameDriverRefusalDetails = { reason: NAME_DRIVER_REFUSALS.vehicleMissing };
       throw new ValidationError('Add the truck number with the driver', details);
     }
-    await this.assertTruckAndDriverFree(load, vehicleNumber, {
-      licenceNumber,
-      mobile: driverMobile,
-      name: driverName,
-    });
+    await this.assertTruckAndDriverFree(
+      load,
+      vehicleNumber,
+      { licenceNumber, mobile: driverMobile, name: driverName },
+      answering,
+    );
     return { licenceNumber, onRecord, driverName, driverMobile, dateOfBirth, vehicleNumber };
   }
 
@@ -398,7 +408,7 @@ export class LoadMemoService {
         throw new ConflictError("On a Loadsmart load, Loadsmart's placement team names the driver");
       }
       const { licenceNumber, onRecord, driverName, driverMobile, dateOfBirth, vehicleNumber } =
-        await this.prepareDriver(load, input);
+        await this.prepareDriver(load, input, actorId === null);
       // Re-matched every time: a different mobile number unlinks the previous driver's account.
       // The driver on file is linked directly; otherwise the account behind the mobile, if any.
       const driverId = onRecord?.id ?? (await this.matchDriverAccount?.(driverMobile))?.id ?? null;
@@ -444,7 +454,9 @@ export class LoadMemoService {
       };
       // Details the transporter sent on WhatsApp are answered there; typed in by a user, the
       // transporter / broker hears of a failed check on WhatsApp (LS_N_0108).
-      if (actorId || options.tellFailedChecks) await this.notifyFailedChecks(updated, checks);
+      if (actorId || options.tellFailedChecks) {
+        await this.notifyFailedChecks(updated, checks, actorId === null);
+      }
       if (!checks.clear || options.holdMemo || LoadMemoService.memoHold(updated)) {
         return { memo: null, checks, driver };
       }
@@ -785,7 +797,12 @@ export class LoadMemoService {
   /** LS_N_0108: each failed truck / driver check goes to whoever must send another — never a
    *  check that couldn't run (portal down), only a real failure. Repeats are dropped by
    *  messaging (one message per failed check). */
-  private async notifyFailedChecks(load: LoadEntity, checks: LoadChecksView): Promise<void> {
+  private async notifyFailedChecks(
+    load: LoadEntity,
+    checks: LoadChecksView,
+    /** The sender is waiting for an answer: sent even if the same failure went before. */
+    answering = false,
+  ): Promise<void> {
     const failures: FailedCheck[] = [];
     if (checks.truck?.status === 'failed') {
       failures.push({
@@ -810,7 +827,7 @@ export class LoadMemoService {
       kind: 'check_failed',
       tenantId: load.tenantId,
       loadId: load.id,
-      failures,
+      failures: answering ? failures.map((failure) => ({ ...failure, requested: true })) : failures,
     });
   }
 
@@ -855,7 +872,7 @@ export class LoadMemoService {
           status === 'passed' ? true : status === 'failed' ? false : null,
         );
       }
-      await this.notifyFailedChecks(updated, checks);
+      await this.notifyFailedChecks(updated, checks, true);
       if (checks.clear && !LoadMemoService.memoHold(updated)) {
         const plan = await this.autoSendPlan(updated);
         if (plan.send) await this.send(updated, null, undefined, plan.keepExpiresAt);

@@ -321,8 +321,10 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   // Edited before any bid: the sourcing re-checks what the posting is missing.
   deps.postingHooks.onMarketLoadsEdited = async (loads) => {
     await sourcing.refreshForEditedLoads(loads);
-    // Placement console v2: brokers who got the rate request hear about the change (PLC-04).
-    await placementBidding.onLoadsEdited(loads);
+  };
+  // Placement console v2: brokers who got the rate request hear about the change (PLC-04).
+  deps.postingHooks.onMarketLoadsChanged = async (loads, changes) => {
+    await placementBidding.onLoadsEdited(loads, changes);
   };
   // Placement console v2 (placementOffer, built below — the hooks run after the module is built):
   // the shipper's answers on Loadsmart's bid move Placement's status and alert the owner.

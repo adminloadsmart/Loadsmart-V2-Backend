@@ -25,8 +25,6 @@ export const REPLY_TEXTS = {
     `${loadRef}: Driver ${driverName} noted. Our team will check the papers and confirm.`,
   dispatchRecorded: (loadRef: string, driverName: string) =>
     `${loadRef}: Driver ${driverName} noted. Thanks. We'll get back to you.`,
-  dispatchCheckFailed: (loadRef: string, reason: string) =>
-    `${loadRef}: we couldn't use these details. ${reason.replace(/\.$/, '')}. Please send another driver or truck.`,
   pickerExpired: "This list has expired. Reply to the load's message to send it again.",
   pickerAlreadyAnswered: 'This list was already answered.',
   // A tap whose message we still can't find after TAPPED_MESSAGE_WAIT.
@@ -204,8 +202,6 @@ export const REPLY_TEXTS = {
   truckCheckClosed: (loadRef: string) => `${loadRef}: This request is no longer open.`,
   loadClosed: (loadRef: string) => `${loadRef} is no longer open, so this reply was not recorded.`,
   // Why a reply couldn't be taken, when we know — instead of the general wrongStage / notRecorded.
-  truckInUse: (loadRef: string, truckNumber: string) =>
-    `${loadRef}: Truck ${truckNumber} is already on another active trip, so we can't use it for this load. Please send a different truck number with the driver details.`,
   // Set-price load requests: the price form after a transporter's Negotiate; a broker's Negotiate
   // is a phone call.
   priceFormPrompt: (loadRef: string) => `${loadRef}: Send your price for this load.`,

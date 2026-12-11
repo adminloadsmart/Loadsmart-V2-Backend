@@ -192,7 +192,8 @@ export interface FailedCheck {
   issue: string;
   vehicleNumber: string | null;
   driverName: string | null;
-  /** The shipper asked for another truck (nothing failed): sent every time, not once per issue. */
+  /** Someone is waiting for it (the shipper asked for another truck, or a WhatsApp reply just
+   *  sent this truck / driver): sent every time, not once per issue. */
   requested?: boolean;
 }
 

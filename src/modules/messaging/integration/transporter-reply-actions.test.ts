@@ -174,7 +174,13 @@ beforeEach(() => {
   offers = new FakeOffers();
   bids = new FakeBids();
   drivers = new FakeDrivers();
-  actions = new TransporterReplyActions(offers, bids, drivers, () => NOW);
+  actions = new TransporterReplyActions(
+    offers,
+    bids,
+    drivers,
+    { send: async () => true },
+    () => NOW,
+  );
 });
 
 describe('transporterStage (CTA sheet: Accept → truck number; Negotiate → rate and truck)', () => {
@@ -411,9 +417,9 @@ describe('driver details after LS_N_0121', () => {
       parseDispatchDetails(reply),
       inbound,
     );
-    expect(outcome.confirmationText).toBe(
-      "LOAD-0042: we couldn't use these details. Driver licence: licence expired. Please send another driver or truck.",
-    );
+    // LS_N_0108B answers it, not a reply.
+    expect(outcome).toMatchObject({ silent: true });
+    expect(outcome.confirmationText).toBeUndefined();
   });
 
   it('a rule the write breaks goes to review, with a reply', async () => {

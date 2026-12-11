@@ -933,14 +933,13 @@ export class LoadPartyWhatsapp {
     };
     const owner = await this.truckOwnerOf(notice);
     if (owner) add(owner.recipient, notice.load.vehicleNumber);
-    if (isLoadsmartLoad(notice.load)) {
-      for (const bidder of await this.store.listPartnerBidders(loadId)) {
-        add(this.partnerRecipient(bidder), bidder.vehicleNumber);
-      }
-    } else {
-      for (const bidder of await this.store.listTransporterBidders(tenantId, loadId)) {
-        add(this.transporterRecipient(bidder), null);
-      }
+    // Both kinds of bidder whatever the route: brokers bid before the load is routed to
+    // Loadsmart, so a cancel before the award must reach them too (stages 1–6).
+    for (const bidder of await this.store.listPartnerBidders(loadId)) {
+      add(this.partnerRecipient(bidder), bidder.vehicleNumber);
+    }
+    for (const bidder of await this.store.listTransporterBidders(tenantId, loadId)) {
+      add(this.transporterRecipient(bidder), null);
     }
     for (const { recipient, vehicleNo } of targets.values()) {
       await this.send(

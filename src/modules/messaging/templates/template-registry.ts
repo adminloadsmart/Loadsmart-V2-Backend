@@ -1647,16 +1647,24 @@ export const TEMPLATE_REGISTRY = {
     intent: 'action',
     category: 'UTILITY',
     kind: 'offer',
-    variables: ['from_address', 'to_address', 'truck_type', 'reporting_time', 'close_time'],
+    variables: [
+      'from_address',
+      'to_address',
+      'truck_type',
+      'reporting_time',
+      'close_time',
+      'changed_fields',
+    ],
     catalogParameterNames: true,
     body:
-      '🔄 *Load updated*\n\n' +
+      '🔄 *Load details updated*\n\n' +
       '📍 From: {{from_address}}\n' +
       '🟢 To: {{to_address}}\n' +
       '🚛 Truck: {{truck_type}}\n' +
       '🗓️ Reporting: {{reporting_time}}\n' +
-      '⏳ Bidding closes: *{{close_time}}*\n\n' +
-      'You can give or update your rate.',
+      '⏳ Bidding closes: *{{close_time}}*\n' +
+      '✏️ Changed: {{changed_fields}}\n\n' +
+      'Your rate stays as it is. Tap below if you want to update it.',
     buttons: [{ title: 'Give or update rate', action: 'give_rate', flow: true }],
   },
   // PLC-05 — "Ask the broker": the shipper asked a lower price, so Placement offers the broker

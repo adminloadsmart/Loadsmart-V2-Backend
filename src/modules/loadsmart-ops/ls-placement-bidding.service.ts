@@ -1,3 +1,4 @@
+import type { LoadChange } from '../loads/load-posting/utils/load-changes';
 import { Brackets, DataSource, In, IsNull, LessThanOrEqual } from 'typeorm';
 import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../shared/errors';
 import { LS_PLACEMENT } from '../../shared/constants/permissions';
@@ -201,14 +202,14 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
     const loadMinCut = sourcing.minCutAmount === null ? null : Number(sourcing.minCutAmount);
 
     if (this.messenger) {
-      for (const id of positionRecipients(before, after, partnerId)) {
+      for (const id of positionRecipients(before, after, change.rateChanged)) {
         const bid = bidOf(id);
         const position = after.find((row) => row.partnerId === id);
         if (!bid || !position) continue;
         await this.messenger.positionUpdate(offer, partnerOf(bid), {
           bid: tripOf(bid),
           position: positionInWords(position.rank),
-          minStep: minStep(tripOf(bid), loadMinCut),
+          minStep: minStep(loadMinCut),
           cutsLeft: cutsLeft(bid.cutsUsed),
         });
       }
@@ -562,7 +563,7 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
 
   /** Posting hook: "Reporting time, address or truck type changed while bidding is open: bids are
    *  not marked stale; every broker who got the request gets PLC-04." Placement is alerted. */
-  onLoadsEdited = async (loads: LoadEntity[]): Promise<void> => {
+  onLoadsEdited = async (loads: LoadEntity[], changes: LoadChange[]): Promise<void> => {
     for (const load of loads) {
       try {
         const sourcing = await this.repository.sourcings.findOneBy({ loadId: load.id });
@@ -571,7 +572,7 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
         if (!closesAt || this.now() >= closesAt) continue;
         const full = await this.assertSourcing(sourcing.id);
         await this.tellRecipients(full, (offer, partners) =>
-          this.messenger!.loadUpdated(offer, partners),
+          this.messenger!.loadUpdated(offer, partners, changes),
         );
         await this.step(full, null, 'load.edited', 'LS_BID_WINDOW_EXTENDED', {
           closesAt: closesAt.toISOString(),
@@ -579,7 +580,7 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
         await this.alert(full, {
           type: 'placement.load_edited',
           title: `${load.code}: the shipper edited the load`,
-          body: 'Brokers who got the rate request were sent the update (PLC-04).',
+          body: `Changed: ${changes.map((change) => change.field.replace('_', ' ')).join(', ')}. Brokers who got the rate request were sent the update (PLC-04).`,
           loadId: load.id,
           metadata: { sourcingId: sourcing.id, tab: 'timeline' },
         });
@@ -968,7 +969,9 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
       closesAt: closesAt.toISOString(),
     });
     const told = await this.tellRecipients(sourcing, (offer, partners) =>
-      this.messenger!.loadUpdated(offer, partners),
+      this.messenger!.loadUpdated(offer, partners, [
+        { field: 'reporting_time', previous: posting.pickupAt },
+      ]),
     );
     await this.alert(sourcing, {
       type: 'placement.no_truck_answered',

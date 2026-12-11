@@ -9,6 +9,8 @@ export const NAME_DRIVER_REFUSALS = {
   driverInUse: 'driver_in_use',
   /** The load has no truck yet and none came with the driver. */
   vehicleMissing: 'vehicle_missing',
+  /** The licence and mobile don't match one driver on file. */
+  driverConflict: 'driver_conflict',
 } as const;
 
 /** The truck and driver come off the load; the memo has to be accepted again (truck cancelled,

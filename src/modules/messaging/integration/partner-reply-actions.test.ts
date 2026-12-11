@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import type { PartnerReductionLimit } from '../../loadsmart-ops/loadsmart.interface';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictError, ValidationError } from '../../../shared/errors';
 import { LoadBoardOffer } from '../../loadsmart-ops/loadsmart.interface';
 import { WhatsappInboundEntity } from '../entities/whatsapp-inbound.entity';
@@ -97,6 +98,10 @@ class FakeBoard implements PartnerBoardGateway {
   /** What the board says is left after a bid (Placement console v2); null: not said. */
   cutsLeft: number | null = null;
   kept: string[] = [];
+  reductionLimit: PartnerReductionLimit | null = null;
+  async reductionLimitFor() {
+    return this.reductionLimit;
+  }
   async keepPartnerBid(sourcingId: string, partnerId: string) {
     const live = this.live.has(`${sourcingId}|${partnerId}`);
     if (live) this.kept.push(`${sourcingId}|${partnerId}`);
@@ -148,6 +153,7 @@ class FakeBoard implements PartnerBoardGateway {
 let board: FakeBoard;
 let answers: Map<string, InboundResolution>;
 let actions: PartnerReplyActions;
+const refusals = { send: vi.fn(async () => true) };
 const context: RecipientLoadContext = {
   tenantId: 'tenant-1',
   loadId: 'load-1',
@@ -160,9 +166,14 @@ const context: RecipientLoadContext = {
 beforeEach(() => {
   board = new FakeBoard();
   answers = new Map();
-  actions = new PartnerReplyActions(board, {
-    latestOfferAnswer: async (loadId, partnerId) => answers.get(`${loadId}|${partnerId}`) ?? null,
-  });
+  refusals.send.mockClear();
+  actions = new PartnerReplyActions(
+    board,
+    {
+      latestOfferAnswer: async (loadId, partnerId) => answers.get(`${loadId}|${partnerId}`) ?? null,
+    },
+    refusals,
+  );
 });
 
 describe('partnerStage', () => {
@@ -230,19 +241,20 @@ describe('PartnerReplyActions', () => {
     });
   });
 
-  it('BID-T4: the rate form reply names the bid and the cuts left', async () => {
+  it('the rate form has no reply of its own: BID-T4 confirms', async () => {
     board.cutsLeft = 2;
     // Before the fixture's bidding close (15 Nov, 09:00 IST).
     const beforeClose = new PartnerReplyActions(
       board,
       { latestOfferAnswer: async () => null },
+      refusals,
       () => new Date(Date.UTC(2026, 10, 15, 2, 0)),
     );
     expect(
       await beforeClose.applyRateForm(context, { rate: 39_000, truckNumber: null }, inbound),
     ).toMatchObject({
       resolution: 'bid_recorded',
-      confirmationText: 'Thanks. Your bid of ₹39,000 is in. You can reduce it 2 more times.',
+      silent: true,
     });
   });
 

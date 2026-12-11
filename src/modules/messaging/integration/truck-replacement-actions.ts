@@ -2,7 +2,7 @@ import { AppError } from '../../../shared/errors';
 import { ActionOutcome, RecipientLoadContext } from '../router/reply-router.ports';
 import { REPLY_TEXTS } from '../router/reply-texts';
 import { TruckReplacementGateway } from './load-notices.interface';
-import { nameDriverRefusalText } from './name-driver-refusal';
+import { refusedEntryOf, RefusedEntryGateway } from './refused-entry-notice';
 
 /**
  * LS_N_0108's Send new truck form, submitted by the broker (Loadsmart load) or transporter: the
@@ -10,7 +10,10 @@ import { nameDriverRefusalText } from './name-driver-refusal';
  * LS_N_0108 again with the new reason; a pass lets the memo go out.
  */
 export class TruckReplacementActions {
-  constructor(private readonly memos: TruckReplacementGateway) {}
+  constructor(
+    private readonly memos: TruckReplacementGateway,
+    private readonly refusals: RefusedEntryGateway,
+  ) {}
 
   async applyTruckReplacement(
     context: RecipientLoadContext,
@@ -28,10 +31,11 @@ export class TruckReplacementActions {
       };
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
-      const refusal = nameDriverRefusalText(error, context.loadRef);
-      return refusal
-        ? { resolution: 'validation_failed', note: error.message, confirmationText: refusal }
-        : { resolution: 'needs_review', note: `new truck refused: ${error.message}` };
+      const refused = refusedEntryOf(error);
+      if (refused && (await this.refusals.send(context, refused))) {
+        return { resolution: 'validation_failed', note: error.message, silent: true };
+      }
+      return { resolution: 'needs_review', note: `new truck refused: ${error.message}` };
     }
   }
 }

@@ -489,6 +489,11 @@ export const DISPATCH_ITEM_LABELS = {
 
 /** LS_N_0108 / 0108B: the failed truck or driver, stored with the message (not in the template). */
 export const FAILED_ITEM_VARIABLE = 'failed_item';
+/** LS_N_0108 for a truck refused before the sender held the load (not in the template): what
+ *  Send new truck repeats — 'truck' (the truck number alone), 'set_price' (Accept on a set-price
+ *  request) or the rate that was bid. */
+export const BID_RETRY_VARIABLE = 'bid_retry';
+export const BID_RETRY = { truck: 'truck', setPrice: 'set_price' } as const;
 /** LS_N_0108: Send new truck opens ls_truck_form; its submit replaces the truck on the load. */
 export const TRUCK_REPLACEMENT_TEMPLATE_KEY = 'LS_N_0108';
 /** LS_N_0081: Add contact opens ls_receiver_form; its submit saves the receiver on the load. */
