@@ -68,6 +68,7 @@ import {
   LoadNoticeReminderScheduler,
   LoadNoticeStore,
   ReceiverReminderHook,
+  TrackingCodeLookup,
   TripEtaLookup,
   NoticeContact,
   NoticeLoad,
@@ -131,7 +132,18 @@ export class LoadPartyWhatsapp {
     private readonly scheduleLoadNoticeReminder?: LoadNoticeReminderScheduler,
     /** Tracking's ETA at the drop (LS_N_0080's {{eta}}, LS_N_0081's reminder time). */
     private readonly tripEta?: TripEtaLookup,
+    /** The public tracking link's token, for the Track truck buttons. */
+    private readonly trackingCode?: TrackingCodeLookup,
   ) {}
+
+  /** Track truck's {{1}}. Without a link the button still needs a value, so the placeholder goes
+   *  (and is logged); the message itself is never held back for it. */
+  private async trackingCodeOf(tenantId: string, loadId: string): Promise<string> {
+    const code = await this.trackingCode?.(tenantId, loadId);
+    if (code) return code;
+    this.logger.warn(`[messaging] no tracking link for load ${loadId}`);
+    return TRACKING_CODE_PENDING;
+  }
 
   private receiverReminderHook?: ReceiverReminderHook;
 
@@ -322,6 +334,7 @@ export class LoadPartyWhatsapp {
     if (!notice) return;
     const { load } = notice;
     const etaAt = (await this.tripEta?.(tenantId, loadId)) ?? null;
+    const trackingCode = await this.trackingCodeOf(tenantId, loadId);
     for (const user of await this.store.listAccountUsersWithPhone(tenantId)) {
       await this.send(
         notice,
@@ -332,7 +345,7 @@ export class LoadPartyWhatsapp {
           vehicle_no: valueOr(load.vehicleNumber),
           origin: notice.origin,
           eta: formatReportingTime(etaAt),
-          tracking_code: TRACKING_CODE_PENDING,
+          tracking_code: trackingCode,
         },
         { once: true },
       );
@@ -354,7 +367,7 @@ export class LoadPartyWhatsapp {
         lr_no: valueOr(notice.load.elrNumber),
         vehicle_no: valueOr(notice.load.vehicleNumber),
         to_area: notice.destination,
-        tracking_code: TRACKING_CODE_PENDING,
+        tracking_code: await this.trackingCodeOf(tenantId, loadId),
       },
       { once: true },
     );
@@ -595,7 +608,7 @@ export class LoadPartyWhatsapp {
           rate: formatRupees(partner.partnerRate),
           reporting_time: reportingTime,
           driver_name: valueOr(load.driverName),
-          tracking_code: TRACKING_CODE_PENDING,
+          tracking_code: await this.trackingCodeOf(tenantId, loadId),
         },
         { once: true },
       );
@@ -625,7 +638,7 @@ export class LoadPartyWhatsapp {
         destination: notice.destination,
         vehicle_no: valueOr(load.vehicleNumber),
         reporting_time: reportingTime,
-        tracking_code: TRACKING_CODE_PENDING,
+        tracking_code: await this.trackingCodeOf(tenantId, loadId),
       },
       { once: true },
     );

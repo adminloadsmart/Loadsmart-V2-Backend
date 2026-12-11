@@ -118,3 +118,8 @@ export function formatChangedFields(changes: readonly LoadChange[]): string {
     )
     .join(', ');
 }
+
+/** The token in a public tracking link ("https://…/track/{token}"), or null. */
+export function trackingTokenOf(url: string | null): string | null {
+  return url?.match(/\/track\/([^/?#]+)/)?.[1] ?? null;
+}

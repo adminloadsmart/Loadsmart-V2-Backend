@@ -1,4 +1,5 @@
 import { ORG_ADMIN_ROLE } from './shared/constants/roles';
+import { trackingTokenOf } from './modules/messaging/integration/offer-formatting';
 import { istDateOf } from './modules/loads/verification/verification-rules';
 import {
   EMAIL_ATTACHMENT_LINK_EXPIRY_SECONDS,
@@ -701,6 +702,10 @@ export function buildContainer(dataSource: DataSource): Container {
     // LS_N_0080's {{eta}} and LS_N_0081's reminder time; none when tracking can't say.
     tripEta: async (tenantId, loadId) =>
       (await trackingClient.getTripEta(tenantId, loadId).catch(() => null))?.etaAt ?? null,
+    // Track truck buttons: the token of tracking's share link (…/track/{token}) — the trip's
+    // active link, or a new one.
+    trackingCode: async (tenantId, loadId) =>
+      trackingTokenOf(await trackingClient.getShareLinkUrl(tenantId, loadId)),
     linkFile: (fileKey) =>
       storage.service.getPresignedDownloadUrlForKey(fileKey, WHATSAPP_DOCUMENT_LINK_EXPIRY_SECONDS),
   });

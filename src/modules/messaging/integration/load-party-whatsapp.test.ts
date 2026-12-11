@@ -1,3 +1,4 @@
+import { trackingTokenOf } from './offer-formatting';
 import { describe, expect, it, vi } from 'vitest';
 import { LoadEntity } from '../../loads/entities/load.entity';
 import { LoadBidEntity } from '../../loads/bids/load-bid.entity';
@@ -966,5 +967,12 @@ describe('LoadPartyWhatsapp — bids to the shipper and "not chosen"', () => {
       ['LS_N_0109', 'partner-2'],
     ]);
     expect(requests[5].variables).toEqual({ from_area: 'Gurugram 122001', to_area: 'Ludhiana' });
+  });
+});
+
+describe('trackingTokenOf', () => {
+  it("takes the token of tracking's share link, and null without one", () => {
+    expect(trackingTokenOf('https://loadsmart.in/track/Ab12-_x?utm=1')).toBe('Ab12-_x');
+    expect(trackingTokenOf(null)).toBeNull();
   });
 });

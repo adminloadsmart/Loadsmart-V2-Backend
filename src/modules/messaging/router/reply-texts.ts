@@ -55,13 +55,6 @@ export const REPLY_TEXTS = {
   // LS_N_0129 — the reply wasn't a file that document takes.
   driverPhotoUnsupported: (loadRef: string) =>
     `${loadRef}: Please send a photo (JPG or PNG) or a PDF.`,
-  // CTA sheet: after the rate → "Thanks. We'll get back to you."
-  rateRecorded: (loadRef: string, rate: number) =>
-    `${loadRef}: ₹${rate.toLocaleString('en-IN')} noted. Thanks. We'll get back to you.`,
-  // A rate with no truck number yet — the bid can't be accepted without one, so ask for it
-  // (same ask as Accept: "Send the truck number if you have it.").
-  rateRecordedAskTruck: (loadRef: string, rate: number) =>
-    `${loadRef}: ₹${rate.toLocaleString('en-IN')} noted. Send the truck number if you have it.`,
   // CTA sheet: Accept (broker / transporter) → "Send the truck number if you have it."
   offerAccepted: (loadRef: string) => `${loadRef}: Done. Send the truck number if you have it.`,
   // CTA sheet: Reject → broker "Okay. We'll send you the next load."; own transporter
