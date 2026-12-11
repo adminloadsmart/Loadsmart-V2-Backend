@@ -119,7 +119,6 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
     options: enumOptions(PRODUCT_DIMENSION_UNITS, { m: 'm', cm: 'cm', ft: 'ft', in: 'in' }),
     aliases: ['scaleunit'],
   }),
-  // No Conversion Model column: road freight only (1:4000), set automatically with the sides.
   column('dimensions', 'Dimensions', 'text', 'Free text, up to 100 characters', '6 × 0.5 × 0.5 m', {
     aliases: ['dimension', 'size'],
   }),

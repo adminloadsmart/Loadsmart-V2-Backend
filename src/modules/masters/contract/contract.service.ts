@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
+import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../../shared/errors';
 import { paginate } from '../../../shared/utils/pagination';
 import { toIstDateString } from '../../../shared/utils/ist-time';
 import { buildCsv, CSV_EXPORT_MAX_ROWS, CsvColumn } from '../../../shared/utils/csv';
@@ -8,7 +8,11 @@ import { MasterUsageRepository } from '../masters.usage';
 import { MasterRecordSource } from '../transporter/transporter.types';
 import { TransporterContractEntity } from './entities/transporter-contract.entity';
 import { ContractRepository } from './contract.repository';
-import { CONTRACT_EXPIRING_WINDOW_DAYS, ContractDisplayStatus } from './contract.types';
+import {
+  CONTRACT_EXPIRING_WINDOW_DAYS,
+  ContractDisplayStatus,
+  sameTruckType,
+} from './contract.types';
 import {
   ContractLane,
   CreateContractInput,
@@ -61,6 +65,11 @@ export function toContractView(contract: TransporterContractEntity) {
 
 type ContractView = ReturnType<typeof toContractView>;
 
+/** A contract being checked against the lane rules; a restored old one has no truck type. */
+type ContractCandidate = Omit<CreateContractInput, 'truckType'> & {
+  truckType: TransporterContractEntity['truckType'];
+};
+
 /** Headers match the bulk-upload columns so an export can be edited and uploaded back. */
 const CONTRACT_EXPORT_COLUMNS: CsvColumn<ContractView>[] = [
   { header: 'transporterCode', value: (c) => c.transporter?.code },
@@ -70,6 +79,9 @@ const CONTRACT_EXPORT_COLUMNS: CsvColumn<ContractView>[] = [
   { header: 'sourceState', value: (c) => c.sourceState },
   { header: 'destinationCity', value: (c) => c.destinationCity },
   { header: 'destinationState', value: (c) => c.destinationState },
+  { header: 'truckBody', value: (c) => c.truckType?.bodyType },
+  { header: 'truckCapacityTons', value: (c) => c.truckType?.capacityTons },
+  { header: 'truckLengthFt', value: (c) => c.truckType?.lengthFt },
   { header: 'agreedRate', value: (c) => c.agreedRate },
   { header: 'billingUnit', value: (c) => c.billingUnit },
   { header: 'validFrom', value: (c) => c.validFrom },
@@ -88,9 +100,10 @@ const laneOf = (value: ContractLane): ContractLane => ({
 });
 
 /**
- * Settings → Masters → Contracts. A transporter's agreed rate and P-ranking on one lane, with a
- * share of business. Rules across contracts on the same lane with overlapping validity: one per
- * transporter, unique priority, and shares summing to at most 100% ("100% Target").
+ * Settings → Masters → Contracts. A transporter's agreed rate and P-ranking on one lane for one
+ * truck type, with a share of business. Rules across contracts on the same lane and truck type with
+ * overlapping validity: one per transporter, unique priority, and shares summing to at most 100%
+ * ("100% Target").
  */
 export class ContractService {
   constructor(
@@ -119,32 +132,33 @@ export class ContractService {
   /** Cross-contract lane rules — see the class comment. */
   private async assertLaneRules(
     tenantId: string,
-    candidate: CreateContractInput,
+    candidate: ContractCandidate,
     excludeId?: string,
   ) {
-    const overlapping = await this.repository.findOverlapping(
+    const onLane = await this.repository.findOverlapping(
       tenantId,
       laneOf(candidate),
       candidate.validFrom,
       candidate.validTo,
       excludeId,
     );
+    const overlapping = onLane.filter((c) => sameTruckType(c.truckType, candidate.truckType));
     const sameTransporter = overlapping.find((c) => c.transporterId === candidate.transporterId);
     if (sameTransporter)
       throw new ConflictError(
-        'This transporter already has a contract on this lane for an overlapping period',
+        'This transporter already has a contract on this lane and truck type for an overlapping period',
         { contractId: sameTransporter.id },
       );
     const samePriority = overlapping.find((c) => c.priority === candidate.priority);
     if (samePriority)
       throw new ConflictError(
-        `P${candidate.priority} on this lane is already held by ${samePriority.transporter?.name ?? 'another transporter'}`,
+        `P${candidate.priority} on this lane and truck type is already held by ${samePriority.transporter?.name ?? 'another transporter'}`,
         { contractId: samePriority.id },
       );
     const allocated = overlapping.reduce((sum, c) => sum + Number(c.sharePercentage ?? 0), 0);
     if (allocated + Number(candidate.sharePercentage ?? 0) > 100)
       throw new ConflictError(
-        `Share of business on this lane would exceed 100% — ${allocated}% is already allocated`,
+        `Share of business on this lane and truck type would exceed 100% — ${allocated}% is already allocated`,
         {
           allocatedSharePercentage: allocated,
           remainingSharePercentage: Math.max(0, 100 - allocated),
@@ -160,6 +174,7 @@ export class ContractService {
         tenantId,
         transporterId: input.transporterId,
         ...laneOf(input),
+        truckType: input.truckType,
         agreedRate: String(input.agreedRate),
         billingUnit: input.billingUnit,
         validFrom: input.validFrom,
@@ -217,11 +232,18 @@ export class ContractService {
   /** "Lane allocation (Mohali → Bhiwandi) · Existing carriers currently active on this lane: 2". */
   async laneAllocation(tenantId: string, input: LaneAllocationInput) {
     try {
-      const contracts = await this.repository.findActiveOnLane(
+      const onLane = await this.repository.findActiveOnLane(
         tenantId,
         laneOf(input),
         input.excludeContractId,
       );
+      // With a truck type picked, only the carriers sharing that lane + truck type.
+      const { truckBody, truckCapacityTons, truckLengthFt } = input;
+      const truck =
+        truckBody && truckCapacityTons && truckLengthFt
+          ? { bodyType: truckBody, capacityTons: truckCapacityTons, lengthFt: truckLengthFt }
+          : null;
+      const contracts = truck ? onLane.filter((c) => sameTruckType(c.truckType, truck)) : onLane;
       const allocated = contracts.reduce((sum, c) => sum + Number(c.sharePercentage ?? 0), 0);
       return {
         lane: laneOf(input),
@@ -247,7 +269,10 @@ export class ContractService {
     try {
       const existing = await this.repository.findById(tenantId, id);
       if (!existing) throw new NotFoundError(`Contract ${id} not found`);
+      const truckType = input.truckType ?? existing.truckType;
+      if (!truckType) throw new ValidationError('Select the truck type');
       const merged: CreateContractInput = {
+        truckType,
         transporterId: input.transporterId ?? existing.transporterId,
         sourceCity: input.sourceCity ?? existing.sourceCity,
         sourceState: input.sourceState ?? existing.sourceState,
@@ -274,6 +299,7 @@ export class ContractService {
       const updated = await this.repository.update(tenantId, id, {
         transporterId: merged.transporterId,
         ...laneOf(merged),
+        truckType: merged.truckType,
         agreedRate: String(merged.agreedRate),
         billingUnit: merged.billingUnit,
         validFrom: merged.validFrom,
@@ -334,6 +360,7 @@ export class ContractService {
         {
           transporterId: existing.transporterId,
           ...laneOf(existing),
+          truckType: existing.truckType,
           agreedRate: Number(existing.agreedRate),
           billingUnit: existing.billingUnit,
           validFrom: existing.validFrom,
@@ -374,6 +401,7 @@ export class ContractService {
       sourceState: contract.sourceState,
       destinationCity: contract.destinationCity,
       destinationState: contract.destinationState,
+      truckType: contract.truckType,
       agreedRate: contract.agreedRate,
       billingUnit: contract.billingUnit,
       validFrom: contract.validFrom,

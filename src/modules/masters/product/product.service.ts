@@ -3,13 +3,7 @@ import { ConflictError, NotFoundError, rethrow } from '../../../shared/errors';
 import { AuditService } from '../../audit/audit.service';
 import { ProductRepository, ProductWithCreator } from './product.repository';
 import { MasterUsageRepository } from '../masters.usage';
-import {
-  CFT_PER_CBM,
-  KG_PER_CBM,
-  METRES_PER_DIMENSION_UNIT,
-  ProductConversionModel,
-  ProductDimensionUnit,
-} from './product.types';
+import { CFT_PER_CBM, METRES_PER_DIMENSION_UNIT, ProductDimensionUnit } from './product.types';
 import { ProductEntity } from './entities/product.entity';
 import { buildCsv, CSV_EXPORT_MAX_ROWS, CsvColumn } from '../../../shared/utils/csv';
 import { CreateProductInput, ListProductsInput, UpdateProductInput } from './product.interface';
@@ -18,24 +12,20 @@ import { paginate } from '../../../shared/utils/pagination';
 const MOVED_WINDOW_MONTHS = 6;
 
 /**
- * "Total calculated volume" and "Volumetric weight" for the Add a Product drawer — L × W × H in the
- * chosen scale unit, converted to m³, times the conversion model's kg/m³ (surface 250, air 167).
- * Null unless all three dimensions are known. 12 × 2.4 × 2.5 m, surface → 72 m³ → 18,000 kg.
+ * "Total calculated volume" (CBM) for the Add a Product drawer — L × W × H in the chosen scale
+ * unit, converted to m³. Null unless all three dimensions are known. 12 × 2.4 × 2.5 m → 72 m³.
  */
-export function computeVolumetrics(dimensions: {
+export function computeVolume(dimensions: {
   length?: number | string | null;
   width?: number | string | null;
   height?: number | string | null;
   dimensionUnit?: ProductDimensionUnit | null;
-  conversionModel?: ProductConversionModel | null;
-}): { volumeCbm: string | null; volumetricWeightKg: string | null } {
+}): { volumeCbm: string | null } {
   const { length, width, height } = dimensions;
-  if (length == null || width == null || height == null)
-    return { volumeCbm: null, volumetricWeightKg: null };
+  if (length == null || width == null || height == null) return { volumeCbm: null };
   const metres = METRES_PER_DIMENSION_UNIT[dimensions.dimensionUnit ?? 'm'];
   const volume = Number(length) * Number(width) * Number(height) * metres ** 3;
-  const kgPerCbm = KG_PER_CBM[dimensions.conversionModel ?? 'surface_road'];
-  return { volumeCbm: volume.toFixed(3), volumetricWeightKg: (volume * kgPerCbm).toFixed(2) };
+  return { volumeCbm: volume.toFixed(3) };
 }
 
 /** A product as Settings → Products reads it: every column plus the creator's name, the cubic-feet
@@ -64,9 +54,7 @@ const PRODUCT_EXPORT_COLUMNS: CsvColumn<ReturnType<typeof toProductView>>[] = [
   { header: 'width', value: (p) => p.width },
   { header: 'height', value: (p) => p.height },
   { header: 'dimensionUnit', value: (p) => p.dimensionUnit },
-  { header: 'conversionModel', value: (p) => p.conversionModel },
   { header: 'volumeCbm', value: (p) => p.volumeCbm },
-  { header: 'volumetricWeightKg', value: (p) => p.volumetricWeightKg },
   { header: 'invoiceValue', value: (p) => p.invoiceValue },
   { header: 'standardRate', value: (p) => p.standardRate },
   {
@@ -114,8 +102,7 @@ export class ProductService {
           width: numericOrNull(input.width),
           height: numericOrNull(input.height),
           dimensionUnit: input.dimensionUnit ?? (input.length != null ? 'm' : null),
-          conversionModel: input.conversionModel ?? (input.length != null ? 'surface_road' : null),
-          ...computeVolumetrics(input),
+          ...computeVolume(input),
           status: 'active',
           createdBy: actorId,
         },
@@ -229,14 +216,13 @@ export class ProductService {
       if ('standardRate' in data)
         data.standardRate = data.standardRate == null ? null : String(data.standardRate);
       if ('weight' in data) data.weight = data.weight == null ? null : String(data.weight);
-      const dimensionKeys = ['length', 'width', 'height', 'dimensionUnit', 'conversionModel'];
+      const dimensionKeys = ['length', 'width', 'height', 'dimensionUnit'];
       if (dimensionKeys.some((key) => key in data)) {
         for (const key of ['length', 'width', 'height'])
           if (key in data) data[key] = data[key] == null ? null : String(data[key]);
         const merged = { ...existing, ...data } as ProductEntity;
         if (merged.length != null && !merged.dimensionUnit) data.dimensionUnit = 'm';
-        if (merged.length != null && !merged.conversionModel) data.conversionModel = 'surface_road';
-        Object.assign(data, computeVolumetrics({ ...merged, ...data } as ProductEntity));
+        Object.assign(data, computeVolume({ ...merged, ...data } as ProductEntity));
       }
       const result = await this.repository.update(
         tenantId,

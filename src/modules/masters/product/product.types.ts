@@ -50,14 +50,4 @@ export const METRES_PER_DIMENSION_UNIT: Record<ProductDimensionUnit, number> = {
   in: 0.0254,
 };
 
-/** "Conversion model" → chargeable kg per m³: surface 1:4000 ≈ 250 kg, express air 1:6000 ≈ 167 kg. */
-export const PRODUCT_CONVERSION_MODELS = ['surface_road', 'express_air'] as const;
-/** U39: what a product can be saved with now — Loadsmart moves goods by road, so the air model
- *  (1:6000) is no longer offered. `express_air` stays readable on products saved before. */
-export const PRODUCT_INPUT_CONVERSION_MODELS = ['surface_road'] as const;
-export type ProductConversionModel = (typeof PRODUCT_CONVERSION_MODELS)[number];
-export const KG_PER_CBM: Record<ProductConversionModel, number> = {
-  surface_road: 250,
-  express_air: 167,
-};
 export const CFT_PER_CBM = 35.3147;

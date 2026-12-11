@@ -328,6 +328,10 @@ export const loadPostingValidators = {
       pickupState: z.string().trim().min(1),
       dropCity: z.string().trim().min(1),
       dropState: z.string().trim().min(1),
+      /** The load's main truck: only contracts for that truck type are listed. */
+      truckBody: z.enum(TRANSPORTER_TRUCK_BODIES).optional(),
+      truckCapacityTons: z.coerce.number().positive().optional(),
+      truckLengthFt: z.string().trim().min(1).max(20).optional(),
     }),
   }),
   createContract: z.object({

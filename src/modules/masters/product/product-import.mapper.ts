@@ -24,7 +24,7 @@ export function buildProductImportSample(): Promise<Buffer> {
     columns: TEMPLATE_COLUMNS,
     notes: [
       'A product with the same name (any case) and HSN code as an earlier row, or an existing product, is reported and skipped.',
-      'Length, Width and Height together give the volumetric weight; fill all three or none.',
+      'Length, Width and Height together give the volume (CBM); fill all three or none.',
     ],
   });
 }

@@ -4,7 +4,6 @@ import { paginationQuery } from '../../../shared/validators/pagination';
 import {
   PRODUCT_CLASSIFICATIONS,
   PRODUCT_DIMENSION_UNITS,
-  PRODUCT_INPUT_CONVERSION_MODELS,
   PRODUCT_STATUSES,
 } from './product.types';
 import { archivedQuery } from '../../../shared/archive/archive-filter';
@@ -28,9 +27,6 @@ const fields = {
   width: z.number().positive().max(100000),
   height: z.number().positive().max(100000),
   dimensionUnit: z.enum(PRODUCT_DIMENSION_UNITS),
-  conversionModel: z.enum(PRODUCT_INPUT_CONVERSION_MODELS, {
-    message: 'Only Surface / Road (1:4000) — Loadsmart moves goods by road',
-  }),
   /** e.g. "Long Products" — Shipper Analytics' Business unit. */
   businessUnit: z.string().trim().min(1).max(80),
   notes: z.string().trim().max(2000),
@@ -39,8 +35,7 @@ const SIDES = ['length', 'width', 'height'] as const;
 const DIMENSIONS_TOGETHER = 'Enter length, width and height together — or leave all three blank';
 
 /**
- * U39 / U58: a product's size is all three sides or none — a length alone gives no volume (and
- * no volumetric weight). On an update, sending any side means sending all three (numbers, or all
+ * U39 / U58: a product's size is all three sides or none — a length alone gives no volume. On an update, sending any side means sending all three (numbers, or all
  * null to clear them). The error lands on each missing side, so an upload row names its columns.
  */
 function sidesTogether(data: Record<string, unknown>, ctx: z.RefinementCtx, update = false) {
@@ -96,7 +91,6 @@ export const productValidators = {
         width: fields.width.optional(),
         height: fields.height.optional(),
         dimensionUnit: fields.dimensionUnit.optional(),
-        conversionModel: fields.conversionModel.optional(),
         businessUnit: fields.businessUnit.optional(),
         notes: fields.notes.optional(),
         subItems: z.array(subItem).max(100).optional(),

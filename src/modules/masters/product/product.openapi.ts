@@ -152,7 +152,7 @@ export function registerProductOpenApi(registry: OpenAPIRegistry): void {
     operationId: 'masters.exportProducts',
     ...permissionGated(
       [MASTERS_WRITE],
-      'Products "Export CSV" — classification, dimensions, computed volume/volumetric weight and ' +
+      'Products "Export CSV" — classification, dimensions, computed volume (CBM) and ' +
         'moved (6 mo) tonnes. Same filters as the list.',
     ),
     request: { query: productValidators.export.shape.query },

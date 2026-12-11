@@ -1,11 +1,6 @@
 import { ArchivedFilter } from '../../../shared/archive/archive-filter';
 import { PaginationInput } from '../../../shared/utils/pagination';
-import {
-  ProductClassification,
-  ProductConversionModel,
-  ProductDimensionUnit,
-  ProductStatus,
-} from './product.types';
+import { ProductClassification, ProductDimensionUnit, ProductStatus } from './product.types';
 
 export interface ProductSubItemInput {
   name: string;
@@ -25,7 +20,6 @@ export interface CreateProductInput {
   width?: number;
   height?: number;
   dimensionUnit?: ProductDimensionUnit;
-  conversionModel?: ProductConversionModel;
   businessUnit?: string;
   notes?: string;
   subItems?: ProductSubItemInput[];
@@ -47,7 +41,6 @@ export interface UpdateProductInput {
   dimensionUnit?: ProductDimensionUnit | null;
   businessUnit?: string | null;
   notes?: string | null;
-  conversionModel?: ProductConversionModel | null;
   status?: ProductStatus;
   subItems?: {
     add?: ProductSubItemInput[];

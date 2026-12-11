@@ -6,6 +6,10 @@ import {
   topColumn,
 } from '../../../shared/import/columns';
 import { CONTRACT_BILLING_UNITS, CONTRACT_MAX_PRIORITY } from './contract.types';
+import {
+  TRANSPORTER_TRUCK_BODIES,
+  TRANSPORTER_TRUCK_BODY_LABELS,
+} from '../transporter/transporter-truck.constants';
 
 /**
  * The contract bulk-upload sheet — mirrors POST /masters/contracts (contractValidators.create),
@@ -37,6 +41,22 @@ export const TEMPLATE_COLUMNS: ImportColumn[] = [
   column('sourceState', 'Source State', 'text', 'Up to 100 characters', 'Maharashtra'),
   column('destinationCity', 'Destination City', 'text', 'Up to 100 characters', 'Delhi'),
   column('destinationState', 'Destination State', 'text', 'Up to 100 characters', 'Delhi'),
+  column(
+    'truckBody',
+    'Truck Body',
+    'enum',
+    'Open, Closed, Single axle, Multi axle or Triple axle',
+    'Multi axle',
+    { options: enumOptions(TRANSPORTER_TRUCK_BODIES, TRANSPORTER_TRUCK_BODY_LABELS) },
+  ),
+  column('truckCapacityTons', 'Truck Capacity (T)', 'number', 'Tonnes the body comes in', 18),
+  column(
+    'truckLengthFt',
+    'Truck Length (ft)',
+    'text',
+    'Feet as the truck type list has it, e.g. 32 or 8-10',
+    '32',
+  ),
   column('agreedRate', 'Agreed Rate (₹)', 'number', 'Amount in rupees, more than 0', 45000, {
     aliases: ['rate'],
   }),
