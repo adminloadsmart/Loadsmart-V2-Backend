@@ -311,6 +311,24 @@ export class LoadMemoService {
     if (clash) throw this.truckInUseError(load, vehicleNumber, clash);
   }
 
+  /** The driver half, by licence or mobile as it is typed. Only answers — LS_N_0108B goes when
+   *  the driver is actually named. */
+  async assertDriverFree(
+    load: LoadEntity,
+    driver: { licenceNumber?: string; mobile?: string },
+  ): Promise<void> {
+    const clash = await this.loadRepository.findOnRoadByDriverAnyTenant(driver, load.id);
+    if (!clash) return;
+    const { text, details } = this.clashWhere(load, clash);
+    const who = driver.mobile
+      ? `The driver with mobile ${driver.mobile}`
+      : `The driver with licence ${driver.licenceNumber}`;
+    throw new ConflictError(`${who} is already ${text}. Name a different driver.`, {
+      reason: NAME_DRIVER_REFUSALS.driverInUse,
+      ...details,
+    } satisfies NameDriverRefusalDetails);
+  }
+
   private truckInUseError(load: LoadEntity, vehicleNumber: string, clash: LoadEntity) {
     const { text, details } = this.clashWhere(load, clash);
     return new ConflictError(

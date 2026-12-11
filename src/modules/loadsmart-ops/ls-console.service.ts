@@ -60,6 +60,9 @@ const LIVE_STAGES: LoadStatus[] = [
   'in_transit_unloading',
   'reached_unloading',
 ];
+const isDelivered = (status: LoadStatus) =>
+  status === 'delivered_ok' || status === 'delivered_with_issues';
+
 /** A cancelled load's canceller as the console names it: the shipper, else Loadsmart. */
 function cancelledByOf(actor: StageActorType | null): 'shipper' | 'loadsmart' {
   return actor === 'shipper' ? 'shipper' : 'loadsmart';
@@ -184,8 +187,10 @@ export class LsConsoleService {
 
   /** New loads (nobody has claimed them), My loads
    *  with its eight stage filters, and Alerts (my loads with an open tracking alert). A Tracking
-   *  member sees New loads and their own; Super Admin sees every Tracking load, so their "mine"
-   *  is every load, claimed or not, and their Alerts every load with an open alert, claimed or not. `mine` / `unclaimed` are the older names for view=mine / view=new.
+   *  member sees New loads and their own; Super Admin sees every Tracking load: their "mine" is
+   *  every claimed load, and their Alerts every load with an open alert, claimed or not.
+   *  `undelivered` counts the "mine" loads not yet delivered (the console's sidebar badge).
+   *  `mine` / `unclaimed` are the older names for view=mine / view=new.
    *  Tracking sees carrier money only (moneyVisibility). */
   async trackingInbox(actor: PermissionHolder & { id: string }, query: TrackingInboxQuery) {
     const { mine, unclaimed, stage, ownerId, ...filter } = query;
@@ -204,7 +209,9 @@ export class LsConsoleService {
     );
     const signals = await this.consoleRepository.trackingSignals(rows, now);
     const isMine = (row: AllLoadsRow) =>
-      everyLoad ? !ownerId || row.trackingOwnerId === ownerId : row.trackingOwnerId === actor.id;
+      everyLoad
+        ? !!row.trackingOwnerId && (!ownerId || row.trackingOwnerId === ownerId)
+        : row.trackingOwnerId === actor.id;
     const hasAlert = (row: AllLoadsRow) => (signals.get(row.loadId)?.openAlerts ?? 0) > 0;
     const inAlerts = (row: AllLoadsRow) => hasAlert(row) && (everyLoad || isMine(row));
 
@@ -218,6 +225,7 @@ export class LsConsoleService {
     const counts = {
       new: rows.filter((row) => !row.trackingOwnerId).length,
       mine: myLoads.length,
+      undelivered: myLoads.filter((row) => !isDelivered(row.status)).length,
       alerts: everyLoad
         ? await this.consoleRepository.countAlertsOnLoadsmartLoads(['open', 'acknowledged'])
         : rows

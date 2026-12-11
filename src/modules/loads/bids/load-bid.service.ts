@@ -643,6 +643,31 @@ export class LoadBidService {
     });
   }
 
+  /** A new rate agreed on a call after Loadsmart's bid was accepted, before the memo is: the
+   *  awarded bid and the load's freight both move to it. */
+  async setAwardedRateFromCall(
+    tenantId: string,
+    actorId: string,
+    loadId: string,
+    rate: string,
+  ): Promise<void> {
+    const load = await this.assertLoad(tenantId, loadId);
+    const bid = load.awardedBidId
+      ? await this.bidRepository.findById(tenantId, loadId, load.awardedBidId)
+      : null;
+    if (load.status !== 'bids_received' || bid?.source !== 'loadsmart') {
+      throw new ConflictError("The rate can't change on this load any more");
+    }
+    await this.bidRepository.update(bid, {
+      rate,
+      rateHistory: [
+        ...(bid.rateHistory ?? []),
+        { at: this.now().toISOString(), by: actorId, kind: 'call_agreed', rate },
+      ] as never,
+    });
+    await this.loadRepository.update(tenantId, loadId, { freightValue: rate });
+  }
+
   listLiveLoadsmartBids(tenantId: string, loadId: string): Promise<LoadBidEntity[]> {
     return this.bidRepository.listLiveLoadsmart(tenantId, loadId);
   }

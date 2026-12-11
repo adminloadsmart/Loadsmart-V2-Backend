@@ -526,7 +526,7 @@ export class LoadsmartRepository {
   }
 
   /** Payables' queue (handover §8.1): loads on the original POD tracker. `new` is the ones nobody
-   *  has claimed, `mine` the member's own, `all` every load (Super Admin). Newest delivery last, so
+   *  has claimed, `mine` the member's own, `all` every claimed load (Super Admin). Newest delivery last, so
    *  the oldest wait first. */
   async payablesQueue(filter: PayablesQueueFilter) {
     const query = this.sourcings
@@ -540,8 +540,11 @@ export class LoadsmartRepository {
     if (filter.view === 'new') query.andWhere('s.payablesOwnerId IS NULL');
     if (filter.view === 'mine')
       query.andWhere('s.payablesOwnerId = :ownerId', { ownerId: filter.ownerId });
-    if (filter.view === 'all' && filter.memberId)
-      query.andWhere('s.payablesOwnerId = :memberId', { memberId: filter.memberId });
+    if (filter.view === 'all') {
+      query.andWhere('s.payablesOwnerId IS NOT NULL');
+      if (filter.memberId)
+        query.andWhere('s.payablesOwnerId = :memberId', { memberId: filter.memberId });
+    }
     if (filter.status?.length) {
       // An unclaimed load's status is `new`; it still counts as delivered with or without issues.
       const unclaimed = filter.status.flatMap((status) =>
@@ -583,40 +586,27 @@ export class LoadsmartRepository {
     };
   }
 
-  /** Loads on the original POD tracker: unclaimed, claimed by the member (or by anyone), and
-   *  all of them, for the queue's tabs. */
+  /** Loads on the original POD tracker, for the queue's tabs: unclaimed, and claimed by the
+   *  member (or by anyone); `unpaid` is the claimed ones whose carrier is not yet fully paid. */
   async payablesTabCounts(
     ownerId?: string,
-  ): Promise<{ new: number; claimed: number; all: number }> {
+  ): Promise<{ new: number; claimed: number; unpaid: number }> {
     const base = () =>
       this.sourcings
         .createQueryBuilder('s')
         .innerJoin(LsOriginalPodEntity, 'pod', 'pod.loadId = s.loadId');
-    const claimed = base();
-    if (ownerId) claimed.where('s.payablesOwnerId = :ownerId', { ownerId });
-    else claimed.where('s.payablesOwnerId IS NOT NULL');
-    const [fresh, mine, all] = await Promise.all([
+    const claimed = () =>
+      ownerId
+        ? base().where('s.payablesOwnerId = :ownerId', { ownerId })
+        : base().where('s.payablesOwnerId IS NOT NULL');
+    const [fresh, mine, unpaid] = await Promise.all([
       base().where('s.payablesOwnerId IS NULL').getCount(),
-      claimed.getCount(),
-      base().getCount(),
+      claimed().getCount(),
+      claimed()
+        .andWhere('(s.apStatus IS NULL OR s.apStatus != :paid)', { paid: 'carrier_fully_paid' })
+        .getCount(),
     ]);
-    return { new: fresh, claimed: mine, all };
-  }
-
-  /** Unclaimed loads split by whether the delivery had an issue. */
-  async payablesUnclaimedByIssue(): Promise<{ withIssues: number; withoutIssues: number }> {
-    const base = () =>
-      this.sourcings
-        .createQueryBuilder('s')
-        .innerJoin('s.load', 'l')
-        .innerJoin(LsOriginalPodEntity, 'pod', 'pod.loadId = s.loadId')
-        .leftJoin(LoadClaimEntity, 'claim', 'claim.loadId = s.loadId')
-        .where('s.payablesOwnerId IS NULL');
-    const [withIssues, all] = await Promise.all([
-      base().andWhere(HAS_DELIVERY_ISSUE).getCount(),
-      base().getCount(),
-    ]);
-    return { withIssues, withoutIssues: all - withIssues };
+    return { new: fresh, claimed: mine, unpaid };
   }
 
   countPendingBalanceRequests(): Promise<number> {

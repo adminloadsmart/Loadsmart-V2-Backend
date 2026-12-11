@@ -133,6 +133,18 @@ export class LoadsmartOpsController {
   // --- Placement console v2: truck, driver and memo ---
   placementChecklist = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementMemo.checklist(req.params.sourcingId));
+  placementTruckAvailability = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const { vehicleNumber } = req.validatedQuery as { vehicleNumber: string };
+    this.out(
+      req,
+      res,
+      await this.sourcing.assertTruckAvailable(req.params.sourcingId, vehicleNumber),
+    );
+  };
+  placementDriverAvailability = async (req: Request<LoadsmartRouteParams>, res: Response) => {
+    const driver = req.validatedQuery as { mobile?: string; licenceNumber?: string };
+    this.out(req, res, await this.sourcing.assertDriverAvailable(req.params.sourcingId, driver));
+  };
   placementAfterAcceptance = async (req: Request<LoadsmartRouteParams>, res: Response) =>
     this.out(req, res, await this.placementMemo.afterAcceptance(req.params.sourcingId));
   placementRemindBroker = async (req: Request<LoadsmartRouteParams>, res: Response) =>

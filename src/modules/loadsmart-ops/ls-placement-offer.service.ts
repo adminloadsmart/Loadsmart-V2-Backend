@@ -16,7 +16,7 @@ import { LsPlacementBiddingService } from './ls-placement-bidding.service';
 import { LsSourcingService } from './ls-sourcing.service';
 import type { LsStaffNotifier, StaffNotice } from './ls-staff-notifier';
 import { LoadsmartRepository } from './loadsmart.repository';
-import { tripToLoadRate } from './loadsmart-rules';
+import { effectiveMarginPercent, tripToLoadRate } from './loadsmart-rules';
 import { PlacementCallOutcome } from './placement-bidding';
 import {
   disputeOutcome,
@@ -105,6 +105,8 @@ export class LsPlacementOfferService extends LsServiceBase {
       | 'rejectBid'
       | 'answerCounter'
       | 'listLiveLoadsmartBids'
+      | 'setAwardedRateFromCall'
+      | 'releaseAwardAfterMemoRejected'
     >,
     private readonly bidding: LsPlacementBiddingService,
     now?: () => Date,
@@ -518,7 +520,16 @@ export class LsPlacementOfferService extends LsServiceBase {
         throw new ValidationError('Give the rate agreed on the call');
       }
       const acts = ['revised_rate', 'accepted_our_bid', 'rejected_our_bid'].includes(input.outcome);
-      const live = acts ? await this.liveLoadsmartBid(sourcing) : null;
+      // Once his acceptance is in, no bid is live: the outcome acts on the award and the memo.
+      const agreed = sourcing.status === 'won';
+      const changesAward = input.outcome === 'revised_rate' || input.outcome === 'rejected_our_bid';
+      if (agreed && changesAward && sourcing.load.status !== 'bids_received') {
+        throw new ConflictError('The shipper has already accepted the load memo');
+      }
+      if (agreed && input.outcome === 'revised_rate') {
+        await this.assertMemoCanBeReissued(sourcing);
+      }
+      const live = acts && !agreed ? await this.liveLoadsmartBid(sourcing) : null;
       let approvalId: string | undefined;
       if (input.outcome === 'revised_rate' && input.rate !== undefined) {
         const partnerBid = await this.partnerBidWithShipper(sourcing);
@@ -540,7 +551,9 @@ export class LsPlacementOfferService extends LsServiceBase {
         ...(input.callBackMinutes ? { callBackMinutes: input.callBackMinutes } : {}),
       });
 
-      if (live && input.outcome === 'revised_rate' && input.rate !== undefined) {
+      if (agreed && acts) {
+        await this.actOnAgreedLoad(actorId, sourcing, input, call.id, approvalId);
+      } else if (live && input.outcome === 'revised_rate' && input.rate !== undefined) {
         const loadRate = tripToLoadRate(
           input.rate,
           sourcing.load.freightType,
@@ -607,6 +620,87 @@ export class LsPlacementOfferService extends LsServiceBase {
       return { call };
     } catch (error) {
       rethrow(error, 'Failed to log the shipper call');
+    }
+  }
+
+  /** A new memo version carries the revised rate: checked before anything changes. */
+  private async assertMemoCanBeReissued(sourcing: LsSourcingEntity): Promise<void> {
+    const [latest] = await this.sourcingService.listMemos(sourcing.tenantId, sourcing.loadId);
+    if (latest?.status !== 'sent' && latest?.status !== 'expired') return;
+    const checks = await this.sourcingService.memoChecks(sourcing.tenantId, sourcing.loadId);
+    if (!checks.clear) {
+      throw new ConflictError('The truck and driver checks must pass before the rate changes', {
+        checks,
+      });
+    }
+  }
+
+  /** Log shipper call after he accepted the bid: a revised rate moves the price and confirms an
+   *  updated memo, "accepted" confirms the memo, "rejected" takes the truck off the load. With no
+   *  memo out yet, a revised rate goes on the memo still to be sent. */
+  private async actOnAgreedLoad(
+    actorId: string,
+    sourcing: LsSourcingEntity,
+    input: ShipperCallInput,
+    callId: string,
+    approvalId: string | undefined,
+  ): Promise<void> {
+    const { tenantId, loadId, load } = sourcing;
+    if (input.outcome === 'revised_rate' && input.rate !== undefined) {
+      const loadRate = tripToLoadRate(
+        input.rate,
+        load.freightType,
+        Number(load.plannedCapacityTonnes),
+      );
+      if (loadRate === null) {
+        throw new ValidationError('This load has no weight for a per-tonne rate');
+      }
+      await this.bids.setAwardedRateFromCall(tenantId, actorId, loadId, String(loadRate));
+      if (approvalId) await this.useApproval(approvalId);
+      await this.repository.updateSourcing(sourcing.id, {
+        shipperPrice: String(loadRate),
+        effectiveMarginPercent: String(
+          effectiveMarginPercent(loadRate, Number(sourcing.partnerRate)),
+        ),
+        callRate: String(loadRate),
+        callRateAt: this.now(),
+        callRateDisputedAt: null,
+      });
+      await this.step(sourcing, actorId, 'offer.call_agreed', 'LS_BID_WON', {
+        callId,
+        price: input.rate,
+        floorApprovalId: approvalId ?? null,
+      });
+      await this.notifyParties?.({
+        kind: 'call_rate_agreed',
+        tenantId,
+        loadId,
+        price: String(input.rate),
+        vehicleNumber: load.vehicleNumber,
+      });
+      await this.callRateInApp?.({ tenantId, loadId, price: String(input.rate) });
+      await this.sourcingService.answerMemoOnCall(actorId, sourcing, 'revised');
+    } else if (input.outcome === 'accepted_our_bid') {
+      await this.sourcingService.answerMemoOnCall(actorId, sourcing, 'accepted');
+    } else if (input.outcome === 'rejected_our_bid') {
+      const memoRejected = await this.sourcingService.answerMemoOnCall(
+        actorId,
+        sourcing,
+        'rejected',
+        input.notes?.slice(0, 500),
+      );
+      // Rejecting the memo releases the award by itself.
+      if (!memoRejected) {
+        await this.bids.releaseAwardAfterMemoRejected(tenantId, actorId, loadId, 'ls_team');
+      }
+      // The released bid is live again; he turned it down, so close it.
+      for (const bid of await this.bids.listLiveLoadsmartBids(tenantId, loadId)) {
+        await this.bids.rejectBid(tenantId, actorId, loadId, bid.id);
+      }
+      await this.step(sourcing, actorId, 'offer.rejected', 'LS_BID_SENT', {
+        by: 'placement_after_call',
+        callId,
+      });
     }
   }
 
@@ -900,11 +994,14 @@ export class LsPlacementOfferService extends LsServiceBase {
     return live;
   }
 
-  /** The broker bid behind Loadsmart's bid now with the shipper. */
+  /** The broker bid behind Loadsmart's bid now with the shipper, or the one he accepted. */
   private async partnerBidWithShipper(sourcing: LsSourcingEntity): Promise<LsPartnerBidEntity> {
-    const live = await this.liveLoadsmartBid(sourcing);
-    const partnerBid = live.lsPartnerBidId
-      ? await this.repository.partnerBids.findOneBy({ id: live.lsPartnerBidId })
+    const partnerBidId =
+      sourcing.status === 'won'
+        ? sourcing.partnerBidId
+        : (await this.liveLoadsmartBid(sourcing)).lsPartnerBidId;
+    const partnerBid = partnerBidId
+      ? await this.repository.partnerBids.findOneBy({ id: partnerBidId })
       : null;
     if (!partnerBid) throw new NotFoundError("The broker bid behind Loadsmart's bid is gone");
     return partnerBid;
