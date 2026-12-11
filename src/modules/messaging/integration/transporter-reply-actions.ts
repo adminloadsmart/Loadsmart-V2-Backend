@@ -381,23 +381,12 @@ export class TransporterReplyActions implements ReplyActions {
         rate,
         ...(truckNumber ? { vehicleNumber: truckNumber } : {}),
       });
-      // A revised rate on a bid that already has its truck needs nothing more.
-      const needsTruck =
-        !truckNumber &&
-        !(await this.bids.findLiveTransporterBid(offer.tenantId, offer.loadId, offer.transporterId))
-          ?.vehicleNumber;
-      if (needsTruck) {
-        return {
-          resolution: 'bid_recorded',
-          note: `rate ${rate}, truck to come`,
-          confirmationText: REPLY_TEXTS.rateRecordedAskTruck(offer.loadCode, rate),
-          asksFor: 'truck',
-        };
-      }
+      // BID-T4 (sent on the saved bid) is the only confirmation; a missing truck is asked for
+      // after the award (LS_N_0121).
       return {
         resolution: 'bid_recorded',
         note: truckNumber ? `rate ${rate}, truck ${truckNumber}` : `rate ${rate}`,
-        confirmationText: REPLY_TEXTS.rateRecorded(offer.loadCode, rate),
+        silent: true,
       };
     });
   }
@@ -531,6 +520,8 @@ export class TransporterReplyActions implements ReplyActions {
           return {
             resolution: 'bid_recorded',
             note: `reduced to ${rate}, ${result.reductionsLeft} reductions left`,
+            // BID-T4 confirms; without this the router adds its generic "Noted.".
+            silent: true,
           };
         case 'too_high':
           return {

@@ -365,8 +365,8 @@ export const ISSUE_TYPE_LABELS: Readonly<Record<string, string>> = {
   pilferage: 'Pilferage',
 };
 
-/** LS_N_0123's Track truck link ends in the trip's tracking code (loadsmart.in/track/{code}).
- *  The tracking team will supply the code; until then a fixed value keeps the button valid. */
+/** The Track truck link ends in the share link's token (loadsmart.in/track/{token}). This value
+ *  goes only when tracking can't give a link, so the button stays valid. */
 export const TRACKING_CODE_PENDING = 'pending';
 
 /** {{odc}} and {{note}} on the v2 transporter templates (load-flow spec, BID-T1 / LS_N_0120). */

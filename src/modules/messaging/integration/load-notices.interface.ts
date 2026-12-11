@@ -427,6 +427,10 @@ export type LoadNoticeReminderScheduler = (
 /** Tracking's projected arrival at the drop; null when it has none (LS_N_0080's {{eta}}). */
 export type TripEtaLookup = (tenantId: string, loadId: string) => Promise<Date | null>;
 
+/** The token of the load's public tracking link (…/track/{token}) — the value of every Track
+ *  truck button. Null when tracking can't give one. */
+export type TrackingCodeLookup = (tenantId: string, loadId: string) => Promise<string | null>;
+
 /** LS_N_0081's in-app reminder (load.add_receiver_reminder), raised when the WhatsApp one goes. */
 export type ReceiverReminderHook = (tenantId: string, loadId: string) => Promise<void>;
 

@@ -77,6 +77,7 @@ import {
   ReceiverContactGateway,
   ReceiverReminderHook,
   TripEtaLookup,
+  TrackingCodeLookup,
   MemoGateway,
   ShipperBidGateway,
   ShipperChargeGateway,
@@ -147,6 +148,7 @@ export interface MessagingModule {
     linkFile: FileLinker;
     /** Tracking's ETA at the drop (LS_N_0080, LS_N_0081). */
     tripEta?: TripEtaLookup;
+    trackingCode?: TrackingCodeLookup;
   }): LoadNotices;
   /** Sends loads posted on Loadsmart's board to the partners on their lane
    *  (LsSourcingService.setLoadBoardNotifier). */
@@ -317,7 +319,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
     createPlacementBrokerNotifier() {
       return new PlacementBrokerNotifier(outbound);
     },
-    createLoadNotices({ settings, linkFile, tripEta }) {
+    createLoadNotices({ settings, linkFile, tripEta, trackingCode }) {
       const schedules = createJobQueue(MESSAGING_QUEUES.schedules);
       const notices = new LoadPartyWhatsapp(
         new TypeormLoadNoticeStore(dataSource),
@@ -352,6 +354,7 @@ export function createMessagingModule(dataSource: DataSource): MessagingModule {
             jobId: `${LOAD_NOTICE_REMINDER_JOB_ID_PREFIX}${job.kind}-${job.loadId}${job.bidId ? `-${job.bidId}-${job.counteredAtMs ?? ''}` : ''}`,
           }),
         tripEta,
+        trackingCode,
       );
       return {
         onLoadEvent: notices.onLoadEvent,

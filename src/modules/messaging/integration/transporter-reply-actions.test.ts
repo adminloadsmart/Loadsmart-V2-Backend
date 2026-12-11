@@ -267,7 +267,7 @@ describe('TransporterReplyActions', () => {
     ]);
   });
 
-  it('Negotiate asks "Type your rate in ₹ and the truck number"; both in one message make one bid', async () => {
+  it('Negotiate on a set price opens the price form; a rate and truck make one bid', async () => {
     const offer = marketOffer();
     offers.offers = [offer];
     expect(await actions.applyOfferAction(context(offer), 'negotiate', inbound)).toMatchObject({
@@ -278,9 +278,9 @@ describe('TransporterReplyActions', () => {
     expect(offers.replies).toEqual(['recipient-A negotiating']);
     const outcome = await actions.applyRate(context(offer), 41000, 'PB10AB1234', inbound);
     expect(outcome).toMatchObject({ resolution: 'bid_recorded' });
-    expect(outcome.confirmationText).toBe(
-      "LOAD-0042: ₹41,000 noted. Thanks. We'll get back to you.",
-    );
+    // No free text: BID-T4, sent on the saved bid, confirms.
+    expect(outcome.silent).toBe(true);
+    expect(outcome.confirmationText).toBeUndefined();
     expect(bids.calls).toEqual(['bid load-1 rate=41000 truck=PB10AB1234']);
   });
 
