@@ -46,6 +46,7 @@ import type {
   DriverLicenceLookup,
   DriverOnRecord,
 } from '../core/tracking-source.hook';
+import type { BlacklistChecks } from '../../blacklist/blacklist.types';
 import { truckTypeDisplayLabel } from '../../masters/transporter/transporter-truck.constants';
 
 /** A sent memo past its hour is expired, whatever the row still says. */
@@ -86,6 +87,56 @@ export class LoadMemoService {
 
   setDriverAccountMatcher(matcher: DriverAccountMatcher): void {
     this.matchDriverAccount = matcher;
+  }
+
+  /** Super Admin → Blacklist: a matching truck or driver is refused wherever one is put on a load. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  /** Loadsmart ops: refuses a Loadsmart load whose placed broker has since been blacklisted. */
+  private assertCarrierClear?: (load: LoadEntity) => Promise<void>;
+
+  setCarrierCheck(check: (load: LoadEntity) => Promise<void>): void {
+    this.assertCarrierClear = check;
+  }
+
+  /** Blacklisting is allowed until Truck assigned, so what is already on the load is checked
+   *  again before its memo goes out or is accepted. */
+  private async assertStillClear(load: LoadEntity): Promise<void> {
+    await this.assertNotBlacklisted(load, load.vehicleNumber, {
+      licenceNumber: load.driverLicenceNumber,
+      mobile: load.driverNumber,
+      name: load.driverName,
+    });
+    if (isLoadsmartLoad(load)) await this.assertCarrierClear?.(load);
+  }
+
+  private async assertNotBlacklisted(
+    load: LoadEntity,
+    vehicleNumber: string | null | undefined,
+    driver?: { licenceNumber?: string | null; mobile?: string | null; name?: string | null },
+  ): Promise<void> {
+    if (vehicleNumber) {
+      await this.blacklist?.assertClear(
+        'truck',
+        { vehicles: [vehicleNumber] },
+        { step: 'truck', note: `Offered for load ${load.code}`, loadId: load.id },
+      );
+    }
+    if (driver?.licenceNumber || driver?.mobile) {
+      await this.blacklist?.assertClear(
+        'driver',
+        { dlNo: driver.licenceNumber, phones: [driver.mobile] },
+        {
+          step: 'driver',
+          note: `Named${driver.name ? ` as ${driver.name}` : ''} on load ${load.code}`,
+          loadId: load.id,
+        },
+      );
+    }
   }
 
   /** The driver already on file by licence or mobile (tracking-source.hook.ts
@@ -263,6 +314,7 @@ export class LoadMemoService {
     /** The sender is waiting for an answer: LS_N_0108B goes even if it went before. */
     answering = false,
   ): Promise<void> {
+    await this.assertNotBlacklisted(load, vehicleNumber, driver);
     const [truckClash, driverClash] = await Promise.all([
       this.loadRepository.findOnRoadByVehicleNumberAnyTenant(vehicleNumber, load.id),
       this.loadRepository.findOnRoadByDriverAnyTenant(driver, load.id),
@@ -304,6 +356,7 @@ export class LoadMemoService {
    * truck number, so a busy truck is refused at the bid rather than at the memo.
    */
   async assertTruckFree(load: LoadEntity, vehicleNumber: string): Promise<void> {
+    await this.assertNotBlacklisted(load, vehicleNumber);
     const clash = await this.loadRepository.findOnRoadByVehicleNumberAnyTenant(
       vehicleNumber,
       load.id,
@@ -317,6 +370,7 @@ export class LoadMemoService {
     load: LoadEntity,
     driver: { licenceNumber?: string; mobile?: string },
   ): Promise<void> {
+    await this.assertNotBlacklisted(load, null, driver);
     const clash = await this.loadRepository.findOnRoadByDriverAnyTenant(driver, load.id);
     if (!clash) return;
     const { text, details } = this.clashWhere(load, clash);
@@ -642,6 +696,7 @@ export class LoadMemoService {
     if (!load.driverName || !load.driverNumber) {
       throw new ConflictError('Name the driver before sending the load memo');
     }
+    await this.assertStillClear(load);
     const sentAt = this.now();
     const { values } = await this.settings.forLoad(load);
     const expiresAt =
@@ -863,6 +918,7 @@ export class LoadMemoService {
     try {
       const load = await this.assertMemoLoad(tenantId, loadId);
       const truck = vehicleNumber.replace(/\s+/g, '').toUpperCase();
+      await this.assertNotBlacklisted(load, truck);
       const clash = await this.loadRepository.findOnRoadByVehicleNumberAnyTenant(truck, load.id);
       if (clash) {
         throw new ConflictError(`Truck ${truck} is already on another active trip`, {
@@ -960,6 +1016,7 @@ export class LoadMemoService {
       const truck = input.vehicleNumber.replace(/\s+/g, '').toUpperCase();
       if (truck === load.vehicleNumber)
         throw new ConflictError('That is the truck on the load now');
+      await this.assertNotBlacklisted(load, truck);
       const clash = await this.loadRepository.findOnRoadByVehicleNumberAnyTenant(truck, load.id);
       if (clash) {
         throw new ConflictError(`Truck ${truck} is already on another active trip`, {
@@ -1419,6 +1476,7 @@ export class LoadMemoService {
         throw new ConflictError('The load memo has expired — send a fresh one');
       }
       if (status !== 'sent') throw new ConflictError(`The load memo is already ${status}`);
+      await this.assertStillClear(load);
 
       // The loading contact: what the shipper gave, else the memo's, else the loading point
       // master's. It is kept on the load (Truck assigned shows it) and printed on the memo.

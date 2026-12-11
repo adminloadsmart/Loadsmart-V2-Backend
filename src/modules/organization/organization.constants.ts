@@ -37,6 +37,8 @@ export const TENANT_ACCESSIBLE_STATUSES: readonly OrganizationStatus[] = [
   'pending',
   'partial_pending',
   'draft',
+  // Can still read their history; writes stay blocked (see TENANT_WRITE_ACCESSIBLE_STATUSES).
+  'blacklisted',
 ];
 
 export function isTenantAccessible(status: OrganizationStatus): boolean {

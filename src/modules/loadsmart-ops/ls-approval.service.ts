@@ -57,7 +57,10 @@ export class LsApprovalService {
           { search: `%${search}%` },
         );
       }
-      const orgs = await query.getMany();
+      // A blacklisted shipper's status keeps them out; a match on identity does too.
+      const found = await query.getMany();
+      const blocked = await this.postingService.blacklistedShippers(found.map((org) => org.id));
+      const orgs = found.filter((org) => !blocked.has(org.id));
       const lastLoads = orgs.length
         ? await this.dataSource
             .getRepository(LoadPostingEntity)
@@ -110,6 +113,8 @@ export class LsApprovalService {
         select: { id: true, status: true },
       });
       if (!org) throw new NotFoundError(`Shipper ${tenantId} not found`);
+      // Ahead of the approval check, so a blacklisted shipper is told why.
+      await this.postingService.assertShipperNotBlacklisted(tenantId, actor.id);
       if (org.status !== 'active') {
         throw new ConflictError('The shipper is not approved yet — they cannot have loads posted');
       }

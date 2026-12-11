@@ -78,6 +78,7 @@ import {
   PartnerReductionLimit,
 } from './loadsmart.interface';
 import { ResolvedSettings, SettingsReader } from '../settings/settings.types';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 const normalizePlate = (value: string) => value.replace(/\s+/g, '').toUpperCase();
 
@@ -753,6 +754,41 @@ export class LsSourcingService extends LsServiceBase {
     return offers;
   }
 
+  /** Super Admin → Blacklist: a matching broker can't bid or be placed. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  private async assertBrokerNotBlacklisted(
+    partner: { brokerId: string | null; phone: string; name: string },
+    load: { id: string; code: string },
+    actorId: string | null,
+    note: string,
+  ): Promise<void> {
+    await this.blacklist?.assertClear(
+      'broker',
+      await this.blacklist.brokerLookup(partner.brokerId, partner.phone),
+      { step: 'bid', note: `${note} by ${partner.name} on ${load.code}`, loadId: load.id, actorId },
+    );
+  }
+
+  /** Whether this partner matches the blacklist — to leave them off lists and sends. */
+  async isBrokerBlacklisted(partner: { brokerId: string | null; phone: string }): Promise<boolean> {
+    if (!this.blacklist) return false;
+    const lookup = await this.blacklist.brokerLookup(partner.brokerId, partner.phone);
+    return Boolean(await this.blacklist.find('broker', lookup));
+  }
+
+  /** The broker already on a won load — they may have been blacklisted since. */
+  assertPlacedBrokerClear = async (load: LoadEntity): Promise<void> => {
+    const sourcing = await this.repository.findSourcingByLoad(load.id);
+    if (!sourcing?.partnerId) return;
+    const partner = await this.repository.partners.findOneBy({ id: sourcing.partnerId });
+    if (partner) await this.assertBrokerNotBlacklisted(partner, load, null, 'Placement');
+  };
+
   private async savePartnerBid(
     actorId: string | null,
     sourcingId: string,
@@ -767,6 +803,9 @@ export class LsSourcingService extends LsServiceBase {
       if (!partner || partner.status !== 'active') throw new NotFoundError('Partner not found');
 
       const response = input.response ?? 'bid';
+      if (response === 'bid') {
+        await this.assertBrokerNotBlacklisted(partner, sourcing.load, actorId, 'Bid');
+      }
       const vehicleNumber = input.vehicleNumber ? normalizePlate(input.vehicleNumber) : null;
       // A broker's rate is always the total freight for the trip — never per tonne. It is kept in
       // the load's own basis (÷ tonnes on a per-tonne load), which every price rule reads.
@@ -1722,6 +1761,7 @@ export class LsSourcingService extends LsServiceBase {
       ) {
         throw new ValidationError('Add the DL front and back photos');
       }
+      await this.assertPlacedBrokerClear(sourcing.load);
       // A driver / truck that will be refused (on another live trip, licence and mobile of two
       // different drivers) is refused before the papers are stored.
       await this.memoService.precheckDriver(sourcing.tenantId, loadId, driver);

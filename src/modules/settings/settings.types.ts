@@ -28,6 +28,16 @@ export const DEFAULT_REASON_CODES = [
   { code: 'driver_dl_failed_check', label: 'Driver DL failed check' },
 ].map((reason) => ({ ...reason, active: true }));
 
+/** Why Super Admin blacklists someone (Settings → Reason Codes → Blacklisting). */
+export const DEFAULT_BLACKLIST_REASON_CODES = [
+  'Backed out after accepting',
+  'Documents did not match',
+  'Repeated short payments',
+  'Left the load',
+  'Fraud or fake documents',
+  'Other',
+];
+
 const reasonCodeSchema = z
   .object({
     code: z
@@ -91,6 +101,8 @@ const settingsShape = {
   invoiceTargetDays: z.number().int().min(0).max(30),
   /** Lost loads and rejections. */
   reasonCodes: z.array(reasonCodeSchema).min(1).max(100),
+  // Optional on save: the saved list is kept when left out.
+  blacklistReasonCodes: z.array(z.string().trim().min(1).max(100)).min(1).max(50).optional(),
 };
 
 function checkConsistency(
@@ -147,6 +159,7 @@ export const DEFAULT_SETTINGS: SettingsValues = {
   loadsmartGstStateCode: '03',
   invoiceTargetDays: 1,
   reasonCodes: DEFAULT_REASON_CODES,
+  blacklistReasonCodes: DEFAULT_BLACKLIST_REASON_CODES,
 };
 
 /** A stored version, read back. Settings added after a version was saved take today's default,

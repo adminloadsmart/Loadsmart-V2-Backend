@@ -50,6 +50,7 @@ import {
 } from './placement-bidding';
 import { positionInWords, ranksById } from './placement-ranking';
 import { ACTIVE_PLACEMENT_STATUSES, PlacementStatus } from './placement-status';
+import { WITHDRAWN_BID_NOTE } from './loadsmart.types';
 
 const BID_CLOSE_BEFORE_REPORTING_MS = 60 * 60 * 1000;
 /** Statuses where no Loadsmart bid is with the shipper — the close-soon alert's condition. */
@@ -655,10 +656,15 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
           : []
         ).map((master) => [master.id, master]),
       );
+      const withdrawn = await this.repository.partnerBids.findBy({
+        sourcingId,
+        status: 'withdrawn',
+      });
       // Everyone on the load: matched, added, bid, or sent the request.
       const extraIds = [
         ...new Set([
           ...bids.map((bid) => bid.partnerId),
+          ...withdrawn.map((bid) => bid.partnerId),
           ...recipients.map((row) => row.partnerId),
         ]),
       ].filter((id) => !matched.brokers.some((row) => row.partnerId === id));
@@ -799,6 +805,9 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
                 truckAskedAt: bid.truckAskedAt,
                 margin: margin ? { marginPercent: margin.percent, tone: margin.tone } : null,
               }
+            : null,
+          withdrawnNote: withdrawn.some((row) => row.partnerId === person.partnerId)
+            ? WITHDRAWN_BID_NOTE
             : null,
           lastCall: lastCall
             ? {

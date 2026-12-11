@@ -41,6 +41,7 @@ export interface BrokerDriverTotals {
   all: number;
   active: number;
   inactive: number;
+  blacklisted: number;
   verified: number;
   expiringIn30Days: number;
   needsAttention: number;
@@ -185,6 +186,7 @@ export class BrokerDriverRepository {
       `SELECT COUNT(*)::int AS "all",
               COUNT(*) FILTER (WHERE d.status = 'active')::int AS active,
               COUNT(*) FILTER (WHERE d.status = 'inactive')::int AS inactive,
+              COUNT(*) FILTER (WHERE d.status = 'blacklisted')::int AS blacklisted,
               COUNT(*) FILTER (
                 WHERE v.status = 'passed' AND (v.valid_until IS NULL OR v.valid_until >= current_date)
               )::int AS verified,
@@ -205,6 +207,7 @@ export class BrokerDriverRepository {
       all: r.all ?? 0,
       active: r.active ?? 0,
       inactive: r.inactive ?? 0,
+      blacklisted: r.blacklisted ?? 0,
       verified: r.verified ?? 0,
       expiringIn30Days: r.expiring ?? 0,
       needsAttention: r.attention ?? 0,

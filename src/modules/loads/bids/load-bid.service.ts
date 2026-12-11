@@ -55,6 +55,7 @@ import { DEFAULT_MIN_BID_STEP_RUPEES } from './reduction/bid-reduction.constants
 import { maxAllowedRate, reductionsLeft } from './reduction/bid-reduction.rules';
 import { LoadPartyNotifier } from '../utils/load-party-notifier.interface';
 import { LoadVerificationEntity } from '../verification/load-verification.entity';
+import type { BlacklistChecks } from '../../blacklist/blacklist.types';
 
 const normalizePlate = (value: string) => value.replace(/\s+/g, '').toUpperCase();
 
@@ -366,7 +367,19 @@ export class LoadBidService {
     };
   }
 
+  /** Super Admin → Blacklist: a matching truck is refused, whoever offers it. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
   private async assertTruckFree(load: LoadEntity, vehicleNumber: string): Promise<void> {
+    await this.blacklist?.assertClear(
+      'truck',
+      { vehicles: [vehicleNumber] },
+      { step: 'truck', note: `Offered for load ${load.code}`, loadId: load.id },
+    );
     const clash = await this.loadRepository.findActiveByVehicleNumber(
       load.tenantId,
       vehicleNumber,

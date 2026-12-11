@@ -81,6 +81,9 @@ import { LoadMemoEntity } from '../modules/loads/memo/load-memo.entity';
 import { LoadCallEntity } from '../modules/loads/calls/load-call.entity';
 import { LoadVerificationEntity } from '../modules/loads/verification/load-verification.entity';
 import { LsPartnerEntity } from '../modules/loadsmart-ops/entities/ls-partner.entity';
+import { BlacklistEntryEntity } from '../modules/blacklist/entities/blacklist-entry.entity';
+import { BlacklistIdentifierEntity } from '../modules/blacklist/entities/blacklist-identifier.entity';
+import { BlacklistCatchEntity } from '../modules/blacklist/entities/blacklist-catch.entity';
 import { LsPartnerLaneEntity } from '../modules/loadsmart-ops/entities/ls-partner-lane.entity';
 import { LsCreditNoteEntity } from '../modules/loadsmart-ops/entities/ls-credit-note.entity';
 import { LsReceiptEntity } from '../modules/loadsmart-ops/entities/ls-receipt.entity';
@@ -274,6 +277,9 @@ export const AppDataSource = new DataSource({
     SettingsVersionEntity,
     // demo-requests module (landing page "Book a Demo")
     DemoRequestEntity,
+    BlacklistEntryEntity,
+    BlacklistIdentifierEntity,
+    BlacklistCatchEntity,
   ], // every new module adds its entity here
   // __dirname-relative + dual-ext so this resolves correctly both under ts-node (dev,
   // __dirname = src/db, matches the .ts source migrations) and compiled node (deploy,

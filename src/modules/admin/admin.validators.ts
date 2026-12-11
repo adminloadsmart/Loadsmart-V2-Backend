@@ -101,7 +101,8 @@ export const adminValidators = {
   updateOrganization: z.object({
     params: organizationParams,
     body: z.object({
-      status: z.enum(ORGANIZATION_STATUSES),
+      // 'blacklisted' is set and cleared only by the Blacklist screen.
+      status: z.enum(ORGANIZATION_STATUSES).exclude(['blacklisted']),
       reason: z.string().min(1),
     }),
   }),

@@ -21,6 +21,7 @@ import {
 } from '../loads/verification/load-verification.service';
 import { LoadsmartRepository } from './loadsmart.repository';
 import { LsServiceBase } from './ls-base';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 /** Up to which stage Tracking may change the truck (Scope of Work open question 6, default):
  *  until Loaded. A change after that (an accident on the way) is parked. */
@@ -157,6 +158,13 @@ export class LsTrackingEditService extends LsServiceBase {
     };
   }
 
+  /** Super Admin → Blacklist. The truck check is memoService.assertTruckFree's. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
   /** Change truck: the new truck must be free and pass VAHAN (VAHAN unreachable doesn't stop it —
    *  the check runs again later, as for a bid). No new memo; the shipper is notified. */
   async changeTruck(actorId: string, loadId: string, vehicleNumber: string) {
@@ -219,6 +227,16 @@ export class LsTrackingEditService extends LsServiceBase {
       if (load.driverNumber === input.phone && (!input.name || input.name === load.driverName)) {
         throw new ConflictError('This number is already on the load');
       }
+      await this.blacklist?.assertClear(
+        'driver',
+        { phones: [input.phone] },
+        {
+          step: 'driver',
+          note: `Named${input.name ? ` as ${input.name}` : ''} on load ${load.code}`,
+          loadId,
+          actorId,
+        },
+      );
       const account = await this.matchDriverAccount(input.phone);
       const next = {
         driverNumber: input.phone,

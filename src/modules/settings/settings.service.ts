@@ -97,7 +97,12 @@ export class SettingsService implements SettingsReader {
           `Settings were changed since you opened them (now version ${latestVersion}) — reload and try again`,
         );
       }
-      const settings = input.settings;
+      const settings = {
+        ...input.settings,
+        blacklistReasonCodes:
+          input.settings.blacklistReasonCodes ??
+          (latest ? parseStoredSettings(latest.settings) : DEFAULT_SETTINGS).blacklistReasonCodes,
+      };
       let saved: SettingsVersionEntity;
       try {
         saved = await this.repository.create(

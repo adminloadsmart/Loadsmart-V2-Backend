@@ -133,6 +133,7 @@ import { NotificationsGatewayLocal as MaintenanceNotificationsGatewayLocal } fro
 import { FleetGatewayLocal as MaintenanceFleetGatewayLocal } from './modules/maintenance/gateways/fleet.gateway.local';
 import { TyreSetupGatewayLocal } from './modules/maintenance/gateways/tyre-setup.gateway.local';
 import { StorageGatewayLocal as MaintenanceStorageGatewayLocal } from './modules/maintenance/gateways/storage.gateway.local';
+import { createBlacklistModule } from './modules/blacklist';
 
 export type MountedRouter =
   | { path: string; router: Router; scope: 'tenant' }
@@ -459,7 +460,7 @@ export function buildContainer(dataSource: DataSource): Container {
   } = {};
   const loadAlertResolvers = createLoadAlertResolvers(
     notifications.loadAlertRepository,
-    (tenantId, target) => assignmentComplianceService.check(tenantId, target),
+    (tenantId, target) => assignmentComplianceService.check(tenantId, target, false),
     trackingClient,
     // LS_N_0027 — the origin / destination / rest stop / toll plaza geofences a halt is expected in.
     createHaltGeofences(new GeofenceRepository(dataSource)),
@@ -924,6 +925,22 @@ export function buildContainer(dataSource: DataSource): Container {
   loads.protectedRouter.use(messaging.shipperSentLogRouter);
   // Super Admin → Settings on the ops console: /loadsmart-ops/settings.
   loadsmart.opsRouter.use('/settings', settings.router);
+
+  // Super Admin → Blacklist (/loadsmart-ops/blacklist), and its one match check handed to every
+  // sign-up, posting, bid, truck and driver step.
+  const blacklist = createBlacklistModule(dataSource, {
+    auditService: audit.service,
+    settings: settings.service,
+    vehicleRegistry: ulipClient,
+  });
+  loadsmart.opsRouter.use('/blacklist', blacklist.router);
+  loads.setBlacklist(blacklist.guard);
+  loadsmart.setBlacklist(blacklist.guard);
+  assignmentComplianceService.setBlacklist(blacklist.guard);
+  driver.driverService.setBlacklist(blacklist.guard);
+  auth.service.setBlacklist(blacklist.guard);
+  auth.tenancyGateway.setBlacklist(blacklist.guard);
+  admin.service.setBlacklist(blacklist.guard);
 
   // Geofences — CRUD here; the inside/outside check runs in the tracking service, which reports
   // enter/exit on its tracking.events stream.

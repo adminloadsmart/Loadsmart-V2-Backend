@@ -39,6 +39,7 @@ export class BrokerRepository {
       .addSelect(`COUNT(*) FILTER (WHERE b.status = 'awaiting_approval')::int`, 'awaiting_approval')
       .addSelect(`COUNT(*) FILTER (WHERE b.status = 'on_hold')::int`, 'on_hold')
       .addSelect(`COUNT(*) FILTER (WHERE b.status = 'rejected')::int`, 'rejected')
+      .addSelect(`COUNT(*) FILTER (WHERE b.status = 'blacklisted')::int`, 'blacklisted')
       .addSelect('COUNT(*) FILTER (WHERE b.loads_last_30_days > 0)::int', 'withLoads')
       .addSelect('COALESCE(SUM(b.pending_original_pods), 0)::int', 'pods')
       .addSelect('COUNT(*) FILTER (WHERE b.pending_original_pods > 0)::int', 'podBrokers')
@@ -52,6 +53,7 @@ export class BrokerRepository {
         awaiting_approval: r.awaiting_approval ?? 0,
         on_hold: r.on_hold ?? 0,
         rejected: r.rejected ?? 0,
+        blacklisted: r.blacklisted ?? 0,
       },
       withLoadsLast30Days: r.withLoads ?? 0,
       pendingOriginalPods: r.pods ?? 0,

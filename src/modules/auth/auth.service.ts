@@ -11,6 +11,7 @@ import {
   ServiceUnavailableError,
   ValidationError,
   rethrow,
+  BlacklistedError,
 } from '../../shared/errors';
 import { AuthenticatedUser } from '../../shared/middleware/request.types';
 import { signToken, hashToken } from '../../shared/utils/token';
@@ -100,6 +101,7 @@ import { OrganizationEntity } from '../organization/entities/organization.entity
 import { joinCapabilities } from '../notifications/capability-wording';
 import type { AccessRemovedContext } from '../notifications/catalog/notification-catalog';
 import { NotificationTriggers } from '../notifications/notifications.interface';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 // Threaded through issueTokenPairForUser/buildAuthSession/issueTokenPair.
 type DeviceContext = {
@@ -1729,6 +1731,7 @@ export class AuthService {
 
     if (tenantId) {
       const current = await this.organizationService.getOrganizationStatus(tenantId);
+      this.assertOrganizationNotBlacklisted(current.status);
       if (!isTenantAccessible(current.status)) {
         throw new AuthorizationError(
           `Organization is ${humanizeStatus(current.status)} and cannot be updated`,
@@ -1823,6 +1826,7 @@ export class AuthService {
     }
 
     const current = await this.organizationService.getOrganizationStatus(user.tenantId);
+    this.assertOrganizationNotBlacklisted(current.status);
     if (!isTenantAccessible(current.status)) {
       throw new AuthorizationError(
         `Organization is ${humanizeStatus(current.status)} and cannot be updated`,
@@ -2025,12 +2029,26 @@ export class AuthService {
     return response;
   }
 
+  /** Super Admin → Blacklist: a sign-up that matches is marked in the Verification queue. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  /** A blacklisted organization can read its history but can't redo its application. */
+  private assertOrganizationNotBlacklisted(status: string): void {
+    if (status === 'blacklisted')
+      throw new BlacklistedError('Blacklisted: this account is blocked');
+  }
+
   async submitOrganization(user: AuthenticatedUser, input: SubmitOrganizationInput) {
     if (!user.tenantId) {
       throw new AuthorizationError('Missing organization context');
     }
 
     const current = await this.organizationService.getOrganizationStatus(user.tenantId);
+    this.assertOrganizationNotBlacklisted(current.status);
     if (!isTenantAccessible(current.status)) {
       throw new AuthorizationError(
         `Organization is ${humanizeStatus(current.status)} and cannot be updated`,
@@ -2124,6 +2142,14 @@ export class AuthService {
           documents,
         ),
       };
+    });
+
+    // The application still lands in the queue; the match is logged and Approve is refused there.
+    await this.blacklist?.check('shipper', await this.blacklist.shipperLookup(user.tenantId), {
+      step: 'signup',
+      note: `New sign-up as “${organizationDisplayName(submitted)}”`,
+      applicationId: user.tenantId,
+      actorId: user.id,
     });
 
     // After commit, so the notification never references a submission that rolled back. First

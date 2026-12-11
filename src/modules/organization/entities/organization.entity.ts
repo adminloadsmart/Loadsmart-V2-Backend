@@ -22,6 +22,7 @@ export const ORGANIZATION_STATUSES = [
   'partial_pending',
   'draft',
   'suspended',
+  'blacklisted',
 ] as const;
 export type OrganizationStatus = (typeof ORGANIZATION_STATUSES)[number];
 

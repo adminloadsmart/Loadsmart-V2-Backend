@@ -93,6 +93,7 @@ import { LoadStageHook } from './utils/load.interface';
 import { LoadPostingHooks } from './load-posting/utils/load-posting.interface';
 import { VehicleRegistryClient } from './utils/load-verification.interface';
 import { SettingsReader } from '../settings/settings.types';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 export function createLoadsModule(
   dataSource: DataSource,
@@ -448,6 +449,14 @@ export function createLoadsModule(
   );
 
   return {
+    /** Hands the blacklist check to every step here that puts a truck or driver on a load, adds
+     *  a driver or posts a load (composition-root.ts). */
+    setBlacklist: (blacklist: BlacklistChecks) => {
+      loadMemoService.setBlacklist(blacklist);
+      loadBidService.setBlacklist(blacklist);
+      brokerDriverService.setBlacklist(blacklist);
+      loadPosting.postingService.setBlacklist(blacklist);
+    },
     requisitionService,
     loadService,
     loadStageService,

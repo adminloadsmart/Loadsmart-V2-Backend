@@ -1,4 +1,5 @@
-import { AuthorizationError } from '../errors';
+import { AuthorizationError, BlacklistedError } from '../errors';
+import type { BlacklistChecks } from '../../modules/blacklist/blacklist.types';
 import { humanizeStatus } from '../utils/humanize';
 import { OrganizationService } from '../../modules/organization/organization.service';
 import {
@@ -32,8 +33,16 @@ function isWriteApprovalExempt(method: string, path: string): boolean {
   );
 }
 
+const POST_LOAD_PATH = new RegExp(`^${API_VERSION_PREFIX}/loads/post/?$`);
+
 export class TenancyGatewayLocal implements TenancyGateway {
+  private blacklist?: BlacklistChecks;
+
   constructor(private readonly organizationService: OrganizationService) {}
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
 
   async assertTenantActive(tenantId: string, method: string, path: string): Promise<void> {
     const organization = await this.organizationService.getOrganizationStatus(tenantId);
@@ -49,6 +58,17 @@ export class TenancyGatewayLocal implements TenancyGateway {
       !isWriteApprovalExempt(method, path) &&
       !isTenantWriteAccessible(organization.status)
     ) {
+      if (organization.status === 'blacklisted') {
+        // Posting a load is logged on their entry, with its reason.
+        if (method === 'POST' && POST_LOAD_PATH.test(path)) {
+          await this.blacklist?.assertClear(
+            'shipper',
+            await this.blacklist.shipperLookup(tenantId),
+            { step: 'post_load', note: 'The shipper tried to post a load' },
+          );
+        }
+        throw new BlacklistedError('Blacklisted: your organization cannot make changes');
+      }
       throw new AuthorizationError(
         `Organization is ${humanizeStatus(organization.status)} and cannot make changes until it is approved`,
         { reason: 'ORGANIZATION_NOT_APPROVED', status: organization.status },

@@ -43,6 +43,7 @@ import {
   NotFoundError,
   rethrow,
   ValidationError,
+  BlacklistedError,
 } from '../../shared/errors';
 import {
   ORG_ADMIN_ROLE,
@@ -68,6 +69,7 @@ import {
 } from './utils/admin.interface';
 import { CreateStaffInput, UpdateStaffInput } from '../auth/auth.types';
 import { NotificationTriggers } from '../notifications/notifications.interface';
+import type { BlacklistChecks, BlacklistHit } from '../blacklist/blacklist.types';
 
 /** Whole-queue KYC authority: the platform admin, or an Admin-team member (KYC_OVERSEE) — sees
  *  every organization and may act on any of them in any capacity. Everyone else is scoped to
@@ -83,6 +85,9 @@ export function skipsPhysicalKyc(
   return organization.referralCodeId !== null;
 }
 
+const blacklistMatchOf = (hit: BlacklistHit | undefined) =>
+  hit ? { reasonCode: hit.reasonCode, matchedOn: hit.matchedOn } : null;
+
 export class AdminService {
   constructor(
     private readonly organizationService: OrganizationService,
@@ -97,6 +102,29 @@ export class AdminService {
     private readonly notificationTriggers: NotificationTriggers,
   ) {}
 
+  /** Super Admin → Blacklist. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  /** A matching application can only be denied. */
+  private async assertNotBlacklisted(organizationId: string, actorId: string): Promise<void> {
+    await this.blacklist?.assertClear(
+      'shipper',
+      await this.blacklist.shipperLookup(organizationId),
+      { step: 'signup', note: 'Approval was stopped', applicationId: organizationId, actorId },
+    );
+  }
+
+  /** A blacklisted organization's status changes only by lifting the blacklist. */
+  private assertStatusNotBlacklisted(status: string): void {
+    if (status === 'blacklisted') {
+      throw new BlacklistedError('Blacklisted: lift the blacklist before changing this account');
+    }
+  }
+
   /** platform_admin gets every org, unfiltered. A KYC reviewer (Approval/Admin team) only ever sees
    *  orgs assigned to them — as online verifier, or as physical agent once handed over (see
    *  assertOrgAccessible's doc comment for the single-org equivalent of this same rule). */
@@ -105,7 +133,8 @@ export class AdminService {
       const scoped = { ...input, ...this.reviewerScopeFilter(actingUser) };
       const { items, total } = await this.organizationService.listOrganizations(scoped);
       const organizationIds = items.map((organization) => organization.id);
-      const [trails, orgAdminNames, documents] = await Promise.all([
+      const [matches, trails, orgAdminNames, documents] = await Promise.all([
+        this.blacklist?.shipperMatches(organizationIds),
         this.organizationJourneyStageService.getTrails(organizationIds),
         this.getOrgAdminNames(organizationIds),
         this.organizationDocumentService.listByOrganizations(organizationIds),
@@ -119,6 +148,7 @@ export class AdminService {
             documents.filter((document) => document.organizationId === organization.id),
           ),
           journeyStageHistory: trails.get(organization.id) ?? [],
+          blacklistMatch: blacklistMatchOf(matches?.get(organization.id)),
         })),
         total,
         input,
@@ -146,6 +176,7 @@ export class AdminService {
       const organization = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, organization);
 
+      const matches = await this.blacklist?.shipperMatches([organizationId]);
       const [documents, journeyStageHistory, orgAdmin] = await Promise.all([
         this.organizationDocumentService.listByOrganization(organizationId),
         this.organizationJourneyStageService.getTrail(organizationId),
@@ -164,6 +195,7 @@ export class AdminService {
         orgAdminName: orgAdmin?.fullName || organization.orgAdminName,
         orgAdminPhone: orgAdmin?.phoneNumber ?? null,
         orgAdminEmail: orgAdmin?.email ?? null,
+        blacklistMatch: blacklistMatchOf(matches?.get(organizationId)),
         govResult: govResultOf(documents, this.legalNameOf(organization)),
         documents: documents.map((document) =>
           this.toAdminDocument(document, this.legalNameOf(organization)),
@@ -358,6 +390,7 @@ export class AdminService {
     try {
       const before = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, before);
+      this.assertStatusNotBlacklisted(before.status);
 
       const organization = await this.organizationService.updateOrganization(organizationId, {
         status: input.status,
@@ -707,6 +740,7 @@ export class AdminService {
       const organization = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, organization, 'physical');
       this.assertPhysicalKycRequired(organization);
+      await this.assertNotBlacklisted(organizationId, actingUser.id);
       if (!organization.onlineKycCompletedAt) {
         throw new ValidationError('Cannot approve physical KYC before online KYC is completed');
       }
@@ -757,6 +791,8 @@ export class AdminService {
       if (missing.length) {
         throw new ValidationError(`Cannot approve: assign ${missing.join(' and ')} first`);
       }
+      this.assertStatusNotBlacklisted(organization.status);
+      await this.assertNotBlacklisted(organizationId, actingUser.id);
       await this.assertDocumentsVerified(organizationId);
       // A shipper who signed up with a referral code skips physical KYC (no field agent, no visit).
       if (!skipsPhysicalKyc(organization) && !organization.physicalKycApprovedAt) {
@@ -934,6 +970,7 @@ export class AdminService {
     try {
       const existing = await this.organizationService.getOrganizationStatus(organizationId);
       this.assertOrgAccessible(actingUser, existing, capacity);
+      this.assertStatusNotBlacklisted(existing.status);
 
       await this.organizationService.updateOrganization(organizationId, {
         status: 'rejected',

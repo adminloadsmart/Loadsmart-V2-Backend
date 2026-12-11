@@ -5,6 +5,7 @@ import { VehicleDocumentEntity } from '../../masters/vehicle/entities/vehicle-do
 import { resolveDocumentStatus } from '../../masters/vehicle/vehicle.service';
 import { VEHICLE_DOCUMENT_TYPES_WITH_EXPIRY } from '../../masters/vehicle/vehicle.type';
 import { DOCUMENT_TYPE_LABELS } from '../../masters/vehicle/vehicle.constants';
+import type { BlacklistChecks } from '../../blacklist/blacklist.types';
 import { DriverTenantRelationEntity } from '../../driver/entities/driver-tenant-relation.entity';
 import type { AssignmentBlockedEvent } from '../../notifications/notifications.interface';
 import {
@@ -61,9 +62,36 @@ export class AssignmentComplianceService {
     this.driverRelations = dataSource.getRepository(DriverTenantRelationEntity);
   }
 
-  async check(tenantId: string, target: AssignmentTarget): Promise<AssignmentCompliance> {
+  /** Super Admin → Blacklist: a matching truck or driver can't be assigned at all. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  async check(
+    tenantId: string,
+    target: AssignmentTarget,
+    /** False when only re-reading the documents (an alert checking for a renewal). */
+    assigning = true,
+  ): Promise<AssignmentCompliance> {
     const vehicle = await this.findVehicle(tenantId, target);
     const relation = await this.findDriverRelation(tenantId, target);
+    if (assigning) {
+      await this.blacklist?.assertClear(
+        'truck',
+        { vehicles: [vehicle?.registrationNumber ?? target.vehicleNumber] },
+        { step: 'truck', note: "Assigned on a shipper's load" },
+      );
+      await this.blacklist?.assertClear(
+        'driver',
+        {
+          dlNo: relation?.driver.licenseNumber,
+          phones: [relation?.driver.phoneNumber ?? target.driverPhone],
+        },
+        { step: 'driver', note: "Assigned on a shipper's load" },
+      );
+    }
 
     const warnings = expiredVehicleDocuments(vehicle?.documents ?? []);
 

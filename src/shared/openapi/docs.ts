@@ -17,6 +17,7 @@ import { registerLoadPostingOpenApi } from '../../modules/loads/load-posting/loa
 import { registerLoadDocumentOpenApi } from '../../modules/loads/documents/load-document.openapi';
 import { registerLoadsmartOpenApi } from '../../modules/loadsmart-ops/loadsmart.openapi';
 import { registerSettingsOpenApi } from '../../modules/settings/settings.openapi';
+import { registerBlacklistOpenApi } from '../../modules/blacklist/blacklist.openapi';
 import { registerSentLogOpenApi } from '../../modules/messaging/sent-log/sent-log.openapi';
 import { registerLoadCallOpenApi } from '../../modules/loads/calls/load-call.openapi';
 import { registerBrokerOpenApi } from '../../modules/brokers/broker.openapi';
@@ -68,6 +69,7 @@ function getOpenApiDocument() {
     registerLoadDocumentOpenApi(registry);
     registerLoadsmartOpenApi(registry);
     registerSettingsOpenApi(registry);
+    registerBlacklistOpenApi(registry);
     registerSentLogOpenApi(registry);
     registerLoadCallOpenApi(registry);
     registerBrokerOpenApi(registry);

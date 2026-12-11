@@ -32,8 +32,10 @@ export type WhatsappOnlyBrokerResponse = (typeof WHATSAPP_ONLY_BROKER_RESPONSES)
 /** See PARTNER_LOAD_STATUSES. */
 export type PartnerLoadStatus = (typeof PARTNER_LOAD_STATUSES)[number];
 
-export const PARTNER_BID_STATUSES = ['received', 'sent', 'won', 'lost'] as const;
+export const PARTNER_BID_STATUSES = ['received', 'sent', 'won', 'lost', 'withdrawn'] as const;
 export type PartnerBidStatus = (typeof PARTNER_BID_STATUSES)[number];
+/** What Placement sees on a bid withdrawn because its broker was blacklisted. */
+export const WITHDRAWN_BID_NOTE = 'Withdrawn: broker blacklisted';
 
 // Every charge head a Loadsmart load can report — the same set own-transporter and indent loads
 // use (CHARGE_HEADS), plus the legacy single `detention` Loadsmart loads still carry.

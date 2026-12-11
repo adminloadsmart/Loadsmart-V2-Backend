@@ -111,6 +111,7 @@ import {
   DriverInviteSendOptions,
 } from './drivers.interface';
 import { truckTypeDisplayLabel } from '../masters/transporter/transporter-truck.constants';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MS_PER_YEAR = 365.25 * MS_PER_DAY;
@@ -921,6 +922,13 @@ export class DriverService {
    * org_admin approves it via approveDriver, which is what sends the request to the driver.
    * Neither path makes the driver `active` — only the driver's own accept does.
    */
+  /** Super Admin → Blacklist: a matching driver can't be saved. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
   private async createDriver(
     tenantId: string,
     actorId: string,
@@ -933,6 +941,11 @@ export class DriverService {
     profileCreated: boolean;
   }> {
     try {
+      await this.blacklist?.assertClear(
+        'driver',
+        { dlNo: input.licenseNumber, phones: [input.phoneNumber] },
+        { step: 'driver', note: `Added to a fleet as ${input.fullName}`, actorId },
+      );
       const run = async (txManager: EntityManager) => {
         const { driver, created: profileCreated } = await this.findOrCreateDriverProfile(
           actorId,

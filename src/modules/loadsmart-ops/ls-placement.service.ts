@@ -45,6 +45,7 @@ import {
   RankedBroker,
   placementBrokerList,
 } from './placement-rules';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -225,6 +226,13 @@ export class LsPlacementService extends LsServiceBase {
   /** "Matched brokers come ticked, with why they matched, loads placed on this lane, rating."
    *  The brokers on the load's lane (lane-matching: runs the lane, or the load is on its way),
    *  best first, then any Placement added by hand. */
+  /** Super Admin → Blacklist: a matching broker isn't listed. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
   async matchBrokers(
     sourcingId: string,
   ): Promise<{ lane: object; brokers: (RankedBroker & MatchedBrokerProfile)[] }> {
@@ -254,7 +262,7 @@ export class LsPlacementService extends LsServiceBase {
       const addedPartners = addedRows.length
         ? await this.repository.partners.findBy({ id: In(addedRows.map((row) => row.partnerId)) })
         : [];
-      const brokers = placementBrokerList(
+      const listed = placementBrokerList(
         matches,
         addedPartners.map((partner) => ({
           partnerId: partner.id,
@@ -267,10 +275,20 @@ export class LsPlacementService extends LsServiceBase {
       );
       // What the list shows next to each broker — truck types, base region and the person to call
       // — comes from the broker master behind the partner.
-      const brokerIds = brokers.map((broker) => broker.brokerId).filter(Boolean) as string[];
+      const brokerIds = listed.map((broker) => broker.brokerId).filter(Boolean) as string[];
       const masters = brokerIds.length
         ? await this.repository.brokerMaster.findBy({ id: In(brokerIds) })
         : [];
+      const blocked = await Promise.all(
+        listed.map(async (broker) => {
+          const master = masters.find((row) => row.id === broker.brokerId);
+          return this.blacklist?.find('broker', {
+            pan: master?.panNumber,
+            phones: [broker.phone, master?.phone],
+          });
+        }),
+      );
+      const brokers = listed.filter((_, index) => !blocked[index]);
       const whatsapp = await this.whatsappActivityByPartner(sourcingId);
       return {
         lane,

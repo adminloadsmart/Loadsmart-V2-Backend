@@ -17,6 +17,7 @@ import type {
   ListBrokerDriversQuery,
   UpdateBrokerDriverInput,
 } from './broker-driver.validators';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 /** Where the driver's licence stands, from the latest check of it on any load. */
 export const LICENCE_STATES = [
@@ -64,7 +65,7 @@ export interface BrokerDriverListResponse extends Paginated<BrokerDriverView> {
     needsAttention: { count: number };
     onWhatsapp: { count: number; notOnWhatsapp: number };
   };
-  tabs: { all: number; active: number; inactive: number };
+  tabs: { all: number; active: number; inactive: number; blacklisted: number };
 }
 
 export interface BrokerDriverDetail extends BrokerDriverView {
@@ -167,7 +168,12 @@ export class BrokerDriverService {
         needsAttention: { count: totals.needsAttention },
         onWhatsapp: { count: totals.onWhatsapp, notOnWhatsapp: totals.all - totals.onWhatsapp },
       },
-      tabs: { all: totals.all, active: totals.active, inactive: totals.inactive },
+      tabs: {
+        all: totals.all,
+        active: totals.active,
+        inactive: totals.inactive,
+        blacklisted: totals.blacklisted,
+      },
     };
   }
 
@@ -223,8 +229,27 @@ export class BrokerDriverService {
     };
   }
 
+  /** Super Admin → Blacklist: a matching driver can't be saved. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  private async assertNotBlacklisted(
+    actorId: string,
+    driver: { fullName: string; mobile: string; licenceNumber: string },
+  ): Promise<void> {
+    await this.blacklist?.assertClear(
+      'driver',
+      { dlNo: driver.licenceNumber, phones: [driver.mobile] },
+      { step: 'driver', note: `Added in Masters as ${driver.fullName}`, actorId },
+    );
+  }
+
   async create(actorId: string, input: CreateBrokerDriverInput): Promise<BrokerDriverDetail> {
     try {
+      await this.assertNotBlacklisted(actorId, input);
       const broker = await this.repo.drivers.manager.findOneBy(BrokerEntity, {
         id: input.brokerId,
       });
@@ -270,6 +295,7 @@ export class BrokerDriverService {
       const driver = await this.repo.drivers.findOneBy({ id: driverId });
       if (!driver) throw new NotFoundError(`Driver ${driverId} not found`);
       const before = { ...driver };
+      await this.assertNotBlacklisted(actorId, { ...driver, ...input });
       Object.assign(driver, input, { updatedBy: actorId });
       await this.repo.drivers.save(driver);
       const changed = Object.keys(input) as (keyof UpdateBrokerDriverInput)[];

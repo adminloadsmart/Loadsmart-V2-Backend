@@ -75,6 +75,7 @@ import {
   licenceExpiryFailure,
 } from '../verification/verification-rules';
 import { cityLockedMessage, sameCity } from '../utils/same-city';
+import type { BlacklistChecks } from '../../blacklist/blacklist.types';
 
 interface ResolvedPlace {
   address: PostAddress;
@@ -152,6 +153,26 @@ export class LoadPostingService {
     this.transporterMatcher = matcher;
   }
 
+  /** Super Admin → Blacklist: nothing is posted for a matching shipper, whoever posts. */
+  private blacklist?: BlacklistChecks;
+
+  setBlacklist(blacklist: BlacklistChecks): void {
+    this.blacklist = blacklist;
+  }
+
+  async assertShipperNotBlacklisted(tenantId: string, actorId: string): Promise<void> {
+    await this.blacklist?.assertClear('shipper', await this.blacklist.shipperLookup(tenantId), {
+      step: 'post_load',
+      note: 'A load could not be posted for them',
+      actorId,
+    });
+  }
+
+  /** Which of these shippers match the blacklist — left out of pickers, not logged. */
+  async blacklistedShippers(tenantIds: string[]): Promise<Set<string>> {
+    return new Set((await this.blacklist?.shipperMatches(tenantIds))?.keys());
+  }
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly repository: LoadPostingRepository,
@@ -221,6 +242,8 @@ export class LoadPostingService {
         );
         if (existing) return this.describeExisting(tenantId, existing);
       }
+
+      await this.assertShipperNotBlacklisted(tenantId, actorId);
 
       // PL-13 — checked again here, not just in the picker. pickupAt is the truck reporting time.
       const settings = await this.settings.current();

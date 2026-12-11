@@ -58,7 +58,8 @@ const editable = {
   dateOfBirth: dateOfBirth.nullable(),
   licenceFrontFileKey: fileKey.nullable(),
   licenceBackFileKey: fileKey.nullable(),
-  status: z.enum(BROKER_DRIVER_STATUSES),
+  // 'blacklisted' is set and cleared only by the Blacklist screen.
+  status: z.enum(BROKER_DRIVER_STATUSES).exclude(['blacklisted']),
   note,
 };
 

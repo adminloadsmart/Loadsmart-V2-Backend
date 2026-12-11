@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 import { BrokerEntity } from './broker.entity';
 
-export const BROKER_DRIVER_STATUSES = ['active', 'inactive'] as const;
+export const BROKER_DRIVER_STATUSES = ['active', 'inactive', 'blacklisted'] as const;
 export type BrokerDriverStatus = (typeof BROKER_DRIVER_STATUSES)[number];
 
 /** A driver a broker puts on Loadsmart loads (Masters → Drivers). One row per broker and licence:

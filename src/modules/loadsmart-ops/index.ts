@@ -43,6 +43,7 @@ import { ConsoleRepository } from './console.repository';
 import { LoadsmartOpsController, LoadsmartShipperController } from './loadsmart.controller';
 import { createLoadsmartOpsRoutes, createLoadsmartShipperRoutes } from './loadsmart.routes';
 import { LoadsmartOpsModuleDeps } from './loadsmart.interface';
+import type { BlacklistChecks } from '../blacklist/blacklist.types';
 
 /** Loadsmart loads — the ops console and the shipper's side. Built after the loads module; it
  *  hooks into posting (opens a sourcing per market load), bids (Loadsmart's bid accepted), stage
@@ -502,6 +503,13 @@ export function createLoadsmartOpsModule(dataSource: DataSource, deps: Loadsmart
   }
 
   return {
+    /** Hands the blacklist check to broker bids, placement and tracking (composition-root.ts). */
+    setBlacklist: (blacklist: BlacklistChecks) => {
+      sourcing.setBlacklist(blacklist);
+      placement.setBlacklist(blacklist);
+      trackingEdit.setBlacklist(blacklist);
+      deps.loadMemoService.setCarrierCheck(sourcing.assertPlacedBrokerClear);
+    },
     notifyEwayBillAtRisk,
     sourcingService: sourcing,
     settlementService: settlement,

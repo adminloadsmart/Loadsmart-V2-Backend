@@ -19,7 +19,7 @@ import { LsRequirementRecipientEntity } from './entities/ls-requirement-recipien
 import { BrokerEntity } from '../brokers/broker.entity';
 import { LsSourcingEntity } from './entities/ls-sourcing.entity';
 import { LoadsmartRepository } from './loadsmart.repository';
-import { CallOutcome } from './loadsmart.types';
+import { CallOutcome, WITHDRAWN_BID_NOTE } from './loadsmart.types';
 import { tripAmount } from './loadsmart-rules';
 import { loadsmartBidEvents } from './bid-history-rules';
 import { LoadBidEntity } from '../loads/bids/load-bid.entity';
@@ -584,6 +584,11 @@ export class LsPlacementBoardService extends LsServiceBase {
         where: { loadId: sourcing.loadId, action: 'LOADSMART_STEP', toValue: 'broker_countered' },
       }),
     ]);
+    const withdrawn = await this.repository.partnerBids.findBy({
+      sourcingId,
+      partnerId,
+      status: 'withdrawn',
+    });
     const loadsmartBids = partnerBids.length
       ? await this.dataSource.getRepository(LoadBidEntity).find({
           where: {
@@ -633,9 +638,20 @@ export class LsPlacementBoardService extends LsServiceBase {
         vehicleNumber: null as string | null,
         enteredBy: row.actorId,
       }));
+    const withdrawnRows = withdrawn.map((bid) => ({
+      id: bid.id,
+      source: 'loadsmart' as const,
+      at: bid.updatedAt,
+      response: 'withdrawn',
+      rate: trip(bid.rate),
+      channel: null as string | null,
+      note: WITHDRAWN_BID_NOTE as string | null,
+      vehicleNumber: bid.vehicleNumber,
+      enteredBy: null as string | null,
+    }));
     return {
       partner: { id: partner.id, name: partner.name },
-      responses: [...brokerRows, ...loadsmartRows, ...counterRows].sort(
+      responses: [...brokerRows, ...loadsmartRows, ...counterRows, ...withdrawnRows].sort(
         (a, b) => b.at.getTime() - a.at.getTime(),
       ),
     };
@@ -791,7 +807,11 @@ export class LsPlacementBoardService extends LsServiceBase {
       await this.assertBiddingOpen(sourcing);
       const ids = partnerIds?.length ? partnerIds : await this.matchedPartnerIds(sourcing);
       if (!ids.length) throw new ConflictError('No broker to send it to — add a broker first');
-      const partners = await this.repository.partners.findBy({ id: In(ids), status: 'active' });
+      const active = await this.repository.partners.findBy({ id: In(ids), status: 'active' });
+      const blocked = await Promise.all(
+        active.map((partner) => this.sourcingService.isBrokerBlacklisted(partner)),
+      );
+      const partners = active.filter((_, index) => !blocked[index]);
       if (!partners.length) throw new NotFoundError('None of those brokers is active');
 
       const recipients = this.dataSource.getRepository(LsRequirementRecipientEntity);
