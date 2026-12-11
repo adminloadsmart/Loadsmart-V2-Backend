@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { ApprovalReminderScheduler } from './approvals/approval-notice.interface';
+import { approvalNotice } from './approvals/approval-notice';
 import { In, IsNull } from 'typeorm';
 import {
   AuthorizationError,
@@ -170,6 +172,13 @@ export class LsPayablesService extends LsServiceBase {
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
+  }
+
+  private approvalReminders?: ApprovalReminderScheduler;
+
+  /** The 30-minute reminder for what waits for Super Admin (set once, at module wiring). */
+  setApprovalReminders(reminders: ApprovalReminderScheduler): void {
+    this.approvalReminders = reminders;
   }
 
   /** Stage hook: a delivered Loadsmart load joins the original POD tracker. */
@@ -978,15 +987,19 @@ export class LsPayablesService extends LsServiceBase {
       });
       await this.staffNotifier.notifyPermission(
         [LS_MONEY_APPROVE],
-        {
+        approvalNotice({
+          kind: 'balance',
           type: 'balance_request.raised',
-          title: `Carrier balance to approve — ${request.requestNumber}`,
-          body: `${sourcing.load.code}: ₹${amounts.net} net to transfer.`,
           loadId,
-          metadata: { requestId: request.id },
-        },
+          loadCode: sourcing.load.code,
+          amount: amounts.net,
+          raisedByName: (await this.repository.staffNames([actor.id])).get(actor.id) ?? null,
+          detail: `${request.requestNumber}, net to transfer.`,
+          refs: { requestId: request.id },
+        }),
         actor.id,
       );
+      await this.approvalReminders?.schedule('balance', request.id);
       await this.refreshApStatus(sourcing.id);
       return request;
     } catch (error) {

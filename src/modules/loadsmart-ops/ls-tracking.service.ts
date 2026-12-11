@@ -1,4 +1,6 @@
 import { In, IsNull } from 'typeorm';
+import type { ApprovalReminderScheduler } from './approvals/approval-notice.interface';
+import { approvalNotice } from './approvals/approval-notice';
 import {
   AuthorizationError,
   ConflictError,
@@ -104,14 +106,22 @@ export const chargeHeadLabel = (head: string) =>
   head.charAt(0).toUpperCase() + head.slice(1).replace(/_/g, ' ');
 
 /** The notice Super Admin gets once the shipper's approval is in — their check comes next. */
-export function chargeNeedsAdmin(loadCode: string, charge: LoadChargeEntity, head: string) {
-  return {
+export function chargeNeedsAdmin(
+  loadCode: string,
+  charge: LoadChargeEntity,
+  head: string,
+  raisedByName: string | null,
+) {
+  return approvalNotice({
+    kind: 'charge',
     type: 'charge.pending_admin',
-    title: `Charge waiting for approval — ${loadCode}`,
-    body: `The ${head.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${loadCode} is approved for the shipper. Check it and approve it so accounts pay the carrier.`,
     loadId: charge.loadId,
-    metadata: { chargeId: charge.id, amount: charge.amount },
-  };
+    loadCode,
+    amount: charge.amount,
+    raisedByName,
+    detail: `${head.replace(/_/g, ' ')}, approved for the shipper.`,
+    refs: { chargeId: charge.id },
+  });
 }
 
 const ADVANCE_NUMBER_OFFSET = 1000;
@@ -143,6 +153,13 @@ export class LsTrackingService extends LsServiceBase {
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
+  }
+
+  private approvalReminders?: ApprovalReminderScheduler;
+
+  /** The 30-minute reminder for what waits for Super Admin (set once, at module wiring). */
+  setApprovalReminders(reminders: ApprovalReminderScheduler): void {
+    this.approvalReminders = reminders;
   }
 
   /** Moves the load to Loaded once its papers are in (LsSettlementService.moveIfPapersApproved). */
@@ -249,9 +266,15 @@ export class LsTrackingService extends LsServiceBase {
       if (via) {
         await this.notifier.notifyPermission(
           [LS_MONEY_APPROVE],
-          chargeNeedsAdmin(load.code, charge, input.head),
+          chargeNeedsAdmin(
+            load.code,
+            charge,
+            input.head,
+            (await this.repository.staffNames([actor.id])).get(actor.id) ?? null,
+          ),
           actor.id,
         );
+        await this.approvalReminders?.schedule('charge', charge.id);
       } else {
         await this.askShipperToApprove(sourcing.tenantId, loadId, charge.id);
       }
@@ -322,9 +345,17 @@ export class LsTrackingService extends LsServiceBase {
       );
       await this.notifier.notifyPermission(
         [LS_MONEY_APPROVE],
-        chargeNeedsAdmin(sourcing.load.code, charge, charge.chargeType),
+        chargeNeedsAdmin(
+          sourcing.load.code,
+          charge,
+          charge.chargeType,
+          charge.raisedBy
+            ? ((await this.repository.staffNames([charge.raisedBy])).get(charge.raisedBy) ?? null)
+            : null,
+        ),
         actorId,
       );
+      await this.approvalReminders?.schedule('charge', chargeId);
       return (await this.repository.findCharge(sourcing.tenantId, loadId, chargeId))!;
     } catch (error) {
       rethrow(error, 'Failed to approve the charge on behalf of the shipper');
@@ -947,17 +978,19 @@ export class LsTrackingService extends LsServiceBase {
       // Accounts Payable (and Super Admin, who decides) hear about it the moment it is raised.
       await this.notifier.notifyPermission(
         [LS_PAYABLES, LS_MONEY_APPROVE],
-        {
+        approvalNotice({
+          kind: 'advance',
           type: 'partner_advance.raised',
-          title: `Carrier advance ${paymentNumber} raised — ${load.code}`,
-          body: `Tracking raised a carrier advance of ₹${amounts.net} (net of TDS) for ${load.code}. Super Admin decides, then accounts pay and Tracking records it.${
-            input.note?.trim() ? ` Remarks: ${input.note.trim()}` : ''
-          }`,
           loadId,
-          metadata: { paymentId: raised.id, gross: amounts.gross, net: amounts.net },
-        },
+          loadCode: load.code,
+          amount: amounts.net,
+          raisedByName: (await this.repository.staffNames([actorId])).get(actorId) ?? null,
+          detail: `${paymentNumber}, net of TDS.${input.note?.trim() ? ` Remarks: ${input.note.trim()}` : ''}`,
+          refs: { paymentId: raised.id, gross: amounts.gross, net: amounts.net },
+        }),
         actorId,
       );
+      await this.approvalReminders?.schedule('advance', raised.id);
       return raised;
     } catch (error) {
       rethrow(error, 'Failed to raise the carrier advance');

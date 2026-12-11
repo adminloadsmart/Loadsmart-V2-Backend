@@ -23,6 +23,27 @@ export interface StaffCredentials {
   password: string;
   /** Added by the admin, or the password was reset by the admin. */
   reason: 'created' | 'reset';
+  /** The Super Admin who added them or reset the password (the templates name them). */
+  actorName: string;
+}
+
+const CREDENTIALS_TEMPLATE_KEYS = {
+  created: 'MSG91_EMAIL_TEMPLATE_TEAM_MEMBER_INVITE',
+  reset: 'MSG91_EMAIL_TEMPLATE_TEAM_MEMBER_PASSWORD_RESET',
+} as const;
+
+/** "11 Dec 2026, 3:45 pm IST" — the time the reset email prints. */
+function formatResetAt(date: Date): string {
+  const text = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+  return `${text.replace(/\b(am|pm)\b/i, (m) => m.toLowerCase())} IST`;
 }
 
 // The org name the shared team-invite templates print — staff join Loadsmart itself.
@@ -84,12 +105,14 @@ export class StaffInviteSender {
   }
 
   /**
-   * Emails a team member their password (new hire, or an admin's reset): the login link, their
-   * login details, the password, and a line asking them to change it after the first login.
-   * Unlike the invite this THROWS when the email can't go — the caller must not leave a member
-   * whose password nobody received. Template: MSG91_EMAIL_TEMPLATE_STAFF_CREDENTIALS, with
-   * variables first_name, headline, login_url, login_email, login_mobile, password, change_note.
-   * With the dev OTP bypass (no MSG91 key) nothing is sent: the password is logged instead.
+   * Emails a team member their password: `team_member_invite` for a new hire,
+   * `team_member_password_reset` for an admin's reset. Both carry the login link, the work email
+   * and the password. Unlike the invite this THROWS when the email can't go — the caller must not
+   * leave a member whose password nobody received. Template ids: MSG91_EMAIL_TEMPLATE_TEAM_MEMBER_INVITE
+   * and MSG91_EMAIL_TEMPLATE_TEAM_MEMBER_PASSWORD_RESET (notification_templates). Variables:
+   * user_name, org_name, email, password, login_url, plus inviter_name (invite) or admin_name and
+   * reset_at (reset). With the dev OTP bypass (no MSG91 key) nothing is sent: the password is
+   * logged instead.
    */
   async sendCredentials(credentials: StaffCredentials): Promise<void> {
     if (useDevOtpBypass()) {
@@ -99,23 +122,23 @@ export class StaffInviteSender {
       return;
     }
     const templateId = await this.templateIds.getTemplateId(
-      'MSG91_EMAIL_TEMPLATE_STAFF_CREDENTIALS',
+      CREDENTIALS_TEMPLATE_KEYS[credentials.reason],
     );
     const baseUrl = env.adminConsoleBaseUrl ?? env.frontendBaseUrl;
+    const common = {
+      user_name: (credentials.fullName ?? '').trim() || 'there',
+      org_name: LOADSMART_ORG_NAME,
+      email: credentials.email,
+      password: credentials.password,
+      login_url: baseUrl ? `${baseUrl}${FRONTEND_PATHS.login}` : '',
+    };
+    const variables =
+      credentials.reason === 'created'
+        ? { ...common, inviter_name: credentials.actorName }
+        : { ...common, admin_name: credentials.actorName, reset_at: formatResetAt(new Date()) };
     await this.msg91Client.sendEmail(
       { email: credentials.email, name: credentials.fullName },
-      {
-        first_name: (credentials.fullName ?? '').trim().split(/\s+/)[0] || 'there',
-        headline:
-          credentials.reason === 'created'
-            ? 'Your Loadsmart team account is ready'
-            : 'Your Loadsmart password was reset',
-        login_url: baseUrl ? `${baseUrl}${FRONTEND_PATHS.login}` : '',
-        login_email: credentials.email,
-        login_mobile: credentials.phoneNumber,
-        password: credentials.password,
-        change_note: 'Please change this password after you sign in for the first time.',
-      },
+      variables,
       templateId,
     );
   }

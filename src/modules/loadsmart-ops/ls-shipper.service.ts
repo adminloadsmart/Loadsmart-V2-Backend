@@ -1,4 +1,6 @@
 import JSZip from 'jszip';
+import type { ApprovalReminderScheduler } from './approvals/approval-notice.interface';
+import { chargeNeedsAdmin } from './ls-tracking.service';
 import {
   DRIVER_DOCUMENT_SOURCES,
   LoadDocumentType,
@@ -175,6 +177,13 @@ export class LsShipperService extends LsServiceBase {
     super(repository, loadActivityService, auditService, now);
   }
 
+  private approvalReminders?: ApprovalReminderScheduler;
+
+  /** The 30-minute reminder for what waits for Super Admin (set once, at module wiring). */
+  setApprovalReminders(reminders: ApprovalReminderScheduler): void {
+    this.approvalReminders = reminders;
+  }
+
   /** Called once the shipper approves a loading-side charge, so it can travel with a carrier
    *  advance still waiting for Super Admin (LsTrackingService.attachChargeToWaitingAdvance). Set
    *  in index.ts; optional so tests and callers without it still work. */
@@ -336,13 +345,19 @@ export class LsShipperService extends LsServiceBase {
           await this.onLoadingChargeApproved(loadId, chargeId);
         }
         if (!final) {
-          await this.notifier.notifyPermission([LS_MONEY_APPROVE], {
-            type: 'charge.pending_admin',
-            title: `Charge waiting for approval — ${code}`,
-            body: `The shipper approved the ${charge.chargeType.replace(/_/g, ' ')} charge of ₹${charge.amount} on ${code}. Check it and approve it so accounts pay the carrier.`,
-            loadId,
-            metadata: { chargeId, amount: charge.amount },
-          });
+          await this.notifier.notifyPermission(
+            [LS_MONEY_APPROVE],
+            chargeNeedsAdmin(
+              code,
+              charge,
+              charge.chargeType,
+              charge.raisedBy
+                ? ((await this.repository.staffNames([charge.raisedBy])).get(charge.raisedBy) ??
+                    null)
+                : null,
+            ),
+          );
+          await this.approvalReminders?.schedule('charge', chargeId);
         }
         await this.notifier.notifyUsers([charge.raisedBy], {
           type: 'charge.approved',

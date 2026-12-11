@@ -558,7 +558,7 @@ export class AuthService {
 
     // The password must reach them: if the email can't go, the member isn't created.
     try {
-      await this.sendStaffPassword(user, password, 'created');
+      await this.sendStaffPassword(user, password, 'created', actingUser.id);
     } catch (error) {
       await this.authRepository.softDeleteUser(user.id);
       console.warn(`Failed to email the password to new team member ${user.id}`, error);
@@ -722,6 +722,7 @@ export class AuthService {
     user: Pick<UserEntity, 'email' | 'fullName' | 'phoneNumber'>,
     password: string,
     reason: 'created' | 'reset',
+    actingUserId: string,
   ): Promise<void> {
     if (!this.staffInviteSender) throw new ServiceUnavailableError('Email is not set up');
     if (!user.email) throw new ValidationError('This team member has no work email to send it to');
@@ -731,6 +732,7 @@ export class AuthService {
       phoneNumber: user.phoneNumber,
       password,
       reason,
+      actorName: (await this.authRepository.findUserById(actingUserId))?.fullName || 'Loadsmart',
     });
   }
 
@@ -743,7 +745,7 @@ export class AuthService {
     if (!member) throw new NotFoundError(`Staff member ${staffId} not found`);
     const next = password || generateStaffPassword();
     try {
-      await this.sendStaffPassword(member, next, 'reset');
+      await this.sendStaffPassword(member, next, 'reset', actingUser.id);
     } catch (error) {
       if (error instanceof AppError) throw error;
       console.warn(`Failed to email the reset password to team member ${staffId}`, error);

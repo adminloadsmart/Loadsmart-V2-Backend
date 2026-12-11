@@ -1,4 +1,6 @@
 import { DataSource, In } from 'typeorm';
+import type { ApprovalReminderScheduler } from './approvals/approval-notice.interface';
+import { approvalNotice } from './approvals/approval-notice';
 import { ConflictError, NotFoundError, rethrow, ValidationError } from '../../shared/errors';
 import { LS_PLACEMENT, LS_SETTINGS_MANAGE } from '../../shared/constants/permissions';
 import { AuditService } from '../audit/audit.service';
@@ -112,6 +114,13 @@ export class LsPlacementOfferService extends LsServiceBase {
     now?: () => Date,
   ) {
     super(repository, loadActivityService, auditService, now);
+  }
+
+  private approvalReminders?: ApprovalReminderScheduler;
+
+  /** The 30-minute reminder for what waits for Super Admin (set once, at module wiring). */
+  setApprovalReminders(reminders: ApprovalReminderScheduler): void {
+    this.approvalReminders = reminders;
   }
 
   private staffNotifier?: Pick<LsStaffNotifier, 'notifyUsers' | 'notifyPermission'>;
@@ -289,13 +298,20 @@ export class LsPlacementOfferService extends LsServiceBase {
         lowestAllowed: check.lowestAllowed,
         note: saved.note,
       });
-      await this.staffNotifier?.notifyPermission([LS_SETTINGS_MANAGE], {
-        type: 'placement.floor_approval_requested',
-        title: `${sourcing.load.code}: price below the floor`,
-        body: `₹${input.price.toLocaleString('en-IN')} leaves ${check.marginPercent ?? '—'}% margin. Approve or reject in Approvals.`,
-        loadId: sourcing.loadId,
-        metadata: { sourcingId, approvalId: saved.id },
-      });
+      await this.staffNotifier?.notifyPermission(
+        [LS_SETTINGS_MANAGE],
+        approvalNotice({
+          kind: 'low_margin',
+          type: 'placement.floor_approval_requested',
+          loadId: sourcing.loadId,
+          loadCode: sourcing.load.code,
+          amount: input.price,
+          raisedByName: (await this.repository.staffNames([actorId])).get(actorId) ?? null,
+          detail: `It leaves ${check.marginPercent ?? '—'}% margin.`,
+          refs: { sourcingId, approvalId: saved.id },
+        }),
+      );
+      await this.approvalReminders?.schedule('low_margin', saved.id);
       return this.approvalView(saved, margins);
     } catch (error) {
       rethrow(error, 'Failed to send the price to Super Admin');
@@ -340,12 +356,15 @@ export class LsPlacementOfferService extends LsServiceBase {
         price: Number(approval.price),
         note: decided.decisionNote,
       });
-      await this.alert(sourcing, {
+      // Whoever sent the price for approval is told, with the reason; the load's owner too.
+      await this.notifyDecided(sourcing, approval.requestedBy, {
         type: 'placement.floor_decided',
         title: `${sourcing.load.code}: below-floor price ${input.approved ? 'approved' : 'rejected'}`,
         body: input.approved
           ? `₹${Number(approval.price).toLocaleString('en-IN')} can now be sent, accepted or recorded.`
-          : 'Go back to the shipper or the broker for a better price.',
+          : `Go back to the shipper or the broker for a better price.${
+              decided.decisionNote ? ` Reason: ${decided.decisionNote}` : ''
+            }`,
         loadId: sourcing.loadId,
         metadata: { sourcingId: sourcing.id, approvalId, tab: 'shipper_bid' },
       });
@@ -1029,6 +1048,19 @@ export class LsPlacementOfferService extends LsServiceBase {
       decisionNote: row.decisionNote,
       used: Boolean(row.usedAt),
     };
+  }
+
+  private async notifyDecided(
+    sourcing: LsSourcingEntity,
+    requestedBy: string,
+    notice: StaffNotice,
+  ): Promise<void> {
+    if (!this.staffNotifier) return;
+    const sent = await this.staffNotifier.notifyUsers(
+      [requestedBy, sourcing.placementOwnerId],
+      notice,
+    );
+    if (!sent) await this.staffNotifier.notifyPermission([LS_PLACEMENT], notice);
   }
 
   /** Alerts go to the load's owner; an unclaimed load's to every Placement member. */
