@@ -69,6 +69,7 @@ function fakeProvider(result: SendResult): WhatsappProvider & { calls: string[] 
     sendText: record('text'),
     sendButtons: record('buttons'),
     sendList: record('list'),
+    sendFlow: record('flow'),
     fetchMedia: async () => ({ bytes: Buffer.alloc(0), mimeType: null }),
     calls,
   };

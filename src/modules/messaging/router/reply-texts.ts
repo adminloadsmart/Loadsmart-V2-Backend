@@ -69,9 +69,7 @@ export const REPLY_TEXTS = {
   // CTA sheet: Reject → broker "Okay. We'll send you the next load."; own transporter
   // "Okay, noted."; indent "Noted. The load goes to the open market."
   brokerRejected: (loadRef: string) => `${loadRef}: Okay. We'll send you the next load.`,
-  // LS_N_0105 (load-flow spec §13): the Give rate form's confirmation, and Reject on a rate
-  // request. No load code: brokers know a load by its route and truck.
-  rateIn: 'Thanks. Your rate is in.',
+  // Reject on a rate request. No load code: brokers know a load by its route and truck.
   // BID-T7 for own transporters (load-flow spec §13): the session reply to No, keep my bid.
   transporterBidKept: (bid: string) =>
     `👍 *Noted, your bid stays*\n\n💰 Your bid: ₹${bid}\n\nWe won't ask you to reduce it again on this load.`,
@@ -81,11 +79,6 @@ export const REPLY_TEXTS = {
   reduceLocked: 'Your bid is locked, so it cannot be reduced again.',
   reduceNoBid: 'You have no bid on this load to reduce.',
   reduceNotReadable: 'We could not read the new rate. Please tap Reduce bid and try again.',
-  /** BID-T4 — a bid or cut saved, with the cuts left (Placement console v2). */
-  bidSaved: (rate: number, cutsLeft: number) =>
-    cutsLeft > 0
-      ? `Thanks. Your bid of ₹${rate.toLocaleString('en-IN')} is in. You can reduce it ${cutsLeft === 1 ? '1 more time' : `${cutsLeft} more times`}.`
-      : `Thanks. Your bid of ₹${rate.toLocaleString('en-IN')} is in. That was your last change on WhatsApp — Loadsmart will call you if needed.`,
   /** The 4th change: the bid is locked after 3 cuts. */
   bidLocked:
     "You've used all 3 changes to your bid on WhatsApp, so it's locked. Loadsmart will call you to discuss.",
@@ -213,6 +206,10 @@ export const REPLY_TEXTS = {
   // Why a reply couldn't be taken, when we know — instead of the general wrongStage / notRecorded.
   truckInUse: (loadRef: string, truckNumber: string) =>
     `${loadRef}: Truck ${truckNumber} is already on another active trip, so we can't use it for this load. Please send a different truck number with the driver details.`,
+  // Set-price load requests: the price form after a transporter's Negotiate; a broker's Negotiate
+  // is a phone call.
+  priceFormPrompt: (loadRef: string) => `${loadRef}: Send your price for this load.`,
+  brokerWillBeCalled: 'Thanks. Our representative will call you shortly.',
   truckMissing: (loadRef: string) =>
     `${loadRef}: Please send the truck number too, with the driver's name, mobile, DL number and date of birth.`,
   driverAlreadyConfirmed: (loadRef: string) =>

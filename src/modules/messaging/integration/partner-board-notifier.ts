@@ -25,11 +25,11 @@ import type { RequirementMessage } from './partner-board.interface';
 /**
  * Sends a Loadsmart load's requirement on WhatsApp to the partners Placement picked
  * (`offer.partners`, "Send requirement"):
+ * - a load with a set price (it has a partner rate): BROKER_LOAD_REQUEST at that rate, with
+ *   Accept (truck form), Negotiate (a call) and Reject.
  * - the shipper asked for quotes: LS_N_0105, the rate request (load-flow spec §13) — full From
  *   and To addresses, truck type, reporting time and when bidding closes, with a Give rate form
  *   and Reject. No rate is sent.
- * Placement console v2 (spec 30 Nov 2026, user decision 3 Dec): "No rate is ever sent to a
- * broker" — every load gets LS_N_0105, target price or not; LS_N_0105_RATE_OFFER is no longer sent.
  * Never throws.
  */
 export class PartnerBoardNotifier implements LoadBoardNotifier {
@@ -154,8 +154,10 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
     const partners = offer.partners;
     if (!partners.length) return [];
     const reportingTime = formatReportingTime(offer.pickupAt);
-    // Never the shipper's name or price (Loadsmart's margin is already out of the partner rate).
-    const { templateKey, variables, sessionBodyText } = rateRequestOf(offer, reportingTime);
+    // Never the shipper's name or price: a set-price load shows the partner rate (margin out).
+    const { templateKey, variables, sessionBodyText } = offer.partnerRate
+      ? setPriceRequestOf(offer, offer.partnerRate, reportingTime)
+      : rateRequestOf(offer, reportingTime);
     const results: RequirementSendResult[] = [];
     for (const partner of partners) {
       try {
@@ -195,6 +197,30 @@ export class PartnerBoardNotifier implements LoadBoardNotifier {
     }
     return results;
   }
+}
+
+/** BROKER_LOAD_REQUEST — a load with a set price, at the partner rate. */
+function setPriceRequestOf(
+  offer: LoadBoardOffer,
+  partnerRate: string,
+  reportingTime: string,
+): RequirementMessage {
+  const variables = {
+    from_address: formatFullAddress(offer.pickupAddress),
+    to_address: formatFullAddress(offer.dropAddress),
+    truck_type: formatTruckType(offer.truckPick, offer.truckLabel),
+    commodity: offer.goods || TEMPLATE_VALUE_NOT_GIVEN,
+    packaging: formatPackaging(offer.packaging),
+    odc: formatOdc(offer.isOdc),
+    reporting_time: reportingTime,
+    agreed_rate: formatRupees(partnerRate),
+    note: formatShipperNote(offer.note),
+  };
+  return {
+    templateKey: 'BROKER_LOAD_REQUEST',
+    variables,
+    sessionBodyText: renderTemplateBody('BROKER_LOAD_REQUEST', variables),
+  };
 }
 
 /** LS_N_0105 v2 — the rate request for an ask-for-quotes load: the details plus goods, ODC, the

@@ -126,6 +126,12 @@ export interface ReplyActions {
     inbound: WhatsappInboundEntity,
     templateKey: string | null,
   ): Promise<ActionOutcome>;
+  /** Accept on a set-price load request: the truck number is the bid at that price. */
+  applySetPriceAccept?(
+    context: RecipientLoadContext,
+    truckNumber: string,
+    inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome>;
   /** LS_N_0108 Send new truck: the submitted truck number replaces the failed truck. */
   applyTruckReplacement?(
     context: RecipientLoadContext,

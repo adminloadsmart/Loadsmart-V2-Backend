@@ -23,6 +23,7 @@ import type {
   BoardPartner,
   PlacementBidHook,
   PlacementBrokerMessenger,
+  PartnerBidChange,
 } from './loadsmart.interface';
 import {
   callNeedsRateAndTruck,
@@ -186,6 +187,7 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
     partnerId: string,
     source: PlacementBidSource,
     before: PositionedBid[],
+    change: PartnerBidChange,
   ): Promise<void> {
     const sourcing = await this.assertSourcing(sourcingId);
     const [after, bids, offer] = await Promise.all([
@@ -211,6 +213,13 @@ export class LsPlacementBiddingService extends LsServiceBase implements Placemen
         });
       }
       const bidder = bidOf(partnerId);
+      // BID-T4: his bid or cut from WhatsApp is saved — the one confirmation he gets.
+      if (source === 'whatsapp' && change.rateChanged && bidder) {
+        await this.messenger.bidReceived(offer, partnerOf(bidder), {
+          bid: tripOf(bidder),
+          cutsLeft: cutsLeft(bidder.cutsUsed),
+        });
+      }
       if (source === 'call' && bidder) {
         // BID-T8: the rate Placement logged after the call, so the broker holds the same number.
         await this.messenger.callRateLogged(offer, partnerOf(bidder), { rate: tripOf(bidder) });

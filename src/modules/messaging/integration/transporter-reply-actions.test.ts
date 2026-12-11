@@ -266,7 +266,7 @@ describe('TransporterReplyActions', () => {
     offers.offers = [offer];
     expect(await actions.applyOfferAction(context(offer), 'negotiate', inbound)).toMatchObject({
       resolution: 'negotiating',
-      nextPrompt: 'rate_request',
+      nextPrompt: 'price_form',
     });
     // The shipper sees "negotiating" on the transporter before any rate is in.
     expect(offers.replies).toEqual(['recipient-A negotiating']);
@@ -444,7 +444,7 @@ describe('phoneVariantsOf', () => {
   });
 });
 
-describe('WhatsappDispatchNotifier (catalog LS_N_0119 / BID-T1 / 0120)', () => {
+describe('WhatsappDispatchNotifier (catalog set price / BID-T1 / 0120)', () => {
   const offer: DispatchOffer = {
     mode: 'market_fleet',
     priceMode: 'set_target',
@@ -490,7 +490,10 @@ describe('WhatsappDispatchNotifier (catalog LS_N_0119 / BID-T1 / 0120)', () => {
   };
 
   it('picks the catalog template by posting mode', () => {
-    expect(offerTemplateFor(offer)).toEqual({ templateKey: 'LS_N_0119', priceVariable: 'price' });
+    expect(offerTemplateFor(offer)).toEqual({
+      templateKey: 'TRANSPORTER_LOAD_REQUEST',
+      priceVariable: 'agreed_freight',
+    });
     expect(
       offerTemplateFor({ ...offer, priceMode: 'ask_for_quotes', rate: null })?.templateKey,
     ).toBe('BID_T1_V2');
@@ -547,13 +550,10 @@ describe('WhatsappDispatchNotifier (catalog LS_N_0119 / BID-T1 / 0120)', () => {
       sent.filter((item) => item.recipient.refId === 'recipient-A').map((item) => item.loadRef),
     ).toEqual(['LOAD-0042', 'LOAD-0043']);
     expect(sent[0]).toMatchObject({
-      templateKey: 'LS_N_0119',
+      templateKey: 'TRANSPORTER_LOAD_REQUEST',
       variables: {
         shipper_name: 'Acme Steels',
-        origin: 'Gurugram 122001',
-        destination: 'Ludhiana',
-        truck_type: '24 ft',
-        price: '45,000',
+        agreed_freight: '45,000',
       },
     });
   });

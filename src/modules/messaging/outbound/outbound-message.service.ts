@@ -22,6 +22,7 @@ import { encodeOfferButtonId } from '../parsers/reply-value.parsers';
 import {
   ButtonsMessage,
   ListMessage,
+  FlowMessage,
   SendResult,
   WhatsappProvider,
 } from '../providers/whatsapp-provider.interface';
@@ -55,7 +56,8 @@ export interface OutboundLoadRef {
 export type SessionContent =
   | { type: 'text'; text: string }
   | { type: 'buttons'; message: ButtonsMessage }
-  | { type: 'list'; message: ListMessage };
+  | { type: 'list'; message: ListMessage }
+  | { type: 'flow'; message: FlowMessage };
 
 export type OutboundContent =
   | SessionContent
@@ -98,6 +100,8 @@ export interface SessionSendRequest extends OutboundLoadRef {
   recipient: OutboundRecipient;
   kind: OutboundMessageKind;
   content: SessionContent;
+  /** Logged as the message's template key, so a form's submit routes by it. */
+  formTemplateKey?: TemplateKey;
   /** Sent instead when the 24-h window has closed (finding G1); none = suppressed. */
   fallbackTemplate?: { templateKey: TemplateKey; variables: Record<string, string> };
   replyToInboundId?: string | null;
@@ -270,6 +274,7 @@ export class OutboundMessageService {
     if (await this.isWindowOpen(request.recipient.phone)) {
       const baseRow = this.baseRow(request, request.kind, request.recipient, {
         renderedText: renderSession(request.content),
+        ...(request.formTemplateKey ? { templateKey: request.formTemplateKey } : {}),
         ...(request.asksFor ? { variables: { [ASKS_FOR_VARIABLE]: request.asksFor } } : {}),
       });
       return this.queueMessage(baseRow, request, request.content);
@@ -446,7 +451,9 @@ export class OutboundMessageService {
               flowToken: messageLog.id,
             })),
           }
-        : content;
+        : content.type === 'flow'
+          ? { ...content, message: { ...content.message, flowToken: messageLog.id } }
+          : content;
     const replyToProviderMessageId = request.replyToInboundId
       ? await this.store.findInboundProviderMessageId(request.replyToInboundId)
       : null;
@@ -469,6 +476,7 @@ function renderSession(content: SessionContent): string {
   if (content.type === 'text') return content.text;
   if (content.type === 'buttons')
     return `${content.message.bodyText} [${content.message.buttons.map((button) => button.title).join(' | ')}]`;
+  if (content.type === 'flow') return `${content.message.bodyText} [${content.message.buttonText}]`;
   return `${content.message.bodyText} [${content.message.rows.map((row) => row.title).join(' | ')}]`;
 }
 
@@ -489,5 +497,13 @@ function sendThroughProvider(
       return provider.sendButtons(toPhone, content.message, options);
     case 'list':
       return provider.sendList(toPhone, content.message, options);
+    case 'flow':
+      return provider
+        .sendFlow(toPhone, content.message, options)
+        .then((result) =>
+          result.ok || result.retryable
+            ? result
+            : provider.sendText(toPhone, content.message.fallbackText, options),
+        );
   }
 }

@@ -261,6 +261,15 @@ export class PartnerReplyActions implements ReplyActions {
           }
         : { resolution: 'needs_review', note: 'keep my bid without a live bid' };
     }
+    if (action === 'negotiate' && boardLoad.partnerRate) {
+      // BROKER_LOAD_REQUEST: negotiated on a call, so nothing is asked on WhatsApp.
+      await this.recordTap(boardLoad, context, 'negotiating');
+      return {
+        resolution: 'negotiating',
+        note: 'wants to negotiate — call the broker',
+        confirmationText: REPLY_TEXTS.brokerWillBeCalled,
+      };
+    }
     if (action === 'negotiate' || action === 'give_rate') {
       await this.recordTap(boardLoad, context, 'negotiating');
       return { resolution: 'negotiating', nextPrompt: 'rate_request' };
@@ -298,20 +307,16 @@ export class PartnerReplyActions implements ReplyActions {
     const boardLoad = await this.boardLoadFor(context);
     if (!boardLoad) return this.closedOutcomeFor(context);
     return this.write(boardLoad, async () => {
-      const saved = await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+      await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
         partnerId: context.recipientRefId,
         rate,
         ...(truckNumber ? { vehicleNumber: truckNumber } : {}),
       });
-      const left = cutsLeftOf(saved);
       return {
         resolution: 'bid_recorded',
         note: truckNumber ? `rate ${rate}, truck ${truckNumber}` : `rate ${rate}, truck to come`,
-        // BID-T4: the bid and the cuts left.
-        confirmationText:
-          left === null
-            ? REPLY_TEXTS.rateRecorded(boardLoad.loadCode, rate)
-            : REPLY_TEXTS.bidSaved(rate, left),
+        // BID-T4 confirms the saved bid.
+        silent: true,
       };
     });
   }
@@ -344,19 +349,18 @@ export class PartnerReplyActions implements ReplyActions {
       };
     }
     return this.write(boardLoad, async () => {
-      const saved = await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+      await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
         partnerId: context.recipientRefId,
         rate,
         ...(form.truckNumber ? { vehicleNumber: form.truckNumber } : {}),
       });
-      const left = cutsLeftOf(saved);
       return {
         resolution: 'bid_recorded',
         note: form.truckNumber
           ? `rate form ${rate}, truck ${form.truckNumber}`
           : `rate form ${rate}, no truck`,
-        // BID-T4: the bid and the cuts left.
-        confirmationText: left === null ? REPLY_TEXTS.rateIn : REPLY_TEXTS.bidSaved(rate, left),
+        // BID-T4 confirms the saved bid.
+        silent: true,
       };
     });
   }
@@ -377,6 +381,33 @@ export class PartnerReplyActions implements ReplyActions {
         resolution: 'details_received',
         note: `truck ${truckNumber}`,
         confirmationText: REPLY_TEXTS.partnerTruckChecking,
+      };
+    });
+  }
+
+  /** Accept on BROKER_LOAD_REQUEST: the truck form's submit is a bid at the partner rate. */
+  async applySetPriceAccept(
+    context: RecipientLoadContext,
+    truckNumber: string,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const boardLoad = await this.boardLoadFor(context);
+    if (!boardLoad) return this.closedOutcomeFor(context);
+    const rate = Number(boardLoad.partnerRate);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      return { resolution: 'needs_review', note: 'set-price accept on a load without a rate' };
+    }
+    return this.write(boardLoad, async () => {
+      await this.board.recordPartnerBidFromWhatsapp(boardLoad.sourcingId, {
+        partnerId: context.recipientRefId,
+        rate,
+        vehicleNumber: truckNumber,
+      });
+      return {
+        resolution: 'bid_recorded',
+        note: `accepted the partner rate ${rate}, truck ${truckNumber}`,
+        // BID-T4 confirms the saved bid.
+        silent: true,
       };
     });
   }
@@ -585,10 +616,4 @@ function closedOutcome(loadRef: string): ActionOutcome {
     note: 'load no longer on the board for this partner',
     confirmationText: REPLY_TEXTS.loadClosed(loadRef),
   };
-}
-
-/** The cuts left on a bid just saved, when the board said (Placement console v2). */
-function cutsLeftOf(saved: unknown): number | null {
-  const left = (saved as { cutsLeft?: unknown } | null)?.cutsLeft;
-  return typeof left === 'number' ? left : null;
 }

@@ -65,6 +65,19 @@ export interface ListMessage {
   rows: ListRow[];
 }
 
+/** A published WhatsApp Flow (form) sent inside the 24-hour window. */
+export interface FlowMessage {
+  bodyText: string;
+  buttonText: string;
+  flowId: string;
+  /** The screen the form opens on. */
+  screen: string;
+  /** Returned by the form in `response_json.flow_token` — our message_log id. */
+  flowToken?: string;
+  /** Sent as plain text when the form message is refused. */
+  fallbackText: string;
+}
+
 export interface FetchedMedia {
   bytes: Buffer;
   mimeType: string | null;
@@ -88,6 +101,7 @@ export interface WhatsappProvider {
   sendText(toPhone: string, text: string, options?: SendOptions): Promise<SendResult>;
   sendButtons(toPhone: string, message: ButtonsMessage, options?: SendOptions): Promise<SendResult>;
   sendList(toPhone: string, message: ListMessage, options?: SendOptions): Promise<SendResult>;
+  sendFlow(toPhone: string, message: FlowMessage, options?: SendOptions): Promise<SendResult>;
   fetchMedia(mediaRef: string): Promise<FetchedMedia>;
 }
 

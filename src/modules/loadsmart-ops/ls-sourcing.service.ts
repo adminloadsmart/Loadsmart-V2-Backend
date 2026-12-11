@@ -864,7 +864,11 @@ export class LsSourcingService extends LsServiceBase {
       });
       // Re-rank, then BID-T5 / BID-T8 and the new-lowest alert. Never undoes the bid.
       await this.safeBidHook(
-        (hook) => hook.afterBid(sourcingId, partner.id, source, before),
+        (hook) =>
+          hook.afterBid(sourcingId, partner.id, source, before, {
+            // A truck added to a bid changes no rate, so it isn't confirmed again.
+            rateChanged: !live || Number(live.rate) !== rate,
+          }),
         undefined,
       );
       return {

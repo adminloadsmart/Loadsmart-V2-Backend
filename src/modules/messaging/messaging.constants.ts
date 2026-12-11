@@ -71,6 +71,7 @@ export const PRICE_FORM_TEMPLATE_KEYS: readonly string[] = [
   'NEG_01',
   'NEG_02',
   'PLC_02',
+  'TRANSPORTER_PRICE_FORM',
 ];
 export const PRICE_FORM_FIELDS = ['price', 'rate'] as const;
 /** BID-T5: its Reduce bid opens ls_price_form (BID-T6); the submit is a reduction of his own bid,
@@ -83,6 +84,17 @@ export const RATE_FORM_FIELDS = { rate: 'rate', truckNumber: 'truck_no' } as con
 /** The templates whose Accept opens the truck form (WhatsApp Flow ls_truck_form): LS_N_0120 v1
  *  and v2. Its submit (the truck number) is the indent's acceptance (load-flow spec §13). */
 export const TRUCK_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0120', 'LS_N_0120_V2', 'PLC_01'];
+/** Set-price load requests: Accept opens ls_truck_form, and the submit is a bid at that price. */
+export const SET_PRICE_REQUEST_TEMPLATE_KEYS: readonly string[] = [
+  'TRANSPORTER_LOAD_REQUEST',
+  'BROKER_LOAD_REQUEST',
+];
+/** The published ls_price_form (load-flow spec §5), for sending it outside a template. */
+export const PRICE_FORM_FLOW = {
+  flowId: '1675735774247339',
+  screen: 'PRICE',
+  buttonText: 'Send price',
+} as const;
 /** LS_N_0107: Send driver details opens ls_driver_form (driver name, mobile, DL photos). Until the
  *  DL OCR is built its submit goes to Placement, who enters the DL number and date of birth. */
 export const DRIVER_FORM_TEMPLATE_KEYS: readonly string[] = ['LS_N_0107'];
@@ -277,6 +289,7 @@ export const PROMPT_FALLBACK_TEMPLATES = {
   price_request: null,
   dispatch_request: null,
   slip_request: null,
+  price_form: null,
 } as const;
 
 export const LOAD_PICKER_LABELS = {
@@ -525,6 +538,7 @@ export const FLOW_FORM_TEMPLATE_KEYS: readonly string[] = [
   ...PRICE_FORM_TEMPLATE_KEYS,
   REDUCE_BID_TEMPLATE_KEY,
   ...TRUCK_FORM_TEMPLATE_KEYS,
+  ...SET_PRICE_REQUEST_TEMPLATE_KEYS,
   ...DRIVER_FORM_TEMPLATE_KEYS,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   RECEIVER_FORM_TEMPLATE_KEY,

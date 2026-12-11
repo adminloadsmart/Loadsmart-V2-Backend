@@ -327,7 +327,11 @@ export class TransporterReplyActions implements ReplyActions {
     if (action === 'negotiate' || action === 'give_rate') {
       // Kept on the recipient row so the shipper sees "Negotiating" before any rate is in.
       await this.offers.recordReply(offer.recipientId, 'negotiating', this.now());
-      return { resolution: 'negotiating', nextPrompt: 'rate_request' };
+      // Negotiate on a set price opens the price form.
+      return {
+        resolution: 'negotiating',
+        nextPrompt: action === 'negotiate' && offer.postedRate ? 'price_form' : 'rate_request',
+      };
     }
 
     // Accept on a market offer = a bid at the posted price; then "Send the truck number".
@@ -396,6 +400,34 @@ export class TransporterReplyActions implements ReplyActions {
     });
   }
 
+  /** Accept on a set-price load request: the truck form's submit is a bid at the posted price. */
+  async applySetPriceAccept(
+    context: RecipientLoadContext,
+    truckNumber: string,
+    _inbound: WhatsappInboundEntity,
+  ): Promise<ActionOutcome> {
+    const offer = await this.offerFor(context);
+    if (!offer) return closedOutcome(context.loadRef);
+    const rate = Number(offer.postedRate);
+    if (offer.postingType !== 'market_fleet' || !Number.isFinite(rate) || rate <= 0) {
+      return { resolution: 'needs_review', note: 'set-price accept on a load without a price' };
+    }
+    return this.write(offer, async () => {
+      await this.bids.recordWhatsappBid(offer.tenantId, offer.loadId, {
+        transporterId: offer.transporterId,
+        rate,
+        vehicleNumber: truckNumber,
+      });
+      await this.offers.recordReply(offer.recipientId, 'accepted', this.now());
+      return {
+        resolution: 'bid_recorded',
+        note: `accepted the posted price ${rate}, truck ${truckNumber}`,
+        // BID-T4 (sent on the saved bid) is the confirmation.
+        silent: true,
+      };
+    });
+  }
+
   /** The Give rate form on BID-T1 / BID-T8 (BID-T3): rate required, truck number optional. Saved
    *  as the transporter's bid, a revision when it already has one; a bid with a truck number
    *  ranks above one at the same rate without. The driver details come only after the shipper
@@ -445,7 +477,8 @@ export class TransporterReplyActions implements ReplyActions {
         note: form.truckNumber
           ? `rate form ${rate}, truck ${form.truckNumber}`
           : `rate form ${rate}`,
-        confirmationText: REPLY_TEXTS.rateIn,
+        // BID-T4 (sent on the saved bid) is the confirmation.
+        silent: true,
       };
     });
   }

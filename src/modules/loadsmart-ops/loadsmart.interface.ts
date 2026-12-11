@@ -186,6 +186,19 @@ export interface PartnerBidView {
   locked?: boolean;
 }
 
+/** What a saved broker bid changed, for the messages that follow it. */
+export interface PartnerBidChange {
+  /** False when only the truck was added: the rate isn't confirmed to the broker again. */
+  rateChanged: boolean;
+}
+
+/** BID-T4's values: the broker's saved bid and the reductions left on it. */
+export interface BrokerBidConfirmation {
+  /** The total for the trip, in rupees. */
+  bid: number;
+  cutsLeft: number;
+}
+
 /** Placement console v2's ranking and messages around a saved bid (LsPlacementBiddingService). */
 export interface PlacementBidHook {
   /** The ranks on the load now — taken just before a bid is saved. */
@@ -197,6 +210,7 @@ export interface PlacementBidHook {
     partnerId: string,
     source: PlacementBidSource,
     before: PositionedBid[],
+    change: PartnerBidChange,
   ): Promise<void>;
 }
 
@@ -417,6 +431,12 @@ export interface RateDeadlineChange {
 export interface PlacementBrokerMessenger {
   /** BID-T5 — "Someone has bid lower": his bid, position in words, the minimum step and cuts
    *  left; Reduce bid (the rate form) and No, keep my bid. */
+  /** BID-T4: the broker's bid or reduction is saved. */
+  bidReceived(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: BrokerBidConfirmation,
+  ): Promise<void>;
   positionUpdate(
     offer: LoadBoardOffer,
     partner: BoardPartner,

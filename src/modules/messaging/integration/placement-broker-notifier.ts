@@ -1,9 +1,11 @@
 import type {
   BoardPartner,
+  BrokerBidConfirmation,
   LoadBoardOffer,
   PlacementBrokerMessenger,
   RequirementSendResult,
 } from '../../loadsmart-ops/loadsmart.interface';
+import { BID_LOCKED_TEXT } from '../../loads/bids/reduction/bid-reduction.constants';
 import { MESSAGING_ACTORS } from '../messaging.constants';
 import { OutboundMessageService } from '../outbound/outbound-message.service';
 import { renderTemplateBody, TemplateKey } from '../templates/template-registry';
@@ -19,8 +21,40 @@ const rupees = (amount: number) => Math.round(amount).toLocaleString('en-IN');
  */
 export class PlacementBrokerNotifier implements PlacementBrokerMessenger {
   constructor(
-    private readonly outbound: Pick<OutboundMessageService, 'sendOffer' | 'sendTemplate'>,
+    private readonly outbound: Pick<
+      OutboundMessageService,
+      'sendOffer' | 'sendTemplate' | 'sendSession'
+    >,
   ) {}
+
+  /** BID-T4: a text inside the 24-h window (his own reply just opened it), else the template —
+   *  as the shipper's transporters get it. */
+  async bidReceived(
+    offer: LoadBoardOffer,
+    partner: BoardPartner,
+    values: BrokerBidConfirmation,
+  ): Promise<void> {
+    const variables = {
+      origin: offer.pickupLabel,
+      destination: offer.dropLabel,
+      bid: rupees(values.bid),
+      reductions_left: values.cutsLeft === 0 ? `0. ${BID_LOCKED_TEXT}` : String(values.cutsLeft),
+    };
+    try {
+      await this.outbound.sendSession({
+        tenantId: offer.tenantId,
+        loadId: offer.loadId,
+        loadRef: offer.loadCode,
+        recipient: { kind: 'partner', refId: partner.id, name: partner.name, phone: partner.phone },
+        kind: 'info',
+        content: { type: 'text', text: renderTemplateBody('BID_T4', variables) },
+        fallbackTemplate: { templateKey: 'BID_T4', variables },
+        actor: MESSAGING_ACTORS.loadBoard,
+      });
+    } catch (error) {
+      console.error(`[messaging] BID-T4 ${offer.loadCode} to partner ${partner.id} failed`, error);
+    }
+  }
 
   positionUpdate(
     offer: LoadBoardOffer,

@@ -15,6 +15,7 @@ import {
   MEMO_ID_VARIABLE,
   NO_TRUCK_TEMPLATE_KEY,
   RATE_FORM_TEMPLATE_KEYS,
+  SET_PRICE_REQUEST_TEMPLATE_KEYS,
   TRUCK_CHECK_TEMPLATE_KEY,
   TRUCK_REPLACEMENT_TEMPLATE_KEY,
   PAPERS_FORM_TEMPLATE_KEY,
@@ -423,6 +424,8 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
     const isReduceBidForm = templateKey === REDUCE_BID_TEMPLATE_KEY;
     const isPriceForm = templateKey !== null && PRICE_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isNewTruckForm = templateKey === TRUCK_REPLACEMENT_TEMPLATE_KEY;
+    const isSetPriceForm =
+      templateKey !== null && SET_PRICE_REQUEST_TEMPLATE_KEYS.includes(templateKey);
     const isNewReportingForm = templateKey === NO_TRUCK_TEMPLATE_KEY;
     const isDriverForm = templateKey !== null && DRIVER_FORM_TEMPLATE_KEYS.includes(templateKey);
     const isDispatchForm =
@@ -436,6 +439,7 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         !isPriceForm &&
         !isReduceBidForm &&
         !isTruckForm &&
+        !isSetPriceForm &&
         !isNewTruckForm &&
         !isReceiverForm &&
         !isDriverForm &&
@@ -582,6 +586,18 @@ export class WhatsappReplyRouter implements InboundMessageHandler {
         note: 'new truck form without a truck number we can read',
         confirmationText: REPLY_TEXTS.truckFormNotReadable,
       };
+      return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
+    }
+    if (isSetPriceForm && context) {
+      const truckNumber = parseTruckForm(inbound.flowResponse);
+      const outcome: ActionOutcome =
+        truckNumber && this.actions.applySetPriceAccept
+          ? await this.actions.applySetPriceAccept(context, truckNumber, inbound)
+          : {
+              resolution: 'validation_failed',
+              note: 'set-price accept without a truck number we can read',
+              confirmationText: REPLY_TEXTS.truckFormNotReadable,
+            };
       return this.finish(outcome, context, senderIdentity, inbound.id, routingMethod);
     }
     if (isTruckForm && context) {
